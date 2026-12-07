@@ -1,5 +1,5 @@
 import { ProviderError, requestJson, trimSlash } from "./http";
-import type { FetchLike, ProviderStatus, SendResult, SmsMessage, SmsProvider, StatusUpdate } from "./types";
+import type { FetchLike, ProviderStatus, SendResult, SmsMessage, SmsProvider, SmsSenderId, StatusUpdate } from "./types";
 
 export interface MsgOwlConfig {
   accessKey: string;
@@ -63,12 +63,26 @@ export class MsgOwlProvider implements SmsProvider {
       {
         method: "POST",
         headers: { ...this.headers, "content-type": "application/json" },
-        body: JSON.stringify({ recipients: message.to, sender_id: this.config.senderId, body: message.body }),
+        body: JSON.stringify({ recipients: message.to, sender_id: message.senderId || this.config.senderId, body: message.body }),
       },
       describe,
     );
     if (res.id === undefined || res.id === null) throw new ProviderError(this.name, "response has no message id", { body: res });
     return { providerMessageId: String(res.id), status: "sent" };
+  }
+
+  /** GET /sms_headers: the account's sender IDs (needs the sms_headers.read scope on the key). */
+  async listSenderIds(): Promise<SmsSenderId[]> {
+    const res = await requestJson<Array<{ name?: string; status?: string | null }>>(
+      this.name,
+      this.fetchFn,
+      `${this.base}/sms_headers`,
+      { method: "GET", headers: this.headers },
+      describe,
+    );
+    return (Array.isArray(res) ? res : [])
+      .filter((h) => typeof h.name === "string" && h.name.length > 0)
+      .map((h) => ({ name: h.name!, status: h.status ?? "unknown" }));
   }
 
   async getStatus(providerMessageId: string): Promise<StatusUpdate> {

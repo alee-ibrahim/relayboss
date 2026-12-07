@@ -10,6 +10,14 @@ export function generateApiKey(appId: string): { key: string; prefix: string; ha
   return { key, prefix: key.slice(0, appId.length + 8), hash: sha256Hex(key) };
 }
 
+export const ADMIN_TOKEN_PREFIX = "rba_";
+
+/** A new admin token for agents and scripts: "rba_<random>". Only its hash is stored. */
+export function generateAdminToken(): { token: string; prefix: string; hash: string } {
+  const token = `${ADMIN_TOKEN_PREFIX}${randomBytes(32).toString("base64url")}`;
+  return { token, prefix: token.slice(0, 12), hash: sha256Hex(token) };
+}
+
 function hmac(secret: string, data: string): Buffer {
   return createHmac("sha256", secret).update(data).digest();
 }

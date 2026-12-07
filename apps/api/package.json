@@ -24,6 +24,7 @@
     "@hono/swagger-ui": "0.6.3",
     "@hono/zod-openapi": "1.6.4",
     "@hono/zod-validator": "0.9.1",
+    "@modelcontextprotocol/server": "2.4.0",
     "@relayboss/providers": "workspace:*",
     "@relayboss/shared": "workspace:*",
     "drizzle-orm": "0.45.4",

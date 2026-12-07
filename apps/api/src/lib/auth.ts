@@ -1,17 +1,35 @@
-import { and, eq, isNull } from "drizzle-orm";
+import type { Channel } from "@relayboss/shared";
+import { and, eq, gt, isNull } from "drizzle-orm";
 import type { MiddlewareHandler } from "hono";
 import { createRemoteJWKSet, jwtVerify, type JWTPayload } from "jose";
 import type { Config } from "../config";
-import { apiKeys, apps } from "../db/schema";
+import { adminAudit, adminTokens, apiKeys, apps } from "../db/schema";
 import type { Deps } from "../deps";
 import type { AppRow } from "../services/messages";
-import { sha256Hex } from "./crypto";
+import { ADMIN_TOKEN_PREFIX, sha256Hex } from "./crypto";
 import { ApiError } from "./errors";
+import { ADMIN_SCOPES, adminScopeFor, assertScope, type AdminScope, type ApiKeyScope } from "./scopes";
 
-export type AppEnv = { Variables: { app: AppRow } };
-export type AdminEnv = { Variables: { admin: { sub: string; name?: string } } };
+export interface ApiKeyInfo {
+  id: string;
+  scopes: string[];
+  /** Null = every channel. */
+  allowedChannels: Channel[] | null;
+}
 
-function bearer(header: string | undefined): string | null {
+export type AppEnv = { Variables: { app: AppRow; apiKey: ApiKeyInfo } };
+
+export interface AdminPrincipal {
+  kind: "user" | "token";
+  /** OIDC subject, or the admin token id. */
+  sub: string;
+  name?: string;
+  scopes: AdminScope[];
+}
+
+export type AdminEnv = { Variables: { admin: AdminPrincipal } };
+
+export function bearer(header: string | undefined | null): string | null {
   const m = header?.match(/^Bearer\s+(.+)$/i);
   return m?.[1]?.trim() ?? null;
 }
@@ -22,7 +40,13 @@ export function appAuth(deps: Pick<Deps, "db" | "apiLimiter">): MiddlewareHandle
     const key = bearer(c.req.header("authorization"));
     if (!key) throw new ApiError(401, "unauthorized", "missing API key");
     const [row] = await deps.db
-      .select({ app: apps, keyId: apiKeys.id, lastUsedAt: apiKeys.lastUsedAt })
+      .select({
+        app: apps,
+        keyId: apiKeys.id,
+        lastUsedAt: apiKeys.lastUsedAt,
+        scopes: apiKeys.scopes,
+        allowedChannels: apiKeys.allowedChannels,
+      })
       .from(apiKeys)
       .innerJoin(apps, eq(apps.id, apiKeys.appId))
       .where(and(eq(apiKeys.keyHash, sha256Hex(key)), isNull(apiKeys.revokedAt)));
@@ -37,6 +61,19 @@ export function appAuth(deps: Pick<Deps, "db" | "apiLimiter">): MiddlewareHandle
       void deps.db.update(apiKeys).set({ lastUsedAt: new Date() }).where(eq(apiKeys.id, row.keyId)).catch(() => {});
     }
     c.set("app", row.app);
+    c.set("apiKey", {
+      id: row.keyId,
+      scopes: row.scopes,
+      allowedChannels: row.allowedChannels?.length ? (row.allowedChannels as Channel[]) : null,
+    });
+    await next();
+  };
+}
+
+/** Refuses (403) an app API key without `scope`. Mount before request validation so scope errors win over 400s. */
+export function requireApiScope(scope: ApiKeyScope): MiddlewareHandler<AppEnv> {
+  return async (c, next) => {
+    assertScope(c.var.apiKey.scopes, scope);
     await next();
   };
 }
@@ -74,26 +111,91 @@ export function hasAdminClaim(payload: JWTPayload, claim: string, value: string)
   return Array.isArray(v) ? v.map(String).includes(value) : v === value;
 }
 
-export function adminAuth(config: Config): MiddlewareHandler<AdminEnv> {
+export function isAdminToken(token: string): boolean {
+  return token.startsWith(ADMIN_TOKEN_PREFIX);
+}
+
+/** Look up an admin token (hashed, not revoked, not expired). */
+export async function verifyAdminToken(deps: Pick<Deps, "db">, token: string, now = new Date()): Promise<AdminPrincipal> {
+  const [row] = await deps.db
+    .select()
+    .from(adminTokens)
+    .where(and(eq(adminTokens.tokenHash, sha256Hex(token)), isNull(adminTokens.revokedAt), gt(adminTokens.expiresAt, now)));
+  if (!row) throw new ApiError(401, "unauthorized", "invalid, revoked or expired admin token");
+  if (!row.lastUsedAt || now.getTime() - row.lastUsedAt.getTime() > 60_000) {
+    void deps.db.update(adminTokens).set({ lastUsedAt: now }).where(eq(adminTokens.id, row.id)).catch(() => {});
+  }
+  const scopes = row.scopes.filter((s): s is AdminScope => (ADMIN_SCOPES as readonly string[]).includes(s));
+  return { kind: "token", sub: row.id, name: row.name, scopes };
+}
+
+/** Record an admin action. Never fails the request. */
+export async function audit(
+  deps: Pick<Deps, "db">,
+  who: AdminPrincipal,
+  action: string,
+  extra: { target?: string; status?: number; detail?: Record<string, unknown> } = {},
+) {
+  try {
+    await deps.db.insert(adminAudit).values({
+      actorKind: who.kind,
+      actorId: who.sub,
+      actorName: who.name ?? null,
+      action,
+      target: extra.target ?? null,
+      status: extra.status ?? null,
+      detail: extra.detail ?? null,
+    });
+  } catch (err) {
+    console.warn(`audit log write failed: ${(err as Error).message}`);
+  }
+}
+
+/**
+ * Admin API authentication: an OIDC access token from a signed-in admin (all admin scopes)
+ * or an admin token (rba_...) with its own scopes. GET needs admin:read, other methods admin:write.
+ * Every admin-token request and every change by a signed-in admin is written to the audit log.
+ */
+export function adminAuth(deps: Pick<Deps, "db" | "config">): MiddlewareHandler<AdminEnv> {
+  const { config } = deps;
   const verifier = new OidcVerifier(config);
   return async (c, next) => {
-    if (config.ADMIN_AUTH_DISABLED) {
-      c.set("admin", { sub: "dev", name: "Local development" });
-      return next();
-    }
     const token = bearer(c.req.header("authorization"));
-    if (!token) throw new ApiError(401, "unauthorized", "sign in required");
-    let payload: JWTPayload;
-    try {
-      payload = await verifier.verify(token);
-    } catch (err) {
-      if (err instanceof ApiError) throw err;
-      throw new ApiError(401, "unauthorized", "invalid or expired token");
+    let who: AdminPrincipal;
+    if (token && isAdminToken(token)) {
+      who = await verifyAdminToken(deps, token);
+    } else if (config.ADMIN_AUTH_DISABLED) {
+      who = { kind: "user", sub: "dev", name: "Local development", scopes: [...ADMIN_SCOPES] };
+    } else {
+      if (!token) throw new ApiError(401, "unauthorized", "sign in required");
+      let payload: JWTPayload;
+      try {
+        payload = await verifier.verify(token);
+      } catch (err) {
+        if (err instanceof ApiError) throw err;
+        throw new ApiError(401, "unauthorized", "invalid or expired token");
+      }
+      if (!hasAdminClaim(payload, config.OIDC_ADMIN_CLAIM, config.OIDC_ADMIN_VALUE)) {
+        throw new ApiError(403, "forbidden", "not an administrator");
+      }
+      who = {
+        kind: "user",
+        sub: String(payload.sub),
+        name: typeof payload.name === "string" ? payload.name : undefined,
+        scopes: [...ADMIN_SCOPES],
+      };
     }
-    if (!hasAdminClaim(payload, config.OIDC_ADMIN_CLAIM, config.OIDC_ADMIN_VALUE)) {
-      throw new ApiError(403, "forbidden", "not an administrator");
-    }
-    c.set("admin", { sub: String(payload.sub), name: typeof payload.name === "string" ? payload.name : undefined });
+    assertScope(who.scopes, adminScopeFor(c.req.method));
+    c.set("admin", who);
     await next();
+    if (who.kind === "token" || c.req.method !== "GET") {
+      await audit(deps, who, `${c.req.method} ${c.req.path}`, { target: c.req.path, status: c.res.status });
+    }
   };
 }
+
+/** Routes only a signed-in admin may use (API keys, apps, admin tokens). */
+export const userOnly: MiddlewareHandler<AdminEnv> = async (c, next) => {
+  if (c.var.admin.kind !== "user") throw new ApiError(403, "forbidden", "only a signed-in administrator can do this");
+  await next();
+};

@@ -30,4 +30,17 @@ provider adapters, attachment storage and an admin UI. Deferred:
 - [ ] Edit app settings (rate limit, allowed templates, webhook URL) in the UI (API exists).
 - [ ] Evolution QR pairing from the WhatsApp page.
 - [ ] Message log paging and CSV export.
-- [ ] Audit of admin actions.
+
+## Done
+
+- [x] Per-app senders (email from-addresses, MsgOwl sender IDs, WhatsApp instance/number), template pins, `from` on send.
+- [x] Scoped API keys (`messages:send`, `messages:read`, `attachments:write`) with optional channel limits.
+- [x] Admin tokens for AI agents (hashed, expiring, scoped) and an audit log of admin actions.
+- [x] MCP endpoint (`/mcp`) for agents.
+
+## Access and agents
+
+- [ ] Rate limits and per-token tool allow-lists for admin tokens.
+- [ ] MCP OAuth (protected resource metadata) so clients can sign in without a pasted token.
+- [ ] Audit log paging, filters and export in the admin UI.
+- [ ] Per-sender verification status from Cloudflare Email Sending.
