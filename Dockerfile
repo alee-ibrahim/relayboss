@@ -33,4 +33,5 @@ WORKDIR /app/apps/api
 USER node
 EXPOSE 8080
 HEALTHCHECK --interval=30s --timeout=5s CMD wget -qO- http://127.0.0.1:8080/healthz || exit 1
-CMD ["node", "--enable-source-maps", "dist/index.mjs"]
+# instrument.mjs sets up optional error tracking (SENTRY_DSN) before the app loads; a no-op without it.
+CMD ["node", "--enable-source-maps", "--import", "./dist/instrument.mjs", "dist/index.mjs"]

@@ -27,6 +27,7 @@
     "@modelcontextprotocol/server": "2.4.0",
     "@relayboss/providers": "workspace:*",
     "@relayboss/shared": "workspace:*",
+    "@sentry/node": "11.23.0",
     "drizzle-orm": "0.45.4",
     "hono": "4.13.23",
     "jose": "6.3.0",

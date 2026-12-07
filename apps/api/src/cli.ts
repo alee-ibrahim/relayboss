@@ -22,7 +22,7 @@ const { db, pool } = createDb(databaseUrl);
 try {
   switch (cmd) {
     case "migrate": {
-      await runMigrations(db, process.env.MIGRATIONS_DIR ?? path.resolve(import.meta.dirname, "../drizzle"));
+      await runMigrations(databaseUrl, process.env.MIGRATIONS_DIR ?? path.resolve(import.meta.dirname, "../drizzle"));
       console.info("migrations applied");
       break;
     }
