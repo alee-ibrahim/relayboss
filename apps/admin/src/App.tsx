@@ -1,6 +1,7 @@
 import { NavLink, Navigate, Route, Routes } from "react-router";
 import { buttonVariants } from "@/components/ui/button";
 import { Separator } from "@/components/ui/separator";
+import { AgentsPage } from "@/pages/Agents";
 import { AppsPage } from "@/pages/Apps";
 import { MessagesPage } from "@/pages/Messages";
 import { OptOutsPage } from "@/pages/OptOuts";
@@ -12,6 +13,7 @@ const NAV = [
   { to: "/templates", label: "Templates" },
   { to: "/apps", label: "Apps & keys" },
   { to: "/opt-outs", label: "Opt-outs" },
+  { to: "/agents", label: "Agents & audit" },
   { to: "/whatsapp", label: "WhatsApp" },
 ];
 
@@ -38,6 +40,7 @@ export function App() {
           <Route path="/templates" element={<TemplatesPage />} />
           <Route path="/apps" element={<AppsPage />} />
           <Route path="/opt-outs" element={<OptOutsPage />} />
+          <Route path="/agents" element={<AgentsPage />} />
           <Route path="/whatsapp" element={<WhatsAppPage />} />
           <Route path="*" element={<Navigate to="/messages" replace />} />
         </Routes>

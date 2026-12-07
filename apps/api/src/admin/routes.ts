@@ -1,30 +1,32 @@
 import { zValidator } from "@hono/zod-validator";
-import {
-  CHANNELS,
-  extractVariables,
-  LANGS,
-  MESSAGE_STATUSES,
-  normalizeEmail,
-  normalizePhone,
-  renderVariant,
-  smsInfo,
-  TemplateError,
-} from "@relayboss/shared";
-import { and, asc, desc, eq, ilike, inArray, lt, or, type SQL } from "drizzle-orm";
+import { CHANNELS, LANGS, MESSAGE_STATUSES, renderVariant, smsInfo, TemplateError } from "@relayboss/shared";
+import { and, desc, eq, isNull, lt } from "drizzle-orm";
 import { Hono } from "hono";
 import { randomBytes } from "node:crypto";
 import { z } from "zod";
-import { apiKeys, apps, deliveryEvents, messages, optOuts, templates, templateVariants } from "../db/schema";
+import { adminAudit, adminTokens, apiKeys, apps, optOuts, templates, templateVariants } from "../db/schema";
 import type { Deps } from "../deps";
-import { adminAuth, type AdminEnv } from "../lib/auth";
-import { generateApiKey } from "../lib/crypto";
+import { adminAuth, userOnly, type AdminEnv } from "../lib/auth";
+import { generateAdminToken, generateApiKey } from "../lib/crypto";
 import { ApiError } from "../lib/errors";
-import { getMessage, listDeliveriesFor, messageView, toVariant } from "../services/messages";
+import { ADMIN_SCOPES, API_KEY_SCOPES } from "../lib/scopes";
+import {
+  addOptOut,
+  getMessageDetail,
+  listAppsWithSenders,
+  listTemplates,
+  removeOptOut,
+  searchMessages,
+  updateTemplate,
+  upsertVariant,
+} from "../services/admin";
+import { toVariant } from "../services/messages";
+import { addSender, allowedEmailDomains, removeSender, senderView, setDefaultSender } from "../services/senders";
 
 const appIdSchema = z.string().regex(/^[a-z0-9][a-z0-9_-]{1,31}$/, "lowercase letters, digits, _ and -");
 const templateKeySchema = z.string().regex(/^[a-z0-9_-]+\.[a-z0-9_.-]+$/, "use <app>.<name>");
 
-const variantSchema = z.object({
+export const variantSchema = z.object({
   channel: z.enum(CHANNELS),
   lang: z.enum(LANGS),
   subject: z.string().max(300).nullable().optional(),
@@ -43,15 +45,23 @@ const appSchema = z.object({
   disabled: z.boolean().optional(),
 });
 
+export const senderSchema = z.object({
+  channel: z.enum(["email", "sms"]),
+  value: z.string().min(1).max(320),
+  displayName: z.string().max(100).nullable().optional(),
+  replyTo: z.string().max(320).nullable().optional(),
+  isDefault: z.boolean().optional(),
+});
+
 /**
  * Admin API, mounted at /admin/api and called by the admin UI through hono/client.
- * Every route needs an OIDC access token (see lib/auth.ts).
+ * Every route needs an OIDC access token or an admin token (see lib/auth.ts).
  */
 export function adminRoutes(deps: Deps) {
   const { db } = deps;
 
   return new Hono<AdminEnv>()
-    .use(adminAuth(deps.config))
+    .use(adminAuth(deps))
     .get("/me", (c) => c.json(c.var.admin))
 
     .get(
@@ -66,76 +76,16 @@ export function adminRoutes(deps: Deps) {
           limit: z.coerce.number().int().min(1).max(200).default(50),
         }),
       ),
-      async (c) => {
-        const q = c.req.valid("query");
-        const conds: SQL[] = [];
-        if (q.app) conds.push(eq(messages.appId, q.app));
-        if (q.status) conds.push(eq(messages.status, q.status));
-        if (q.before) conds.push(lt(messages.createdAt, new Date(q.before)));
-        if (q.q) {
-          const like = `%${q.q.replace(/[%_\\]/g, "\\$&")}%`;
-          conds.push(
-            or(ilike(messages.templateKey, like), ilike(messages.toPhone, like), ilike(messages.toEmail, like), eq(messages.idempotencyKey, q.q))!,
-          );
-        }
-        const rows = await db
-          .select()
-          .from(messages)
-          .where(conds.length ? and(...conds) : undefined)
-          .orderBy(desc(messages.createdAt))
-          .limit(q.limit);
-        const ds = await listDeliveriesFor(deps, rows.map((r) => r.id));
-        return c.json({
-          items: rows.map((m) => ({
-            ...messageView(m, ds.filter((d) => d.messageId === m.id)),
-            to_phone: m.toPhone,
-            to_email: m.toEmail,
-          })),
-        });
-      },
+      async (c) => c.json({ items: await searchMessages(deps, c.req.valid("query")) }),
     )
 
     .get("/messages/:id", zValidator("param", z.object({ id: z.uuid() })), async (c) => {
-      const full = await getMessage(deps, c.req.valid("param").id);
-      if (!full) throw new ApiError(404, "not_found", "message not found");
-      const ids = full.deliveries.map((d) => d.id);
-      const events = ids.length
-        ? await db.select().from(deliveryEvents).where(inArray(deliveryEvents.deliveryId, ids)).orderBy(asc(deliveryEvents.at))
-        : [];
-      return c.json({
-        ...messageView(full.message, full.deliveries),
-        to_phone: full.message.toPhone,
-        to_email: full.message.toEmail,
-        vars: full.message.vars,
-        channels: full.message.requestedChannels,
-        attachments: full.message.attachments,
-        events: events.map((e) => ({ delivery_id: e.deliveryId, status: e.status, detail: e.detail, at: e.at.toISOString() })),
-      });
+      const detail = await getMessageDetail(deps, c.req.valid("param").id);
+      if (!detail) throw new ApiError(404, "not_found", "message not found");
+      return c.json(detail);
     })
 
-    .get("/templates", async (c) => {
-      const ts = await db.select().from(templates).orderBy(asc(templates.key));
-      const vs = ts.length
-        ? await db.select().from(templateVariants).where(inArray(templateVariants.templateId, ts.map((t) => t.id)))
-        : [];
-      return c.json({
-        items: ts.map((t) => ({
-          id: t.id,
-          key: t.key,
-          appId: t.appId,
-          description: t.description,
-          updatedAt: t.updatedAt.toISOString(),
-          variants: vs
-            .filter((v) => v.templateId === t.id)
-            .map((v) => ({
-              ...toVariant(v),
-              id: v.id,
-              variables: extractVariables(`${v.subject ?? ""} ${v.body} ${v.html ?? ""}`),
-              sms: v.channel === "sms" ? smsInfo(v.body) : null,
-            })),
-        })),
-      });
-    })
+    .get("/templates", async (c) => c.json({ items: await listTemplates(deps) }))
 
     .post(
       "/templates",
@@ -151,29 +101,23 @@ export function adminRoutes(deps: Deps) {
       },
     )
 
-    .put("/templates/:id/variants", zValidator("param", z.object({ id: z.uuid() })), zValidator("json", variantSchema), async (c) => {
-      const { id } = c.req.valid("param");
-      const v = c.req.valid("json");
-      const values = {
-        templateId: id,
-        channel: v.channel,
-        lang: v.lang,
-        subject: v.subject ?? null,
-        body: v.body,
-        html: v.html ?? null,
-        metaTemplateName: v.metaTemplateName ?? null,
-        metaLanguage: v.metaLanguage ?? null,
-        metaParams: v.metaParams ?? null,
-        updatedAt: new Date(),
-      };
-      const [row] = await db
-        .insert(templateVariants)
-        .values(values)
-        .onConflictDoUpdate({ target: [templateVariants.templateId, templateVariants.channel, templateVariants.lang], set: values })
-        .returning();
-      await db.update(templates).set({ updatedAt: new Date() }).where(eq(templates.id, id));
-      return c.json({ id: row!.id, sms: v.channel === "sms" ? smsInfo(v.body) : null });
-    })
+    .patch(
+      "/templates/:id",
+      zValidator("param", z.object({ id: z.uuid() })),
+      zValidator(
+        "json",
+        z.object({
+          description: z.string().max(500).optional(),
+          emailSender: z.string().max(320).nullable().optional(),
+          smsSender: z.string().max(11).nullable().optional(),
+        }),
+      ),
+      async (c) => c.json(await updateTemplate(deps, c.req.valid("param").id, c.req.valid("json"))),
+    )
+
+    .put("/templates/:id/variants", zValidator("param", z.object({ id: z.uuid() })), zValidator("json", variantSchema), async (c) =>
+      c.json(await upsertVariant(deps, c.req.valid("param").id, c.req.valid("json"))),
+    )
 
     .delete("/templates/:id/variants/:variantId", async (c) => {
       await db
@@ -205,32 +149,9 @@ export function adminRoutes(deps: Deps) {
       },
     )
 
-    .get("/apps", async (c) => {
-      const as = await db.select().from(apps).orderBy(asc(apps.id));
-      const ks = await db.select().from(apiKeys).orderBy(desc(apiKeys.createdAt));
-      return c.json({
-        items: as.map((a) => ({
-          id: a.id,
-          name: a.name,
-          statusWebhookUrl: a.statusWebhookUrl,
-          rateLimitPerMinute: a.rateLimitPerMinute,
-          allowedTemplates: a.allowedTemplates,
-          disabled: a.disabled,
-          keys: ks
-            .filter((k) => k.appId === a.id)
-            .map((k) => ({
-              id: k.id,
-              name: k.name,
-              prefix: k.prefix,
-              createdAt: k.createdAt.toISOString(),
-              lastUsedAt: k.lastUsedAt?.toISOString() ?? null,
-              revokedAt: k.revokedAt?.toISOString() ?? null,
-            })),
-        })),
-      });
-    })
+    .get("/apps", async (c) => c.json({ items: await listAppsWithSenders(deps) }))
 
-    .post("/apps", zValidator("json", appSchema.extend({ id: appIdSchema })), async (c) => {
+    .post("/apps", userOnly, zValidator("json", appSchema.extend({ id: appIdSchema })), async (c) => {
       const a = c.req.valid("json");
       const webhookSecret = randomBytes(32).toString("base64url");
       const [row] = await db
@@ -243,28 +164,99 @@ export function adminRoutes(deps: Deps) {
       return c.json({ id: row.id, webhookSecret }, 201);
     })
 
-    .patch("/apps/:id", zValidator("json", appSchema.partial()), async (c) => {
+    .patch("/apps/:id", userOnly, zValidator("json", appSchema.partial()), async (c) => {
       const patch = c.req.valid("json");
       const [row] = await db.update(apps).set(patch).where(eq(apps.id, c.req.param("id"))).returning({ id: apps.id });
       if (!row) throw new ApiError(404, "not_found", "app not found");
       return c.json({ id: row.id });
     })
 
-    .post("/apps/:id/keys", zValidator("json", z.object({ name: z.string().min(1).max(100) })), async (c) => {
+    .put(
+      "/apps/:id/whatsapp-sender",
+      zValidator("json", z.object({ whatsappSender: z.string().trim().max(200).nullable() })),
+      async (c) => {
+        const value = c.req.valid("json").whatsappSender || null;
+        const [row] = await db.update(apps).set({ whatsappSender: value }).where(eq(apps.id, c.req.param("id"))).returning({ id: apps.id });
+        if (!row) throw new ApiError(404, "not_found", "app not found");
+        return c.json({ id: row.id, whatsappSender: value });
+      },
+    )
+
+    .post("/apps/:id/senders", zValidator("json", senderSchema), async (c) => {
       const appId = c.req.param("id");
-      const [app] = await db.select().from(apps).where(eq(apps.id, appId));
+      const [app] = await db.select({ id: apps.id }).from(apps).where(eq(apps.id, appId));
       if (!app) throw new ApiError(404, "not_found", "app not found");
-      const { key, prefix, hash } = generateApiKey(appId);
-      const [row] = await db.insert(apiKeys).values({ appId, name: c.req.valid("json").name, prefix, keyHash: hash }).returning();
-      return c.json({ id: row!.id, key, prefix }, 201);
+      return c.json(senderView(await addSender(deps, appId, c.req.valid("json"))), 201);
     })
 
-    .delete("/apps/:id/keys/:keyId", async (c) => {
+    .post("/apps/:id/senders/:senderId/default", async (c) =>
+      c.json(senderView(await setDefaultSender(deps, c.req.param("id"), c.req.param("senderId")))),
+    )
+
+    .delete("/apps/:id/senders/:senderId", async (c) => {
+      await removeSender(deps, c.req.param("id"), c.req.param("senderId"));
+      return c.json({ ok: true });
+    })
+
+    .post(
+      "/apps/:id/keys",
+      userOnly,
+      zValidator(
+        "json",
+        z.object({
+          name: z.string().min(1).max(100),
+          scopes: z.array(z.enum(API_KEY_SCOPES)).min(1).default([...API_KEY_SCOPES]),
+          allowedChannels: z.array(z.enum(CHANNELS)).min(1).nullable().optional(),
+        }),
+      ),
+      async (c) => {
+        const appId = c.req.param("id");
+        const [app] = await db.select().from(apps).where(eq(apps.id, appId));
+        if (!app) throw new ApiError(404, "not_found", "app not found");
+        const body = c.req.valid("json");
+        const { key, prefix, hash } = generateApiKey(appId);
+        const [row] = await db
+          .insert(apiKeys)
+          .values({
+            appId,
+            name: body.name,
+            prefix,
+            keyHash: hash,
+            scopes: [...new Set(body.scopes)],
+            allowedChannels: body.allowedChannels ? [...new Set(body.allowedChannels)] : null,
+          })
+          .returning();
+        // The key is shown once; only its hash is stored.
+        return c.json({ id: row!.id, key, prefix, scopes: row!.scopes, allowedChannels: row!.allowedChannels }, 201);
+      },
+    )
+
+    .delete("/apps/:id/keys/:keyId", userOnly, async (c) => {
       await db
         .update(apiKeys)
         .set({ revokedAt: new Date() })
         .where(and(eq(apiKeys.id, c.req.param("keyId")), eq(apiKeys.appId, c.req.param("id"))));
       return c.json({ ok: true });
+    })
+
+    .get("/sender-options", async (c) => {
+      const sms = deps.providers.sms;
+      let smsSenderIds: { name: string; status: string }[] | null = null;
+      let smsSenderIdsError: string | null = null;
+      if (sms?.listSenderIds) {
+        try {
+          smsSenderIds = await sms.listSenderIds();
+        } catch (err) {
+          smsSenderIdsError = (err as Error).message;
+        }
+      }
+      return c.json({
+        emailDomains: allowedEmailDomains(deps.config),
+        smsProvider: sms?.name ?? null,
+        smsSenderIds,
+        smsSenderIdsError,
+        whatsappProvider: deps.providers.whatsapp?.name ?? null,
+      });
     })
 
     .get("/opt-outs", async (c) => {
@@ -277,21 +269,97 @@ export function adminRoutes(deps: Deps) {
       zValidator("json", z.object({ kind: z.enum(["phone", "email"]), value: z.string().min(3).max(200), reason: z.string().max(500).optional() })),
       async (c) => {
         const { kind, value, reason } = c.req.valid("json");
-        const normalized =
-          kind === "email"
-            ? normalizeEmail(value)
-            : normalizePhone(value, { defaultCountryCode: deps.config.DEFAULT_COUNTRY_CODE, localLength: deps.config.LOCAL_NUMBER_LENGTH });
-        if (!normalized) throw new ApiError(422, "invalid_value", "not a valid phone number");
-        await db.insert(optOuts).values({ kind, value: normalized, reason: reason ?? null }).onConflictDoNothing();
-        return c.json({ kind, value: normalized }, 201);
+        return c.json(await addOptOut(deps, kind, value, reason), 201);
       },
     )
 
     .delete("/opt-outs/:kind/:value", async (c) => {
       const kind = c.req.param("kind") === "email" ? "email" : "phone";
-      await db.delete(optOuts).where(and(eq(optOuts.kind, kind), eq(optOuts.value, c.req.param("value"))));
+      await removeOptOut(deps, kind, c.req.param("value"));
       return c.json({ ok: true });
     })
+
+    .get("/admin-tokens", userOnly, async (c) => {
+      const rows = await db.select().from(adminTokens).orderBy(desc(adminTokens.createdAt));
+      return c.json({
+        items: rows.map((t) => ({
+          id: t.id,
+          name: t.name,
+          prefix: t.prefix,
+          scopes: t.scopes,
+          createdByName: t.createdByName ?? t.createdBy,
+          createdAt: t.createdAt.toISOString(),
+          expiresAt: t.expiresAt.toISOString(),
+          lastUsedAt: t.lastUsedAt?.toISOString() ?? null,
+          revokedAt: t.revokedAt?.toISOString() ?? null,
+        })),
+      });
+    })
+
+    .post(
+      "/admin-tokens",
+      userOnly,
+      zValidator(
+        "json",
+        z.object({
+          name: z.string().min(1).max(100),
+          scopes: z.array(z.enum(ADMIN_SCOPES)).min(1),
+          expiresInDays: z.number().int().min(1).max(3650).default(30),
+        }),
+      ),
+      async (c) => {
+        const body = c.req.valid("json");
+        if (body.expiresInDays > deps.config.ADMIN_TOKEN_MAX_DAYS) {
+          throw new ApiError(422, "too_long", `admin tokens may last at most ${deps.config.ADMIN_TOKEN_MAX_DAYS} days`);
+        }
+        const who = c.var.admin;
+        const { token, prefix, hash } = generateAdminToken();
+        const expiresAt = new Date(Date.now() + body.expiresInDays * 86_400_000);
+        const [row] = await db
+          .insert(adminTokens)
+          .values({
+            name: body.name,
+            prefix,
+            tokenHash: hash,
+            scopes: [...new Set(body.scopes)],
+            createdBy: who.sub,
+            createdByName: who.name ?? null,
+            expiresAt,
+          })
+          .returning();
+        // The token is shown once; only its hash is stored.
+        return c.json({ id: row!.id, token, prefix, scopes: row!.scopes, expiresAt: expiresAt.toISOString() }, 201);
+      },
+    )
+
+    .delete("/admin-tokens/:id", userOnly, async (c) => {
+      await db
+        .update(adminTokens)
+        .set({ revokedAt: new Date() })
+        .where(and(eq(adminTokens.id, c.req.param("id")), isNull(adminTokens.revokedAt)));
+      return c.json({ ok: true });
+    })
+
+    .get(
+      "/audit",
+      zValidator(
+        "query",
+        z.object({
+          before: z.coerce.number().int().positive().optional(),
+          limit: z.coerce.number().int().min(1).max(500).default(100),
+        }),
+      ),
+      async (c) => {
+        const q = c.req.valid("query");
+        const rows = await db
+          .select()
+          .from(adminAudit)
+          .where(q.before ? lt(adminAudit.id, q.before) : undefined)
+          .orderBy(desc(adminAudit.id))
+          .limit(q.limit);
+        return c.json({ items: rows.map((r) => ({ ...r, at: r.at.toISOString() })) });
+      },
+    )
 
     .get("/whatsapp/status", async (c) => {
       const wa = deps.providers.whatsapp;

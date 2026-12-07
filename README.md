@@ -14,7 +14,8 @@ falls back when a channel does not deliver, and keeps an audit log of everything
 - **Queue** on the same Postgres ([pg-boss](https://github.com/timgit/pg-boss)): retries with backoff, delayed SMS
   fallback, idempotency, cron polling.
 - **Admin UI** (React + [shadcn/ui](https://ui.shadcn.com)) behind any OIDC provider: message log, templates,
-  app keys, opt-outs, WhatsApp connection status.
+  apps with their senders and scoped keys, opt-outs, WhatsApp connection status, admin tokens and audit log.
+- **AI agents:** scoped, expiring admin tokens and an [MCP](https://modelcontextprotocol.io) endpoint.
 
 Status: early MVP. See [ROADMAP.md](ROADMAP.md).
 
@@ -58,7 +59,7 @@ Create an app and an API key (or use the admin UI):
 ```sh
 cd apps/api
 pnpm exec tsx src/cli.ts app:create vms "Visitor management" https://vms.example.com/hooks/relayboss
-pnpm exec tsx src/cli.ts key:create vms "production"
+pnpm exec tsx src/cli.ts key:create vms "production"   # all scopes; use the admin UI to limit scopes/channels
 ```
 
 In the container image the same commands are `node dist/cli.mjs ...`.
@@ -114,6 +115,33 @@ curl -X POST http://localhost:8080/v1/attachments -H "Authorization: Bearer rb_v
   -H "Content-Type: application/json" -d '{"url": "https://files.example.com/pass.pdf"}'
 ```
 
+### Senders
+
+Each app has its own senders, managed on the **Apps** page:
+
+- **Email:** from-addresses with an optional display name and reply-to. Their domain must be in
+  `EMAIL_ALLOWED_DOMAINS` (empty = the domain of `EMAIL_FROM`).
+- **SMS:** MsgOwl sender IDs. With the `sms_headers.read` scope on the MsgOwl key, the admin UI lists the
+  account's sender IDs (`GET /sms_headers`) to choose from.
+- **WhatsApp:** one Evolution instance name or Meta `phone_number_id` per app.
+
+One sender per channel is the default. A message can pick another of its app's senders:
+
+```json
+{ "template": "hr.payslip", "to": { "email": "staff@example.com" }, "from": { "email": "hr@example.com", "sms": "ExampleHR" } }
+```
+
+A `from` that is not on the app's list is refused with `403 sender_not_allowed`. Templates can pin a sender
+(used when the sending app has it). Order: request `from`, template pin, app default, then the global
+`EMAIL_FROM` / `MSGOWL_SENDER_ID` / WhatsApp settings.
+
+### API key scopes
+
+Keys carry scopes: `messages:send`, `messages:read`, `attachments:write` (all three by default), and optionally
+a list of channels they may send on. A missing scope or channel answers `403 insufficient_scope` /
+`403 channel_not_allowed`; with `channels: "auto"` a channel-limited key only routes over its channels.
+The key is shown once.
+
 ### Status webhooks to your app
 
 Give an app a status webhook URL and RelayBoss POSTs every status change (`delivered`, `read`, `failed`, ...):
@@ -150,8 +178,8 @@ template name, language and parameter order on the WhatsApp variant.
 is retried after its `Retry-After`.
 
 **Cloudflare Email Service** (REST API, `POST /accounts/{account_id}/email/sending/send`):
-`CLOUDFLARE_ACCOUNT_ID`, `CLOUDFLARE_API_TOKEN` (Email Sending permission), `EMAIL_FROM` on a domain set up for
-Email Sending. Messages are capped at 25 MiB including attachments. Dhivehi emails are rendered right-to-left
+`CLOUDFLARE_ACCOUNT_ID`, `CLOUDFLARE_API_TOKEN` (Email Sending permission), `EMAIL_FROM` (fallback sender) on a
+domain set up for Email Sending, `EMAIL_ALLOWED_DOMAINS` for per-app senders. Messages are capped at 25 MiB including attachments. Dhivehi emails are rendered right-to-left
 with a larger (about 1.3×) font.
 
 **Storage:** any S3-compatible service (`S3_ENDPOINT`, `S3_BUCKET`, keys, `S3_FORCE_PATH_STYLE`). Files are
@@ -161,6 +189,29 @@ kept for `ATTACHMENT_RETENTION_DAYS` (30); the audit log keeps name, hash and si
 `OIDC_CLIENT_ID` (a public SPA client with redirect URI `https://<host>/`), `OIDC_SCOPES`, `OIDC_AUDIENCE`.
 Restrict admins with `OIDC_ADMIN_CLAIM` / `OIDC_ADMIN_VALUE` (e.g. a group id in the `groups` claim).
 
+## AI agents: admin tokens and MCP
+
+A signed-in admin can create **admin tokens** (`rba_…`, page *Agents & audit*) for AI agents and scripts. Tokens
+are stored hashed, expire (at most `ADMIN_TOKEN_MAX_DAYS`, default 90) and can be revoked. Scopes:
+
+| Scope | Allows |
+| --- | --- |
+| `admin:read` | message log and delivery status, templates, apps and senders, opt-outs, audit log |
+| `admin:write` | edit templates and senders, add/remove opt-outs, send test messages |
+
+Tokens can never create API keys, apps or other admin tokens. The admin API (`/admin/api/*`) accepts them as
+a bearer token, and every token request (plus every change by a signed-in admin) goes to the audit log.
+
+**MCP:** `POST /mcp` is a stateless [Model Context Protocol](https://modelcontextprotocol.io) endpoint
+(Streamable HTTP) authenticated with an admin token. Tools: `search_messages`, `get_message`, `list_templates`,
+`get_template`, `update_template`, `list_apps`, `add_opt_out`, `remove_opt_out`, `send_test_message`. A token
+only sees the tools its scopes allow. Example client config:
+
+```json
+{ "mcpServers": { "relayboss": { "type": "http", "url": "https://relayboss.example.com/mcp",
+  "headers": { "Authorization": "Bearer rba_..." } } } }
+```
+
 ## Exposure
 
 Only two routes need to be reachable from the internet:
@@ -168,7 +219,7 @@ Only two routes need to be reachable from the internet:
 - `GET /d/{token}` — signed, expiring (7 days) attachment downloads linked from SMS;
 - `GET|POST /webhooks/meta` — Meta webhooks (signature-checked).
 
-Keep `/v1/*`, `/admin/*`, `/webhooks/evolution`, `/docs` and `/openapi.json` on your internal network.
+Keep `/v1/*`, `/admin/*`, `/mcp`, `/webhooks/evolution`, `/docs` and `/openapi.json` on your internal network.
 
 ## Development
 

@@ -61,11 +61,11 @@ export class MetaProvider implements WhatsAppProvider {
     return { authorization: `Bearer ${this.config.accessToken}` };
   }
 
-  private async postMessage(payload: Record<string, unknown>): Promise<string> {
+  private async postMessage(phoneNumberId: string, payload: Record<string, unknown>): Promise<string> {
     const res = await requestJson<{ messages?: Array<{ id: string }> }>(
       this.name,
       this.fetchFn,
-      `${this.base}/${this.config.phoneNumberId}/messages`,
+      `${this.base}/${encodeURIComponent(phoneNumberId)}/messages`,
       {
         method: "POST",
         headers: { ...this.auth, "content-type": "application/json" },
@@ -79,7 +79,7 @@ export class MetaProvider implements WhatsAppProvider {
   }
 
   /** Upload media and return its Meta media id. */
-  async uploadMedia(file: MediaFile): Promise<string> {
+  async uploadMedia(file: MediaFile, phoneNumberId = this.config.phoneNumberId): Promise<string> {
     const form = new FormData();
     form.append("messaging_product", "whatsapp");
     form.append("type", file.contentType);
@@ -87,7 +87,7 @@ export class MetaProvider implements WhatsAppProvider {
     const res = await requestJson<{ id?: string }>(
       this.name,
       this.fetchFn,
-      `${this.base}/${this.config.phoneNumberId}/media`,
+      `${this.base}/${encodeURIComponent(phoneNumberId)}/media`,
       { method: "POST", headers: this.auth, body: form },
       describe,
     );
@@ -96,16 +96,17 @@ export class MetaProvider implements WhatsAppProvider {
   }
 
   async send(message: WhatsAppMessage): Promise<SendResult> {
+    const from = message.from || this.config.phoneNumberId;
     for (const file of message.media ?? []) {
-      const id = await this.uploadMedia(file);
+      const id = await this.uploadMedia(file, from);
       const type = mediaType(file.contentType);
       const media: Record<string, string> = { id };
       if (type === "document") media.filename = file.filename;
-      await this.postMessage({ to: message.to, type, [type]: media });
+      await this.postMessage(from, { to: message.to, type, [type]: media });
     }
     let id: string;
     if (message.template) {
-      id = await this.postMessage({
+      id = await this.postMessage(from, {
         to: message.to,
         type: "template",
         template: {
@@ -117,7 +118,7 @@ export class MetaProvider implements WhatsAppProvider {
         },
       });
     } else {
-      id = await this.postMessage({ to: message.to, type: "text", text: { body: message.text, preview_url: false } });
+      id = await this.postMessage(from, { to: message.to, type: "text", text: { body: message.text, preview_url: false } });
     }
     return { providerMessageId: id, status: "sent" };
   }

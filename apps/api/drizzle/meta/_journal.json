@@ -8,6 +8,13 @@
       "when": 1796652405074,
       "tag": "0000_init",
       "breakpoints": true
+    },
+    {
+      "idx": 1,
+      "version": "7",
+      "when": 1796654258194,
+      "tag": "0001_senders_scopes_admin_tokens",
+      "breakpoints": true
     }
   ]
 }

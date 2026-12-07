@@ -55,8 +55,11 @@ const schema = z.object({
   EMAIL_PROVIDER: z.enum(["cloudflare", "none"]).default("none"),
   CLOUDFLARE_ACCOUNT_ID: z.string().optional(),
   CLOUDFLARE_API_TOKEN: z.string().optional(),
+  /** Fallback from-address when an app has no email sender of its own. */
   EMAIL_FROM: z.string().optional(),
   EMAIL_REPLY_TO: z.string().optional(),
+  /** Comma-separated domains app email senders may use. Empty = only the domain of EMAIL_FROM. */
+  EMAIL_ALLOWED_DOMAINS: z.string().default(""),
 
   OIDC_ISSUER: z.string().optional(),
   OIDC_CLIENT_ID: z.string().optional(),
@@ -68,6 +71,8 @@ const schema = z.object({
   OIDC_ADMIN_VALUE: z.string().default(""),
   /** Local development only: skip admin authentication. */
   ADMIN_AUTH_DISABLED: bool.default(false),
+  /** Longest lifetime an admin token (agents, scripts) may be given. */
+  ADMIN_TOKEN_MAX_DAYS: z.coerce.number().int().positive().default(90),
   /** Directory with the built admin UI; served at / when present. */
   ADMIN_STATIC_DIR: z.string().default("./public"),
 });

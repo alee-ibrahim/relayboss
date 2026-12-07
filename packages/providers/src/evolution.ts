@@ -61,11 +61,11 @@ export class EvolutionProvider implements WhatsAppProvider {
     this.fetchFn = config.fetch ?? fetch;
   }
 
-  private post<T>(path: string, body: unknown): Promise<T> {
+  private post<T>(path: string, body: unknown, instance = this.config.instance): Promise<T> {
     return requestJson<T>(
       this.name,
       this.fetchFn,
-      `${this.base}${path}/${encodeURIComponent(this.config.instance)}`,
+      `${this.base}${path}/${encodeURIComponent(instance)}`,
       {
         method: "POST",
         headers: { apikey: this.config.apiKey, "content-type": "application/json" },
@@ -75,23 +75,29 @@ export class EvolutionProvider implements WhatsAppProvider {
     );
   }
 
-  private async sendMedia(to: string, file: MediaFile, caption?: string): Promise<EvolutionSendResponse> {
-    return this.post<EvolutionSendResponse>("/message/sendMedia", {
-      number: to,
-      mediatype: mediaType(file.contentType),
-      mimetype: file.contentType,
-      fileName: file.filename,
-      media: toBase64(file.data),
-      ...(caption ? { caption } : {}),
-    });
+  private async sendMedia(instance: string, to: string, file: MediaFile): Promise<EvolutionSendResponse> {
+    return this.post<EvolutionSendResponse>(
+      "/message/sendMedia",
+      {
+        number: to,
+        mediatype: mediaType(file.contentType),
+        mimetype: file.contentType,
+        fileName: file.filename,
+        media: toBase64(file.data),
+      },
+      instance,
+    );
   }
 
   async send(message: WhatsAppMessage): Promise<SendResult> {
+    const instance = message.from || this.config.instance;
     const media = message.media ?? [];
     let last: EvolutionSendResponse | undefined;
     // Media first; the text goes last so the tracked id is the one the recipient reads.
-    for (const file of media) last = await this.sendMedia(message.to, file);
-    if (message.text) last = await this.post<EvolutionSendResponse>("/message/sendText", { number: message.to, text: message.text });
+    for (const file of media) last = await this.sendMedia(instance, message.to, file);
+    if (message.text) {
+      last = await this.post<EvolutionSendResponse>("/message/sendText", { number: message.to, text: message.text }, instance);
+    }
     const id = last?.key?.id;
     if (!id) throw new ProviderError(this.name, "response has no message id", { body: last });
     return { providerMessageId: id, status: "sent" };

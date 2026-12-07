@@ -32,6 +32,8 @@ export interface WhatsAppMessage {
   /** Used by providers that require pre-approved templates (Meta) when set. */
   template?: WhatsAppTemplateRef;
   media?: MediaFile[];
+  /** Sending identity: Evolution instance name or Meta phone_number_id. Default: the provider's configured one. */
+  from?: string;
 }
 
 export interface ConnectionStatus {
@@ -62,6 +64,14 @@ export interface WhatsAppProvider {
 export interface SmsMessage {
   to: string;
   body: string;
+  /** Sender ID (alphanumeric header). Default: the provider's configured one. */
+  senderId?: string;
+}
+
+export interface SmsSenderId {
+  name: string;
+  /** Provider status, e.g. "approved" or "pending verification". */
+  status: string;
 }
 
 export interface SmsProvider {
@@ -69,11 +79,15 @@ export interface SmsProvider {
   send(message: SmsMessage): Promise<SendResult>;
   /** Poll the provider for the current status of a sent message. */
   getStatus(providerMessageId: string): Promise<StatusUpdate>;
+  /** Sender IDs registered with the provider, when it can list them. */
+  listSenderIds?(): Promise<SmsSenderId[]>;
 }
 
 export interface EmailMessage {
   to: string;
   from: string;
+  /** Display name shown with the from address. */
+  fromName?: string;
   replyTo?: string;
   subject: string;
   html?: string;
