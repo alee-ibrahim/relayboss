@@ -165,7 +165,8 @@ describe("API key scopes", () => {
       body: JSON.stringify({ url: "https://files.example.com/a.pdf" }),
     });
     expect(res.status).toBe(403);
-    expect(((await res.json()) as { error: { code: string } }).error.code).toBe("insufficient_scope");
+    expect(res.headers.get("content-type")).toBe("application/problem+json");
+    expect(await res.json()).toMatchObject({ code: "insufficient_scope", status: 403, required_scope: "attachments:write" });
   });
 
   it("refuses reading messages without messages:read", async () => {
@@ -258,7 +259,8 @@ describe("MCP endpoint", () => {
     expect(await callTool(deps, optOut, { kind: "email", value: "a@example.com" }, who)).toMatchObject({ isError: true });
     const get = tools.find((t) => t.name === "get_message")!;
     const res = await callTool(deps, get, { id: "6f1c2b9e-0000-4000-8000-000000000000" }, who);
-    expect(res).toMatchObject({ isError: true, content: [{ type: "text", text: "not_found: message not found" }] });
+    expect(res).toMatchObject({ isError: true, content: [{ type: "text" }] });
+    expect(JSON.parse((res.content[0] as { text: string }).text)).toMatchObject({ code: "not_found", status: 404, detail: "message not found" });
     expect(inserts).toEqual([expect.objectContaining({ action: "mcp:get_message", status: 404 })]);
   });
 

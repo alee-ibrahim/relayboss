@@ -33,6 +33,7 @@ export function testDeps(overrides: Partial<Deps> = {}): Deps {
     SMS_PROVIDER: "none",
     MSGOWL_BASE_URL: "https://rest.msgowl.com",
     MSGOWL_SENDS_PER_MINUTE: 45,
+    SMS_BALANCE_ALERT_BELOW: 0,
     EMAIL_PROVIDER: "none",
     EMAIL_FROM: "RelayBoss <noreply@example.com>",
     EMAIL_ALLOWED_DOMAINS: "example.com,example.org",

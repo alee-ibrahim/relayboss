@@ -55,6 +55,8 @@ const schema = z.object({
   MSGOWL_BASE_URL: z.string().default("https://rest.msgowl.com"),
   /** MsgOwl allows 50 POST/min per account; stay a little under. */
   MSGOWL_SENDS_PER_MINUTE: z.coerce.number().int().positive().default(45),
+  /** Alert operators (hourly check) when the SMS account balance drops below this. 0 = off. */
+  SMS_BALANCE_ALERT_BELOW: z.coerce.number().nonnegative().default(0),
 
   EMAIL_PROVIDER: z.enum(["cloudflare", "none"]).default("none"),
   CLOUDFLARE_ACCOUNT_ID: z.string().optional(),
@@ -77,6 +79,11 @@ const schema = z.object({
   ADMIN_AUTH_DISABLED: bool.default(false),
   /** Longest lifetime an admin token (agents, scripts) may be given. */
   ADMIN_TOKEN_MAX_DAYS: z.coerce.number().int().positive().default(90),
+  /**
+   * Optional URL that receives operator alerts as JSON (provider balance low, credentials rejected, account
+   * restricted). Alerts are also logged and sent to error tracking when it is configured.
+   */
+  ALERT_WEBHOOK_URL: z.url().optional(),
   /** Directory with the built admin UI; served at / when present. */
   ADMIN_STATIC_DIR: z.string().default("./public"),
 });

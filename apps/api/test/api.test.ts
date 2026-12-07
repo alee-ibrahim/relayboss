@@ -123,7 +123,8 @@ describe("HTTP app", () => {
     const app = createApp(testDeps());
     const res = await app.request("/v1/messages", { method: "POST", body: "{}", headers: { "content-type": "application/json" } });
     expect(res.status).toBe(401);
-    expect(await res.json()).toMatchObject({ error: { code: "unauthorized" } });
+    expect(res.headers.get("x-request-id")).toMatch(/^req_/);
+    expect(await res.json()).toMatchObject({ code: "unauthorized", status: 401, type: expect.stringContaining("docs/errors.md#unauthorized") });
   });
 
   it("rejects bad download tokens", async () => {

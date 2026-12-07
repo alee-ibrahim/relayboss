@@ -1,0 +1,308 @@
+/**
+ * Typed client for the RelayBoss HTTP API (mirrors /openapi.json), plus webhook signature verification.
+ * No dependencies: uses the global fetch and Web Crypto (Node 20+, Deno, Bun, browsers, workers).
+ */
+
+export type Channel = "whatsapp" | "sms" | "email";
+export type Lang = "dv" | "en";
+export type Status =
+  | "queued"
+  | "sending"
+  | "sent"
+  | "delivered"
+  | "read"
+  | "failed"
+  | "fallback_scheduled"
+  | "skipped"
+  | "cancelled";
+
+export type DeliveryErrorCode =
+  | "recipient_invalid"
+  | "recipient_not_on_whatsapp"
+  | "recipient_opted_out"
+  | "recipient_unreachable"
+  | "recipient_suppressed"
+  | "recipient_bounced"
+  | "outside_service_window"
+  | "provider_auth_failed"
+  | "provider_balance_low"
+  | "provider_rate_limited"
+  | "provider_account_restricted"
+  | "provider_not_configured"
+  | "sender_not_approved"
+  | "template_not_approved"
+  | "template_params_invalid"
+  | "content_rejected"
+  | "attachment_too_large"
+  | "attachment_rejected"
+  | "provider_bad_request"
+  | "provider_unavailable"
+  | "delivery_failed"
+  | "template_missing"
+  | "unknown_provider_error";
+
+export interface SendMessageRequest {
+  to: { phone?: string; email?: string };
+  /** Namespaced template key: <app>.<name> */
+  template: string;
+  lang?: Lang;
+  vars?: Record<string, string | number | boolean | null>;
+  /** "auto" (default) or a forced list. */
+  channels?: "auto" | Channel[];
+  /** Ids from uploadAttachment(). */
+  attachments?: string[];
+  from?: { email?: string; sms?: string };
+}
+
+export interface PlanEntry {
+  channel: Channel;
+  decision: "send" | "fallback" | "skip";
+  reason_code: string;
+  reason: string;
+  sender?: string | null;
+  checked_at?: string;
+  fallback_after_minutes?: number;
+}
+
+export interface ChannelError {
+  code: DeliveryErrorCode;
+  reason: string;
+  retryable: boolean;
+  provider_code: string | number | null;
+  provider_message: string | null;
+}
+
+export interface MessageChannel {
+  id: string | null;
+  channel: Channel;
+  status: Status;
+  sender: string | null;
+  provider: string | null;
+  provider_message_id: string | null;
+  attempts: number;
+  skip_reason: { code: string; reason: string } | null;
+  error: ChannelError | null;
+  fallback_for: string | null;
+  replaced_by: string | null;
+  scheduled_at: string | null;
+  timestamps: Partial<Record<"queued_at" | "sent_at" | "delivered_at" | "read_at" | "failed_at" | "skipped_at" | "cancelled_at", string>>;
+  timeline: Array<{ status: Status; at: string; note?: string }>;
+  provider_response: Record<string, unknown> | null;
+}
+
+export interface Message {
+  id: string;
+  object: "message";
+  app: string;
+  template: string;
+  lang: Lang;
+  status: Status;
+  to: { phone: string | null; email: string | null };
+  plan: PlanEntry[];
+  channels: MessageChannel[];
+  created_at: string;
+  updated_at: string;
+  links: { self: string };
+}
+
+export interface Attachment {
+  id: string;
+  filename: string;
+  content_type: string;
+  size: number;
+  sha256: string;
+  expires_at: string;
+}
+
+export type WebhookEventType = "message.sent" | "message.delivered" | "message.read" | "message.failed" | "message.fallback";
+
+export interface WebhookEvent {
+  id: string;
+  object: "event";
+  type: WebhookEventType;
+  created_at: string;
+  data: { channel: MessageChannel | null; message: Message };
+}
+
+/** RFC 9457 problem details as RelayBoss returns them. */
+export interface Problem {
+  type: string;
+  title: string;
+  status: number;
+  code: string;
+  detail: string;
+  hint: string;
+  request_id: string | null;
+  errors?: Array<{ field: string; code: string; message: string }>;
+  [extension: string]: unknown;
+}
+
+/** A non-2xx answer from RelayBoss. `code` is stable; branch on it. */
+export class RelayBossError extends Error {
+  readonly status: number;
+  readonly code: string;
+  readonly hint: string;
+  readonly requestId: string | null;
+  /** Seconds to wait (429/503), from Retry-After. */
+  readonly retryAfter: number | null;
+
+  constructor(
+    readonly problem: Problem,
+    retryAfter: number | null = null,
+  ) {
+    super(`${problem.code}: ${problem.detail}`);
+    this.name = "RelayBossError";
+    this.status = problem.status;
+    this.code = problem.code;
+    this.hint = problem.hint;
+    this.requestId = problem.request_id;
+    this.retryAfter = retryAfter;
+  }
+}
+
+export interface ClientOptions {
+  /** e.g. "https://relay.example.com" */
+  baseUrl: string;
+  /** App API key, rb_<app>_... */
+  apiKey: string;
+  fetch?: typeof fetch;
+  /** Per-request timeout. Default 30 s. */
+  timeoutMs?: number;
+}
+
+export interface RequestOptions {
+  /** Sent as X-Request-Id; echoed in errors as request_id. */
+  requestId?: string;
+}
+
+export interface SendResult {
+  message: Message;
+  /** True when the Idempotency-Key matched an earlier request and the original message came back. */
+  replayed: boolean;
+  requestId: string | null;
+}
+
+export class RelayBoss {
+  private readonly base: string;
+  private readonly fetchFn: typeof fetch;
+
+  constructor(private readonly options: ClientOptions) {
+    this.base = options.baseUrl.replace(/\/+$/, "");
+    this.fetchFn = options.fetch ?? fetch;
+  }
+
+  private async call(path: string, init: RequestInit, opts: RequestOptions = {}): Promise<Response> {
+    const headers = new Headers(init.headers);
+    headers.set("authorization", `Bearer ${this.options.apiKey}`);
+    headers.set("accept", "application/json, application/problem+json");
+    if (opts.requestId) headers.set("x-request-id", opts.requestId);
+    const res = await this.fetchFn(`${this.base}${path}`, {
+      ...init,
+      headers,
+      signal: init.signal ?? AbortSignal.timeout(this.options.timeoutMs ?? 30_000),
+    });
+    if (res.ok) return res;
+    const text = await res.text();
+    let problem: Problem;
+    try {
+      problem = JSON.parse(text) as Problem;
+      if (typeof problem?.code !== "string") throw new Error("not a problem");
+    } catch {
+      problem = {
+        type: "about:blank",
+        title: res.statusText || "Error",
+        status: res.status,
+        code: res.status >= 500 ? "internal_error" : "http_error",
+        detail: text.slice(0, 500) || `HTTP ${res.status}`,
+        hint: "",
+        request_id: res.headers.get("x-request-id"),
+      };
+    }
+    const ra = Number(res.headers.get("retry-after"));
+    throw new RelayBossError(problem, Number.isFinite(ra) && ra > 0 ? ra : null);
+  }
+
+  /**
+   * POST /v1/messages. Pass an idempotency key to make retries safe: the same key and body return the
+   * original message (`replayed: true`); the same key with another body throws `idempotency_conflict`.
+   */
+  async sendMessage(body: SendMessageRequest, opts: RequestOptions & { idempotencyKey?: string } = {}): Promise<SendResult> {
+    const headers: Record<string, string> = { "content-type": "application/json" };
+    if (opts.idempotencyKey) headers["idempotency-key"] = opts.idempotencyKey;
+    const res = await this.call("/v1/messages", { method: "POST", headers, body: JSON.stringify(body) }, opts);
+    return {
+      message: (await res.json()) as Message,
+      replayed: res.headers.get("idempotent-replayed") === "true",
+      requestId: res.headers.get("x-request-id"),
+    };
+  }
+
+  /** GET /v1/messages/{id}: overall and per-channel status, errors and timeline. */
+  async getMessage(id: string, opts: RequestOptions = {}): Promise<Message> {
+    const res = await this.call(`/v1/messages/${encodeURIComponent(id)}`, { method: "GET" }, opts);
+    return (await res.json()) as Message;
+  }
+
+  /** POST /v1/attachments: upload a file, or let RelayBoss fetch a URL (host must be allowed by the operator). */
+  async uploadAttachment(
+    input: { file: Blob; filename: string } | { url: string; filename?: string },
+    opts: RequestOptions = {},
+  ): Promise<Attachment> {
+    let init: RequestInit;
+    if ("url" in input) {
+      init = { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(input) };
+    } else {
+      const form = new FormData();
+      form.append("file", input.file, input.filename);
+      init = { method: "POST", body: form };
+    }
+    const res = await this.call("/v1/attachments", init, opts);
+    return (await res.json()) as Attachment;
+  }
+}
+
+function toHex(buf: ArrayBuffer): string {
+  return [...new Uint8Array(buf)].map((b) => b.toString(16).padStart(2, "0")).join("");
+}
+
+function safeEqual(a: string, b: string): boolean {
+  if (a.length !== b.length) return false;
+  let diff = 0;
+  for (let i = 0; i < a.length; i++) diff |= a.charCodeAt(i) ^ b.charCodeAt(i);
+  return diff === 0;
+}
+
+export class WebhookVerificationError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = "WebhookVerificationError";
+  }
+}
+
+/**
+ * Verify a status webhook and return its event. `rawBody` must be the body exactly as received;
+ * `signature` is the RelayBoss-Signature header (`t=<unix>,v1=<hex>`). Rejects signatures older or newer than
+ * `toleranceSeconds` (default 300).
+ */
+export async function verifyWebhook(
+  secret: string,
+  rawBody: string,
+  signature: string | null | undefined,
+  options: { toleranceSeconds?: number; now?: Date } = {},
+): Promise<WebhookEvent> {
+  const parts = Object.fromEntries(
+    (signature ?? "")
+      .split(",")
+      .map((p) => p.trim().split("="))
+      .filter((kv): kv is [string, string] => kv.length === 2 && Boolean(kv[0]) && Boolean(kv[1])),
+  );
+  const t = Number(parts.t);
+  if (!parts.t || !parts.v1 || !Number.isFinite(t)) throw new WebhookVerificationError("missing or malformed RelayBoss-Signature");
+  const now = Math.floor((options.now ?? new Date()).getTime() / 1000);
+  if (Math.abs(now - t) > (options.toleranceSeconds ?? 300)) throw new WebhookVerificationError("signature timestamp outside tolerance");
+  const enc = new TextEncoder();
+  const key = await crypto.subtle.importKey("raw", enc.encode(secret), { name: "HMAC", hash: "SHA-256" }, false, ["sign"]);
+  const expected = toHex(await crypto.subtle.sign("HMAC", key, enc.encode(`${parts.t}.${rawBody}`)));
+  if (!safeEqual(expected, parts.v1)) throw new WebhookVerificationError("signature mismatch");
+  return JSON.parse(rawBody) as WebhookEvent;
+}

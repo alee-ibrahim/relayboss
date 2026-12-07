@@ -29,8 +29,12 @@ export function mockFetch(...replies: Reply[]) {
     const reply = replies.shift();
     if (!reply) throw new Error(`unexpected request ${String(input)}`);
     if (reply instanceof Error) throw reply;
-    const payload = reply.body === undefined ? "" : typeof reply.body === "string" ? reply.body : JSON.stringify(reply.body);
-    return new Response(payload, { status: reply.status ?? 200, headers: reply.headers });
+    const status = reply.status ?? 200;
+    // 101/204/205/304 must have a null body, or the Response constructor throws (which would look like a network error).
+    const nullBody = [101, 204, 205, 304].includes(status);
+    const payload =
+      nullBody || reply.body === undefined ? null : typeof reply.body === "string" ? reply.body : JSON.stringify(reply.body);
+    return new Response(payload, { status, headers: reply.headers });
   };
   return { fetch: fn, calls };
 }

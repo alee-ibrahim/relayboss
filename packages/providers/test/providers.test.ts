@@ -73,7 +73,7 @@ describe("EvolutionProvider", () => {
         event: "messages.update",
         data: { keyId: "ABC", remoteJid: "9607111111@s.whatsapp.net", fromMe: true, status: "DELIVERY_ACK" },
       }),
-    ).toEqual([{ providerMessageId: "ABC", status: "delivered", recipient: "9607111111" }]);
+    ).toEqual([{ providerMessageId: "ABC", status: "delivered", recipient: "9607111111", raw: { status: "DELIVERY_ACK" } }]);
     expect(p.parseWebhook({ event: "MESSAGES_UPDATE", data: [{ keyId: "X", status: "READ" }] })[0]?.status).toBe("read");
     expect(p.parseWebhook({ event: "messages.upsert", data: {} })).toEqual([]);
   });
@@ -173,7 +173,10 @@ describe("MetaProvider", () => {
     });
     expect(updates[0]).toMatchObject({ providerMessageId: "wamid.1", status: "delivered", recipient: "9607111111" });
     expect(updates[0]?.at?.toISOString()).toBe("2023-11-14T22:13:20.000Z");
-    expect(updates[1]).toMatchObject({ status: "failed", error: "131026 Message undeliverable" });
+    expect(updates[1]).toMatchObject({
+      status: "failed",
+      error: { code: "recipient_not_on_whatsapp", retryable: false, provider_code: 131026, provider_message: "Message undeliverable" },
+    });
   });
 });
 
@@ -263,7 +266,7 @@ describe("CloudflareEmailProvider", () => {
     const { p } = make(ok({ queued: ["a@example.com"] }), ok({ permanent_bounces: ["a@example.com"] }));
     const msg = { to: "a@example.com", from: "n@example.com", subject: "s", text: "t" };
     expect((await p.send(msg)).status).toBe("sent");
-    expect(await p.send(msg)).toMatchObject({ status: "failed", error: "permanent bounce" });
+    expect(await p.send(msg)).toMatchObject({ status: "failed", error: { code: "recipient_bounced", retryable: false } });
   });
 
   it("rejects messages over 25 MiB without calling the API", async () => {
@@ -286,6 +289,7 @@ describe("CloudflareEmailProvider", () => {
       .catch((e: unknown) => e)) as ProviderError;
     expect(err.code).toBe(10204);
     expect(err.message).toContain("sender_not_configured");
+    expect(err.error).toMatchObject({ code: "sender_not_approved", retryable: false, provider_code: 10204 });
   });
 });
 

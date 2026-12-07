@@ -16,6 +16,56 @@ export const DELIVERY_STATUSES = [
 ] as const;
 export type DeliveryStatus = (typeof DELIVERY_STATUSES)[number];
 
+/**
+ * Status as the public API reports it, the same for every provider and for both a channel and a whole message:
+ * queued -> sending -> sent -> delivered -> read, or failed / skipped / cancelled.
+ * `fallback_scheduled` is the SMS held back until WhatsApp is delivered or fails.
+ */
+export const PUBLIC_STATUSES = [
+  "queued",
+  "sending",
+  "sent",
+  "delivered",
+  "read",
+  "failed",
+  "fallback_scheduled",
+  "skipped",
+  "cancelled",
+] as const;
+export type PublicStatus = (typeof PUBLIC_STATUSES)[number];
+
+/** A delivery's internal status in public terms (`pending` splits into queued / sending by attempts made). */
+export function publicStatus(status: DeliveryStatus, attempts = 0): PublicStatus {
+  if (status === "pending") return attempts > 0 ? "sending" : "queued";
+  return status;
+}
+
+const PUBLIC_RANK: Partial<Record<PublicStatus, number>> = {
+  queued: 1,
+  fallback_scheduled: 1,
+  sending: 2,
+  sent: 3,
+  delivered: 4,
+  read: 5,
+};
+
+/**
+ * Overall message status from its live channels (superseded WhatsApp deliveries excluded): the furthest any
+ * channel got (read > delivered > sent > sending > queued). Failed only when every live channel failed;
+ * skipped/cancelled only when nothing was attempted.
+ */
+export function overallStatus(statuses: PublicStatus[]): PublicStatus {
+  const live = statuses.filter((s) => s !== "skipped" && s !== "cancelled");
+  if (live.length === 0) return statuses.includes("cancelled") ? "cancelled" : "skipped";
+  let best: PublicStatus | null = null;
+  for (const s of live) {
+    const r = PUBLIC_RANK[s];
+    if (r !== undefined && (best === null || r > PUBLIC_RANK[best]!)) best = s;
+  }
+  if (best === null) return "failed";
+  return best === "fallback_scheduled" ? "queued" : best;
+}
+
 /** Aggregate status of a message across its deliveries. */
 export const MESSAGE_STATUSES = ["queued", "sending", "delivered", "partial", "failed"] as const;
 export type MessageStatus = (typeof MESSAGE_STATUSES)[number];

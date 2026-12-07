@@ -1,3 +1,4 @@
+import type { PlanEntry } from "@relayboss/shared";
 import { sql } from "drizzle-orm";
 import {
   bigserial,
@@ -190,6 +191,10 @@ export const messages = pgTable(
       .notNull()
       .references(() => apps.id),
     idempotencyKey: text("idempotency_key"),
+    /** SHA-256 of the canonical request body; a replay with the same key but another body is a 409. */
+    requestHash: text("request_hash"),
+    /** Routing plan with a reason per channel, as decided when the message was accepted. */
+    plan: jsonb("plan").$type<PlanEntry[]>(),
     templateKey: text("template_key").notNull(),
     lang: text("lang", { enum: ["dv", "en"] }).notNull(),
     toPhone: text("to_phone"),
@@ -246,7 +251,10 @@ export const deliveries = pgTable(
       .notNull()
       .default("pending"),
     reason: text("reason"),
+    /** Plain-language failure reason. */
     error: text("error"),
+    /** Normalized failure code (see DELIVERY_ERROR_CODES in @relayboss/providers). */
+    errorCode: text("error_code"),
     attempts: integer("attempts").notNull().default(0),
     /** Set on a WhatsApp delivery when an SMS fallback took over. */
     supersededBy: uuid("superseded_by"),

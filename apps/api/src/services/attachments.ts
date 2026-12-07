@@ -19,9 +19,11 @@ export async function storeAttachment(
   input: { appId: string; filename: string; contentType: string; data: Uint8Array },
 ): Promise<AttachmentRow> {
   const { config, db, store } = deps;
-  if (input.data.byteLength === 0) throw new ApiError(400, "empty_file", "attachment is empty");
+  if (input.data.byteLength === 0) throw new ApiError(400, "empty_file", "The uploaded file is empty.");
   if (input.data.byteLength > config.ATTACHMENT_MAX_BYTES) {
-    throw new ApiError(413, "too_large", `attachment exceeds ${config.ATTACHMENT_MAX_BYTES} bytes`);
+    throw new ApiError(413, "payload_too_large", `The attachment is larger than ${config.ATTACHMENT_MAX_BYTES} bytes.`, {
+      max_bytes: config.ATTACHMENT_MAX_BYTES,
+    });
   }
   const sha256 = sha256Hex(input.data);
   const storageKey = `blobs/${sha256.slice(0, 2)}/${sha256}`;
@@ -53,7 +55,7 @@ export async function getAppAttachments(deps: Pick<Deps, "db">, appId: string, i
     .where(and(eq(attachments.appId, appId), inArray(attachments.id, ids), isNull(attachments.deletedAt)));
   const found = new Set(rows.map((r) => r.id));
   const missing = ids.filter((id) => !found.has(id));
-  if (missing.length) throw new ApiError(422, "unknown_attachment", "unknown or expired attachment", { missing });
+  if (missing.length) throw new ApiError(422, "unknown_attachment", `Unknown or expired attachment(s): ${missing.join(", ")}.`, { missing });
   return ids.map((id) => rows.find((r) => r.id === id)!);
 }
 

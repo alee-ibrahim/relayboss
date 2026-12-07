@@ -2,13 +2,14 @@ import { createRoute, OpenAPIHono, z } from "@hono/zod-openapi";
 import type { Deps } from "../deps";
 import type { AdminEnv } from "../lib/auth";
 import { ApiError } from "../lib/errors";
+import { problemResponse } from "../lib/problem-schema";
+import { zodHook } from "../lib/validate";
 import { getBreakdown, getChannelStats, getVolume } from "../services/analytics";
 import { getMessageLogDetail, listMessages } from "../services/message-log";
 import {
   AnalyticsQuery,
   BreakdownSchema,
   ChannelStatsSchema,
-  ErrorSchema,
   MessageDetailSchema,
   MessageListQuery,
   MessageListSchema,
@@ -18,9 +19,9 @@ import {
 const json = <T extends z.ZodType>(schema: T, description: string) => ({ description, content: { "application/json": { schema } } });
 
 const errors = {
-  400: json(ErrorSchema, "Invalid request"),
-  401: json(ErrorSchema, "Not signed in, or an invalid admin token"),
-  403: json(ErrorSchema, "The admin token lacks admin:read"),
+  400: problemResponse("Invalid request", [["validation_failed", "query.limit: Must be at most 100."]]),
+  401: problemResponse("Not signed in, or an invalid admin token", [["unauthorized", "invalid, revoked or expired admin token"]]),
+  403: problemResponse("The admin token lacks admin:read", [["insufficient_scope", "This key or token lacks the \"admin:read\" scope.", { required_scope: "admin:read" }]]),
 };
 
 const security = [{ adminToken: [] }];
@@ -42,7 +43,7 @@ const detailRoute = createRoute({
   summary: "One message: deliveries, content as sent, status history, request metadata",
   security,
   request: { params: z.object({ id: z.uuid() }) },
-  responses: { 200: json(MessageDetailSchema, "The message"), ...errors, 404: json(ErrorSchema, "Not found") },
+  responses: { 200: json(MessageDetailSchema, "The message"), ...errors, 404: problemResponse("Not found", [["not_found", "message not found"]]) },
 });
 
 const volumeRoute = createRoute({
@@ -81,11 +82,7 @@ const breakdownRoute = createRoute({
  */
 export function adminReadRoutes(deps: Deps) {
   const app = new OpenAPIHono<AdminEnv>({
-    defaultHook: (result) => {
-      if (!result.success) {
-        throw new ApiError(400, "invalid_request", "request validation failed", z.treeifyError(result.error));
-      }
-    },
+    defaultHook: zodHook,
   });
   app.openAPIRegistry.registerComponent("securitySchemes", "adminToken", {
     type: "http",

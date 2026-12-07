@@ -1,8 +1,9 @@
-import { META_UNDELIVERABLE_CODES, ProviderError, type SendResult } from "@relayboss/providers";
+import { deliveryError, ProviderError, type DeliveryError, type SendResult } from "@relayboss/providers";
 import { renderVariant, needsSmsFallback } from "@relayboss/shared";
 import { and, eq, gt, lt } from "drizzle-orm";
 import { deliveries, messages, type SentContent } from "../db/schema";
 import type { Deps } from "../deps";
+import { alertOperators } from "../lib/alerts";
 import { downloadUrl, loadMedia } from "../services/attachments";
 import { emailAddressOf, emailNameOf } from "../services/senders";
 import {
@@ -26,7 +27,7 @@ async function loadDelivery(deps: Pick<Deps, "db">, id: string) {
   return row ?? null;
 }
 
-async function fail(deps: Deps, d: DeliveryRow, error: string, provider?: string, response?: Record<string, unknown>) {
+async function fail(deps: Deps, d: DeliveryRow, error: DeliveryError, provider?: string, response?: Record<string, unknown>) {
   await applyDeliveryStatus(deps, d, "failed", { error, provider, response });
 }
 
@@ -55,8 +56,11 @@ async function saveContent(deps: Deps, deliveryId: string, content: SentContent)
 
 /** What a provider error said, for the admin message view. */
 function errorResponse(err: ProviderError): Record<string, unknown> {
-  return { error: err.message, status: err.status ?? null, code: err.code ?? null, retryable: err.retryable, body: err.body ?? null };
+  return { message: err.message, status: err.status ?? null, code: err.code ?? null, retryable: err.retryable, body: err.body ?? null };
 }
+
+const notConfigured = (channel: string) =>
+  deliveryError("provider_not_configured", { reason: `No ${channel} provider is configured on this RelayBoss.` });
 
 /**
  * Send one delivery through its channel's provider.
@@ -70,7 +74,7 @@ export async function runDelivery(deps: Deps, deliveryId: string, retryCount: nu
   await deps.db.update(deliveries).set({ attempts: d.attempts + 1 }).where(eq(deliveries.id, d.id));
 
   const variant = await getVariant(deps, m.templateKey, d.channel, m.lang);
-  if (!variant) return fail(deps, d, "template variant no longer exists");
+  if (!variant) return fail(deps, d, deliveryError("template_missing"));
   const vars = m.vars as Record<string, string>;
   const rendered = renderVariant(toVariant(variant), vars);
   const attachmentIds = m.attachments.map((a) => a.id);
@@ -80,7 +84,7 @@ export async function runDelivery(deps: Deps, deliveryId: string, retryCount: nu
     let result: SendResult;
     if (d.channel === "whatsapp") {
       const wa = deps.providers.whatsapp;
-      if (!wa) return fail(deps, d, "no WhatsApp provider configured");
+      if (!wa) return fail(deps, d, notConfigured("WhatsApp"));
       providerName = wa.name;
       const phone = m.toPhone!;
       if (m.requestedChannels === "auto") {
@@ -116,7 +120,7 @@ export async function runDelivery(deps: Deps, deliveryId: string, retryCount: nu
       });
     } else if (d.channel === "sms") {
       const sms = deps.providers.sms;
-      if (!sms) return fail(deps, d, "no SMS provider configured");
+      if (!sms) return fail(deps, d, notConfigured("SMS"));
       providerName = sms.name;
       const wait = deps.smsLimiter.hit(sms.name, deps.config.MSGOWL_SENDS_PER_MINUTE);
       if (wait > 0) {
@@ -130,7 +134,7 @@ export async function runDelivery(deps: Deps, deliveryId: string, retryCount: nu
       result = await sms.send({ to: m.toPhone!, body, senderId: m.senders.sms });
     } else {
       const email = deps.providers.email;
-      if (!email) return fail(deps, d, "no email provider configured");
+      if (!email) return fail(deps, d, notConfigured("email"));
       providerName = email.name;
       const sender = m.senders.email;
       const from = sender
@@ -179,17 +183,60 @@ export async function runDelivery(deps: Deps, deliveryId: string, retryCount: nu
     }
   } catch (err) {
     if (err instanceof ProviderError) {
-      if (err.status === 429 && err.retryAfterSeconds) {
+      // Rate limited with a known wait: come back exactly then (does not use up a retry).
+      if (err.error.code === "provider_rate_limited" && err.retryAfterSeconds) {
         await deps.queue.send(QUEUES.deliver, { deliveryId: d.id }, { startAfter: err.retryAfterSeconds });
         return;
       }
+      // Retryable (timeouts, 5xx, rate limits): let pg-boss retry with backoff. Anything else fails fast,
+      // which in auto mode hands a WhatsApp message over to SMS straight away.
       if (err.retryable && retryCount < DELIVER_RETRY_LIMIT) throw err;
-      const undeliverable = typeof err.code === "number" && META_UNDELIVERABLE_CODES.has(err.code);
-      if (undeliverable && m.toPhone) await cacheLookup(deps, m.toPhone, false, providerName ?? "unknown");
-      return fail(deps, d, err.message, providerName, errorResponse(err));
+      if (err.error.code === "recipient_not_on_whatsapp" && m.toPhone) {
+        await cacheLookup(deps, m.toPhone, false, providerName ?? "unknown");
+      }
+      return fail(deps, d, err.error, providerName, errorResponse(err));
     }
     if (retryCount < DELIVER_RETRY_LIMIT) throw err;
-    return fail(deps, d, (err as Error).message, providerName);
+    return fail(
+      deps,
+      d,
+      deliveryError("unknown_provider_error", {
+        reason: "RelayBoss could not hand the message to the provider.",
+        provider_message: (err as Error).message,
+      }),
+      providerName,
+    );
+  }
+}
+
+let lastBalanceCheck = 0;
+
+/**
+ * Warn operators before the SMS account runs dry: at most once an hour, compare the provider balance with
+ * SMS_BALANCE_ALERT_BELOW (0 = off). Errors are logged, never thrown.
+ */
+export async function checkSmsBalance(deps: Deps, now = Date.now()): Promise<number | null> {
+  const sms = deps.providers.sms;
+  const threshold = deps.config.SMS_BALANCE_ALERT_BELOW;
+  if (!sms?.getBalance || !threshold || now - lastBalanceCheck < 60 * 60 * 1000) return null;
+  lastBalanceCheck = now;
+  try {
+    const balance = await sms.getBalance();
+    if (balance !== null && balance < threshold) {
+      await alertOperators(deps.config, {
+        provider: sms.name,
+        channel: "sms",
+        error: deliveryError("provider_balance_low", {
+          reason: `The ${sms.name} balance is ${balance}, below the alert threshold of ${threshold}.`,
+          provider_code: "balance",
+          provider_message: String(balance),
+        }),
+      });
+    }
+    return balance;
+  } catch (err) {
+    console.warn(`balance check ${sms.name}: ${(err as Error).message}`);
+    return null;
   }
 }
 
@@ -224,7 +271,7 @@ export async function pollSmsStatuses(deps: Deps, now = new Date()): Promise<num
     try {
       const s = await sms.getStatus(d.providerMessageId);
       if (s.status !== "sent") {
-        await applyDeliveryStatus(deps, d, s.status, { error: s.error });
+        await applyDeliveryStatus(deps, d, s.status, { error: s.error, raw: s.raw, detail: { source: "poll" } });
         updated += 1;
       } else {
         await deps.db.update(deliveries).set({ updatedAt: new Date() }).where(eq(deliveries.id, d.id));

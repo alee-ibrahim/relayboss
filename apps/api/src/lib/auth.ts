@@ -8,6 +8,7 @@ import type { Deps } from "../deps";
 import type { AppRow } from "../services/messages";
 import { ADMIN_TOKEN_PREFIX, sha256Hex } from "./crypto";
 import { ApiError } from "./errors";
+import { rateLimitHeaders } from "./rate-limit";
 import { ADMIN_SCOPES, adminScopeFor, assertScope, type AdminScope, type ApiKeyScope } from "./scopes";
 
 export interface ApiKeyInfo {
@@ -38,7 +39,11 @@ export function bearer(header: string | undefined | null): string | null {
 export function appAuth(deps: Pick<Deps, "db" | "apiLimiter">): MiddlewareHandler<AppEnv> {
   return async (c, next) => {
     const key = bearer(c.req.header("authorization"));
-    if (!key) throw new ApiError(401, "unauthorized", "missing API key");
+    if (!key) {
+      throw new ApiError(401, "unauthorized", "No API key: send it as `Authorization: Bearer rb_<app>_...`.", undefined, {
+        "www-authenticate": 'Bearer realm="relayboss"',
+      });
+    }
     const [row] = await deps.db
       .select({
         app: apps,
@@ -50,12 +55,29 @@ export function appAuth(deps: Pick<Deps, "db" | "apiLimiter">): MiddlewareHandle
       .from(apiKeys)
       .innerJoin(apps, eq(apps.id, apiKeys.appId))
       .where(and(eq(apiKeys.keyHash, sha256Hex(key)), isNull(apiKeys.revokedAt)));
-    if (!row || row.app.disabled) throw new ApiError(401, "unauthorized", "invalid API key");
-
-    const wait = deps.apiLimiter.hit(row.app.id, row.app.rateLimitPerMinute);
-    if (wait > 0) {
-      throw new ApiError(429, "rate_limited", "rate limit exceeded", undefined, { "retry-after": String(wait) });
+    if (!row) {
+      throw new ApiError(401, "unauthorized", "The API key is unknown or has been revoked.", undefined, {
+        "www-authenticate": 'Bearer realm="relayboss", error="invalid_token"',
+      });
     }
+    if (row.app.disabled) {
+      throw new ApiError(401, "unauthorized", `App "${row.app.id}" is disabled.`, undefined, {
+        "www-authenticate": 'Bearer realm="relayboss", error="invalid_token"',
+      });
+    }
+
+    const rl = deps.apiLimiter.take(row.app.id, row.app.rateLimitPerMinute);
+    const rlHeaders = rateLimitHeaders(rl);
+    if (!rl.allowed) {
+      throw new ApiError(
+        429,
+        "rate_limited",
+        `App "${row.app.id}" may make ${rl.limit} requests per minute; try again in ${rl.reset} s.`,
+        { retry_after: rl.reset },
+        { ...rlHeaders, "retry-after": String(rl.reset) },
+      );
+    }
+    for (const [k, v] of Object.entries(rlHeaders)) c.header(k, v);
     // Record use at most once a minute per key.
     if (!row.lastUsedAt || Date.now() - row.lastUsedAt.getTime() > 60_000) {
       void deps.db.update(apiKeys).set({ lastUsedAt: new Date() }).where(eq(apiKeys.id, row.keyId)).catch(() => {});

@@ -2,9 +2,9 @@ import * as Sentry from "@sentry/node";
 import { PgBoss, type Job } from "pg-boss";
 import type { Deps } from "../deps";
 import { cleanupAttachments } from "../services/attachments";
-import { QUEUES } from "../services/messages";
+import { QUEUES, type NotifyJob } from "../services/messages";
 import { redactExpiredContent } from "../services/retention";
-import { DELIVER_RETRY_LIMIT, pollSmsStatuses, runDelivery, runSmsFallback } from "./deliver";
+import { checkSmsBalance, DELIVER_RETRY_LIMIT, pollSmsStatuses, runDelivery, runSmsFallback } from "./deliver";
 import { notifyApp } from "./notify";
 
 export function createBoss(databaseUrl: string): PgBoss {
@@ -56,7 +56,7 @@ export async function startWorkers(boss: PgBoss, deps: Deps) {
     QUEUES.smsFallback,
     each(async (job) => runSmsFallback(deps, job.data.deliveryId)),
   );
-  await boss.work<{ messageId: string; deliveryId: string; status: string }>(
+  await boss.work<NotifyJob>(
     QUEUES.notifyApp,
     each(async (job) => notifyApp(deps, job.data)),
   );
@@ -64,6 +64,7 @@ export async function startWorkers(boss: PgBoss, deps: Deps) {
     QUEUES.pollSms,
     each(async () => {
       await pollSmsStatuses(deps);
+      await checkSmsBalance(deps);
     }),
   );
   await boss.work(
