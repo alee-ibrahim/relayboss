@@ -128,8 +128,11 @@ describe("problem details", () => {
       lang: z.enum(["dv", "en"]),
       email: z.email(),
       ids: z.array(z.uuid()).max(1),
+      refs: z.array(z.uuid()).max(1),
     });
-    const r = schema.safeParse({ to: { phone: "1" }, template: "x", lang: "fr", email: "nope", ids: ["a", "b"] });
+    // Zod 4 stops at a failed array length check before checking elements, so the
+    // UUID format is exercised with a separate, valid-length array.
+    const r = schema.safeParse({ to: { phone: "1" }, template: "x", lang: "fr", email: "nope", ids: ["a", "b"], refs: ["a"] });
     const err = validationError(r.error!, "body");
     expect(err.status).toBe(400);
     expect(err.toProblem().errors).toEqual(
@@ -139,7 +142,7 @@ describe("problem details", () => {
         { field: "body.lang", code: "invalid_value", message: 'Must be one of: "dv", "en".' },
         { field: "body.email", code: "invalid_format", message: "Must be a valid email address." },
         { field: "body.ids", code: "too_big", message: "Must have at most 1 item." },
-        { field: "body.ids.0", code: "invalid_format", message: "Must be a UUID." },
+        { field: "body.refs.0", code: "invalid_format", message: "Must be a UUID." },
       ]),
     );
     const missing = z.object({ template: z.string() }).safeParse({});
