@@ -1,0 +1,203 @@
+import { sql } from "drizzle-orm";
+import {
+  bigserial,
+  boolean,
+  index,
+  integer,
+  jsonb,
+  pgTable,
+  primaryKey,
+  text,
+  timestamp,
+  uniqueIndex,
+  uuid,
+} from "drizzle-orm/pg-core";
+
+const createdAt = () => timestamp("created_at", { withTimezone: true }).notNull().defaultNow();
+const updatedAt = () => timestamp("updated_at", { withTimezone: true }).notNull().defaultNow();
+
+/** A calling application (e.g. "vms"). Its id is the template namespace. */
+export const apps = pgTable("apps", {
+  id: text("id").primaryKey(),
+  name: text("name").notNull(),
+  /** Optional URL that receives delivered/read/failed callbacks. */
+  statusWebhookUrl: text("status_webhook_url"),
+  /** HMAC secret for signing status webhooks to this app. */
+  webhookSecret: text("webhook_secret").notNull(),
+  rateLimitPerMinute: integer("rate_limit_per_minute").notNull().default(120),
+  /** Template keys this app may use. Null = every template in its own namespace. */
+  allowedTemplates: text("allowed_templates").array(),
+  disabled: boolean("disabled").notNull().default(false),
+  createdAt: createdAt(),
+});
+
+export const apiKeys = pgTable(
+  "api_keys",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    appId: text("app_id")
+      .notNull()
+      .references(() => apps.id, { onDelete: "cascade" }),
+    name: text("name").notNull(),
+    /** First characters of the key, shown in the admin UI. */
+    prefix: text("prefix").notNull(),
+    /** SHA-256 of the full key. The key itself is never stored. */
+    keyHash: text("key_hash").notNull(),
+    createdAt: createdAt(),
+    lastUsedAt: timestamp("last_used_at", { withTimezone: true }),
+    revokedAt: timestamp("revoked_at", { withTimezone: true }),
+  },
+  (t) => [uniqueIndex("api_keys_hash_idx").on(t.keyHash)],
+);
+
+export const templates = pgTable("templates", {
+  id: uuid("id").primaryKey().defaultRandom(),
+  /** Namespaced key: "<app>.<name>", e.g. "vms.visitor_arrived". */
+  key: text("key").notNull().unique(),
+  appId: text("app_id")
+    .notNull()
+    .references(() => apps.id, { onDelete: "cascade" }),
+  description: text("description").notNull().default(""),
+  createdAt: createdAt(),
+  updatedAt: updatedAt(),
+});
+
+export const templateVariants = pgTable(
+  "template_variants",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    templateId: uuid("template_id")
+      .notNull()
+      .references(() => templates.id, { onDelete: "cascade" }),
+    channel: text("channel", { enum: ["whatsapp", "sms", "email"] }).notNull(),
+    lang: text("lang", { enum: ["dv", "en"] }).notNull(),
+    subject: text("subject"),
+    body: text("body").notNull(),
+    html: text("html"),
+    metaTemplateName: text("meta_template_name"),
+    metaLanguage: text("meta_language"),
+    metaParams: text("meta_params").array(),
+    updatedAt: updatedAt(),
+  },
+  (t) => [uniqueIndex("template_variants_unique_idx").on(t.templateId, t.channel, t.lang)],
+);
+
+export const messages = pgTable(
+  "messages",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    appId: text("app_id")
+      .notNull()
+      .references(() => apps.id),
+    idempotencyKey: text("idempotency_key"),
+    templateKey: text("template_key").notNull(),
+    lang: text("lang", { enum: ["dv", "en"] }).notNull(),
+    toPhone: text("to_phone"),
+    toEmail: text("to_email"),
+    vars: jsonb("vars").$type<Record<string, unknown>>().notNull().default({}),
+    /** "auto" or an explicit channel list. */
+    requestedChannels: jsonb("requested_channels").$type<"auto" | string[]>().notNull(),
+    smsFallback: boolean("sms_fallback").notNull().default(false),
+    /** Audit snapshot of attachments: survives the 30-day blob retention. */
+    attachments: jsonb("attachments")
+      .$type<Array<{ id: string; filename: string; sha256: string; size: number; contentType: string }>>()
+      .notNull()
+      .default([]),
+    status: text("status", { enum: ["queued", "sending", "delivered", "partial", "failed"] })
+      .notNull()
+      .default("queued"),
+    createdAt: createdAt(),
+    updatedAt: updatedAt(),
+  },
+  (t) => [
+    uniqueIndex("messages_idempotency_idx").on(t.appId, t.idempotencyKey),
+    index("messages_created_idx").on(t.createdAt),
+    index("messages_app_created_idx").on(t.appId, t.createdAt),
+  ],
+);
+
+export const deliveries = pgTable(
+  "deliveries",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    messageId: uuid("message_id")
+      .notNull()
+      .references(() => messages.id, { onDelete: "cascade" }),
+    channel: text("channel", { enum: ["whatsapp", "sms", "email"] }).notNull(),
+    provider: text("provider"),
+    providerMessageId: text("provider_message_id"),
+    status: text("status", {
+      enum: ["pending", "sent", "delivered", "read", "failed", "skipped", "cancelled"],
+    })
+      .notNull()
+      .default("pending"),
+    reason: text("reason"),
+    error: text("error"),
+    attempts: integer("attempts").notNull().default(0),
+    /** Set on a WhatsApp delivery when an SMS fallback took over. */
+    supersededBy: uuid("superseded_by"),
+    createdAt: createdAt(),
+    updatedAt: updatedAt(),
+  },
+  (t) => [
+    index("deliveries_message_idx").on(t.messageId),
+    index("deliveries_provider_idx").on(t.provider, t.providerMessageId),
+    index("deliveries_poll_idx")
+      .on(t.channel, t.status, t.updatedAt)
+      .where(sql`${t.status} = 'sent'`),
+  ],
+);
+
+/** Status history of every delivery: the audit trail. */
+export const deliveryEvents = pgTable(
+  "delivery_events",
+  {
+    id: bigserial("id", { mode: "number" }).primaryKey(),
+    deliveryId: uuid("delivery_id")
+      .notNull()
+      .references(() => deliveries.id, { onDelete: "cascade" }),
+    status: text("status").notNull(),
+    detail: jsonb("detail").$type<Record<string, unknown>>(),
+    at: timestamp("at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [index("delivery_events_delivery_idx").on(t.deliveryId)],
+);
+
+export const attachments = pgTable(
+  "attachments",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    appId: text("app_id")
+      .notNull()
+      .references(() => apps.id, { onDelete: "cascade" }),
+    sha256: text("sha256").notNull(),
+    size: integer("size").notNull(),
+    contentType: text("content_type").notNull(),
+    filename: text("filename").notNull(),
+    /** Object key in the bucket; shared by every attachment with the same hash. */
+    storageKey: text("storage_key").notNull(),
+    createdAt: createdAt(),
+    expiresAt: timestamp("expires_at", { withTimezone: true }).notNull(),
+    deletedAt: timestamp("deleted_at", { withTimezone: true }),
+  },
+  (t) => [index("attachments_sha_idx").on(t.sha256), index("attachments_expiry_idx").on(t.expiresAt)],
+);
+
+export const optOuts = pgTable(
+  "opt_outs",
+  {
+    kind: text("kind", { enum: ["phone", "email"] }).notNull(),
+    value: text("value").notNull(),
+    reason: text("reason"),
+    createdAt: createdAt(),
+  },
+  (t) => [primaryKey({ columns: [t.kind, t.value] })],
+);
+
+/** Cached "is this number on WhatsApp" lookups. */
+export const whatsappContacts = pgTable("whatsapp_contacts", {
+  phone: text("phone").primaryKey(),
+  onWhatsapp: boolean("on_whatsapp").notNull(),
+  provider: text("provider").notNull(),
+  checkedAt: timestamp("checked_at", { withTimezone: true }).notNull().defaultNow(),
+});

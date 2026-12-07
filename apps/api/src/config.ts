@@ -1,0 +1,95 @@
+import { z } from "zod";
+
+const bool = z
+  .enum(["true", "false", "1", "0", ""])
+  .optional()
+  .transform((v) => v === "true" || v === "1");
+
+const schema = z.object({
+  PORT: z.coerce.number().int().default(8080),
+  /** Public base URL of this service; used to build signed download links for SMS. */
+  PUBLIC_BASE_URL: z.url().default("http://localhost:8080"),
+  DATABASE_URL: z.string().min(1),
+  /** 32+ random bytes; signs download links and outgoing app webhooks. */
+  SIGNING_SECRET: z.string().min(32),
+  LOG_LEVEL: z.enum(["debug", "info", "warn", "error"]).default("info"),
+
+  DEFAULT_COUNTRY_CODE: z.string().regex(/^\d{1,3}$/).default("960"),
+  LOCAL_NUMBER_LENGTH: z.coerce.number().int().default(7),
+  WHATSAPP_LOOKUP_TTL_DAYS: z.coerce.number().int().positive().default(30),
+  SMS_FALLBACK_MINUTES: z.coerce.number().int().positive().default(10),
+  SMS_MAX_SEGMENTS: z.coerce.number().int().positive().default(3),
+  DOWNLOAD_LINK_DAYS: z.coerce.number().int().positive().default(7),
+  ATTACHMENT_RETENTION_DAYS: z.coerce.number().int().positive().default(30),
+  ATTACHMENT_MAX_BYTES: z.coerce.number().int().positive().default(25 * 1024 * 1024),
+  /** Comma-separated hostnames attachments may be fetched from by URL. Empty = URL fetch disabled. */
+  ATTACHMENT_URL_ALLOWED_HOSTS: z.string().default(""),
+
+  S3_ENDPOINT: z.string().optional(),
+  S3_REGION: z.string().default("us-east-1"),
+  S3_BUCKET: z.string().default("relayboss"),
+  S3_ACCESS_KEY_ID: z.string().default(""),
+  S3_SECRET_ACCESS_KEY: z.string().default(""),
+  S3_FORCE_PATH_STYLE: bool.default(true),
+
+  WHATSAPP_PROVIDER: z.enum(["evolution", "meta", "none"]).default("none"),
+  EVOLUTION_BASE_URL: z.string().optional(),
+  EVOLUTION_API_KEY: z.string().optional(),
+  EVOLUTION_INSTANCE: z.string().optional(),
+  /** Shared secret Evolution must send (query ?token= or header x-relayboss-token) on its webhook. */
+  EVOLUTION_WEBHOOK_TOKEN: z.string().optional(),
+
+  META_ACCESS_TOKEN: z.string().optional(),
+  META_PHONE_NUMBER_ID: z.string().optional(),
+  META_API_VERSION: z.string().default("v25.0"),
+  META_APP_SECRET: z.string().optional(),
+  META_VERIFY_TOKEN: z.string().optional(),
+
+  SMS_PROVIDER: z.enum(["msgowl", "none"]).default("none"),
+  MSGOWL_ACCESS_KEY: z.string().optional(),
+  MSGOWL_SENDER_ID: z.string().optional(),
+  MSGOWL_BASE_URL: z.string().default("https://rest.msgowl.com"),
+  /** MsgOwl allows 50 POST/min per account; stay a little under. */
+  MSGOWL_SENDS_PER_MINUTE: z.coerce.number().int().positive().default(45),
+
+  EMAIL_PROVIDER: z.enum(["cloudflare", "none"]).default("none"),
+  CLOUDFLARE_ACCOUNT_ID: z.string().optional(),
+  CLOUDFLARE_API_TOKEN: z.string().optional(),
+  EMAIL_FROM: z.string().optional(),
+  EMAIL_REPLY_TO: z.string().optional(),
+
+  OIDC_ISSUER: z.string().optional(),
+  OIDC_CLIENT_ID: z.string().optional(),
+  OIDC_AUDIENCE: z.string().optional(),
+  OIDC_SCOPES: z.string().default("openid profile email"),
+  /** Claim holding group or role ids, e.g. "groups" or "roles". */
+  OIDC_ADMIN_CLAIM: z.string().default("groups"),
+  /** Value that must be present in OIDC_ADMIN_CLAIM. Empty = any signed-in user is an admin. */
+  OIDC_ADMIN_VALUE: z.string().default(""),
+  /** Local development only: skip admin authentication. */
+  ADMIN_AUTH_DISABLED: bool.default(false),
+  /** Directory with the built admin UI; served at / when present. */
+  ADMIN_STATIC_DIR: z.string().default("./public"),
+});
+
+export type Config = z.infer<typeof schema>;
+
+export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
+  const parsed = schema.safeParse(env);
+  if (!parsed.success) {
+    const issues = parsed.error.issues.map((i) => `  ${i.path.join(".")}: ${i.message}`).join("\n");
+    throw new Error(`invalid configuration:\n${issues}`);
+  }
+  const c = parsed.data;
+  const need = (cond: boolean, keys: (keyof Config)[]) => {
+    if (!cond) return;
+    const missing = keys.filter((k) => !c[k]);
+    if (missing.length) throw new Error(`missing configuration: ${missing.join(", ")}`);
+  };
+  need(c.WHATSAPP_PROVIDER === "evolution", ["EVOLUTION_BASE_URL", "EVOLUTION_API_KEY", "EVOLUTION_INSTANCE"]);
+  need(c.WHATSAPP_PROVIDER === "meta", ["META_ACCESS_TOKEN", "META_PHONE_NUMBER_ID", "META_APP_SECRET", "META_VERIFY_TOKEN"]);
+  need(c.SMS_PROVIDER === "msgowl", ["MSGOWL_ACCESS_KEY", "MSGOWL_SENDER_ID"]);
+  need(c.EMAIL_PROVIDER === "cloudflare", ["CLOUDFLARE_ACCOUNT_ID", "CLOUDFLARE_API_TOKEN", "EMAIL_FROM"]);
+  need(!c.ADMIN_AUTH_DISABLED, ["OIDC_ISSUER", "OIDC_CLIENT_ID"]);
+  return c;
+}

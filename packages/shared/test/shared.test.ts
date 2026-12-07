@@ -1,0 +1,189 @@
+import { describe, expect, it } from "vitest";
+import {
+  aggregateMessageStatus,
+  checkSmsLength,
+  extractVariables,
+  isLookupFresh,
+  maskRecipient,
+  needsSmsFallback,
+  nextDeliveryStatus,
+  normalizePhone,
+  planDeliveries,
+  renderText,
+  renderVariant,
+  smsInfo,
+  TemplateError,
+  type Channel,
+  type PlanInput,
+} from "../src/index";
+
+describe("smsInfo", () => {
+  it("counts GSM-7 text in 160/153 septet segments", () => {
+    expect(smsInfo("a".repeat(160))).toMatchObject({ encoding: "gsm7", segments: 1, remaining: 0 });
+    expect(smsInfo("a".repeat(161))).toMatchObject({ encoding: "gsm7", segments: 2 });
+    expect(smsInfo("a".repeat(306)).segments).toBe(2);
+    expect(smsInfo("a".repeat(307)).segments).toBe(3);
+  });
+
+  it("counts extension characters as two septets", () => {
+    expect(smsInfo("€").units).toBe(2);
+    expect(smsInfo("{}").units).toBe(4);
+  });
+
+  it("switches to UCS-2 for Thaana with 70/67 limits", () => {
+    const thaana = "ހ".repeat(70);
+    expect(smsInfo(thaana)).toMatchObject({ encoding: "ucs2", segments: 1, remaining: 0 });
+    expect(smsInfo(`${thaana}ހ`).segments).toBe(2);
+    expect(smsInfo("ހ".repeat(134)).segments).toBe(2);
+    expect(smsInfo("ހ".repeat(135)).segments).toBe(3);
+  });
+
+  it("counts characters outside the BMP as two UTF-16 units", () => {
+    expect(smsInfo("😀").units).toBe(2);
+  });
+
+  it("checks a segment limit", () => {
+    expect(checkSmsLength("hello", 1).ok).toBe(true);
+    expect(checkSmsLength("ހ".repeat(71), 1).ok).toBe(false);
+  });
+});
+
+describe("normalizePhone", () => {
+  const mv = { defaultCountryCode: "960", localLength: 7 };
+  it("adds the default country code to local numbers", () => {
+    expect(normalizePhone("7xx xxxx".replace(/x/g, "1"), mv)).toBe("9607111111");
+  });
+  it("keeps international numbers", () => {
+    expect(normalizePhone("+960 711-1111", mv)).toBe("9607111111");
+    expect(normalizePhone("00447700900123", mv)).toBe("447700900123");
+  });
+  it("rejects junk", () => {
+    expect(normalizePhone("call me", mv)).toBeNull();
+    expect(normalizePhone("123", mv)).toBeNull();
+  });
+  it("masks recipients", () => {
+    expect(maskRecipient("9607111111")).toBe("960711****");
+    expect(maskRecipient("someone@example.com")).toBe("so***@example.com");
+  });
+});
+
+describe("templates", () => {
+  it("extracts and renders variables", () => {
+    expect(extractVariables("Hi {{ name }}, room {{room}} {{name}}")).toEqual(["name", "room"]);
+    expect(renderText("Hi {{name}}", { name: "Aisha" })).toBe("Hi Aisha");
+  });
+
+  it("throws on missing variables", () => {
+    expect(() => renderText("Hi {{name}}", {})).toThrow(TemplateError);
+  });
+
+  it("renders Dhivehi email right-to-left at a larger size", () => {
+    const out = renderVariant(
+      { channel: "email", lang: "dv", subject: "{{name}}", body: "<b>{{name}}</b>" },
+      { name: "<x>" },
+    );
+    expect(out.subject).toBe("<x>");
+    expect(out.html).toContain('dir="rtl"');
+    expect(out.html).toContain("font-size:21px");
+    expect(out.html).toContain("&lt;b&gt;&lt;x&gt;&lt;/b&gt;");
+  });
+
+  it("renders English email left-to-right", () => {
+    const out = renderVariant({ channel: "email", lang: "en", subject: "s", body: "b", html: "<p>{{v}}</p>" }, { v: "&" });
+    expect(out.html).toContain('dir="ltr"');
+    expect(out.html).toContain("<p>&amp;</p>");
+  });
+});
+
+describe("planDeliveries", () => {
+  const all = new Set<Channel>(["whatsapp", "sms", "email"]);
+  const base: PlanInput = {
+    requested: "auto",
+    phone: "9607111111",
+    email: "someone@example.com",
+    variants: all,
+    optedOut: { phone: false, email: false },
+    onWhatsapp: null,
+  };
+
+  it("auto: unknown WhatsApp status tries WhatsApp with SMS fallback, plus email", () => {
+    expect(planDeliveries(base)).toEqual({
+      deliveries: [
+        { channel: "whatsapp", status: "pending" },
+        { channel: "email", status: "pending" },
+      ],
+      smsFallback: true,
+    });
+  });
+
+  it("auto: known non-WhatsApp number goes to SMS", () => {
+    const plan = planDeliveries({ ...base, onWhatsapp: false, email: null });
+    expect(plan).toEqual({ deliveries: [{ channel: "sms", status: "pending" }], smsFallback: false });
+  });
+
+  it("auto: no email variant means no email", () => {
+    const plan = planDeliveries({ ...base, variants: new Set<Channel>(["whatsapp", "sms"]) });
+    expect(plan.deliveries.map((d) => d.channel)).toEqual(["whatsapp"]);
+  });
+
+  it("auto: respects opt-outs", () => {
+    const plan = planDeliveries({ ...base, optedOut: { phone: true, email: true } });
+    expect(plan.deliveries).toEqual([
+      { channel: "sms", status: "skipped", reason: "opted_out" },
+      { channel: "email", status: "skipped", reason: "opted_out" },
+    ]);
+    expect(plan.smsFallback).toBe(false);
+  });
+
+  it("explicit channels are honoured and explained when skipped", () => {
+    const plan = planDeliveries({
+      ...base,
+      requested: ["sms", "email", "sms"],
+      email: null,
+    });
+    expect(plan).toEqual({
+      deliveries: [
+        { channel: "sms", status: "pending" },
+        { channel: "email", status: "skipped", reason: "no_address" },
+      ],
+      smsFallback: false,
+    });
+  });
+
+  it("explicit WhatsApp without a variant is skipped", () => {
+    const plan = planDeliveries({ ...base, requested: ["whatsapp"], variants: new Set<Channel>(["sms"]) });
+    expect(plan.deliveries[0]).toEqual({ channel: "whatsapp", status: "skipped", reason: "no_template_variant" });
+  });
+
+  it("fallback fires unless WhatsApp was delivered or read", () => {
+    expect(needsSmsFallback("sent")).toBe(true);
+    expect(needsSmsFallback("failed")).toBe(true);
+    expect(needsSmsFallback("delivered")).toBe(false);
+    expect(needsSmsFallback("read")).toBe(false);
+  });
+
+  it("lookup cache expires", () => {
+    const now = new Date("2026-01-31T00:00:00Z");
+    expect(isLookupFresh(new Date("2026-01-02T00:00:00Z"), now, 30)).toBe(true);
+    expect(isLookupFresh(new Date("2025-12-31T00:00:00Z"), now, 30)).toBe(false);
+  });
+});
+
+describe("statuses", () => {
+  it("only moves forward", () => {
+    expect(nextDeliveryStatus("read", "delivered")).toBe("read");
+    expect(nextDeliveryStatus("sent", "delivered")).toBe("delivered");
+    expect(nextDeliveryStatus("sent", "failed")).toBe("failed");
+    expect(nextDeliveryStatus("delivered", "failed")).toBe("delivered");
+    expect(nextDeliveryStatus("failed", "delivered")).toBe("failed");
+  });
+
+  it("aggregates", () => {
+    expect(aggregateMessageStatus(["pending"])).toBe("queued");
+    expect(aggregateMessageStatus(["sent", "pending"])).toBe("sending");
+    expect(aggregateMessageStatus(["delivered", "read"])).toBe("delivered");
+    expect(aggregateMessageStatus(["delivered", "failed"])).toBe("partial");
+    expect(aggregateMessageStatus(["failed", "skipped"])).toBe("failed");
+    expect(aggregateMessageStatus(["skipped"])).toBe("failed");
+  });
+});

@@ -1,0 +1,64 @@
+import { PgBoss, type Job } from "pg-boss";
+import type { Deps } from "../deps";
+import { cleanupAttachments } from "../services/attachments";
+import { QUEUES } from "../services/messages";
+import { DELIVER_RETRY_LIMIT, pollSmsStatuses, runDelivery, runSmsFallback } from "./deliver";
+import { notifyApp } from "./notify";
+
+export function createBoss(databaseUrl: string): PgBoss {
+  const boss = new PgBoss({ connectionString: databaseUrl, schema: "pgboss" });
+  boss.on("error", (err) => console.error("pg-boss:", err));
+  return boss;
+}
+
+export async function createQueues(boss: PgBoss) {
+  await boss.createQueue(QUEUES.deliver, {
+    retryLimit: DELIVER_RETRY_LIMIT,
+    retryDelay: 15,
+    retryBackoff: true,
+    retryDelayMax: 900,
+    expireInSeconds: 300,
+  });
+  await boss.createQueue(QUEUES.smsFallback, { retryLimit: 3, retryDelay: 30 });
+  await boss.createQueue(QUEUES.notifyApp, { retryLimit: 8, retryDelay: 30, retryBackoff: true, retryDelayMax: 3600 });
+  await boss.createQueue(QUEUES.pollSms, { retryLimit: 0, expireInSeconds: 120 });
+  await boss.createQueue(QUEUES.cleanup, { retryLimit: 1 });
+}
+
+function each<T>(fn: (job: Job<T>) => Promise<void>) {
+  return async (jobs: Job<T>[]) => {
+    for (const job of jobs) await fn(job);
+  };
+}
+
+/** Register workers and cron schedules. Runs in the same process as the API by default. */
+export async function startWorkers(boss: PgBoss, deps: Deps) {
+  await createQueues(boss);
+  await boss.work<{ deliveryId: string }>(
+    QUEUES.deliver,
+    each(async (job) => runDelivery(deps, job.data.deliveryId, job.retryCount)),
+  );
+  await boss.work<{ deliveryId: string }>(
+    QUEUES.smsFallback,
+    each(async (job) => runSmsFallback(deps, job.data.deliveryId)),
+  );
+  await boss.work<{ messageId: string; deliveryId: string; status: string }>(
+    QUEUES.notifyApp,
+    each(async (job) => notifyApp(deps, job.data)),
+  );
+  await boss.work(
+    QUEUES.pollSms,
+    each(async () => {
+      await pollSmsStatuses(deps);
+    }),
+  );
+  await boss.work(
+    QUEUES.cleanup,
+    each(async () => {
+      const removed = await cleanupAttachments(deps);
+      if (removed) console.info(`attachments: removed ${removed} expired blobs`);
+    }),
+  );
+  await boss.schedule(QUEUES.pollSms, "* * * * *");
+  await boss.schedule(QUEUES.cleanup, "17 3 * * *");
+}

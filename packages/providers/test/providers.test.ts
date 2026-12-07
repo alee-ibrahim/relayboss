@@ -1,0 +1,290 @@
+import { createHmac } from "node:crypto";
+import { describe, expect, it } from "vitest";
+import {
+  CloudflareEmailProvider,
+  EvolutionProvider,
+  MetaProvider,
+  MsgOwlProvider,
+  ProviderError,
+  mapMsgOwlStatus,
+  type MediaFile,
+} from "../src/index";
+import { mockFetch } from "./helpers";
+
+const pdf: MediaFile = {
+  filename: "pass.pdf",
+  contentType: "application/pdf",
+  size: 3,
+  data: new Uint8Array([1, 2, 3]),
+};
+
+describe("EvolutionProvider", () => {
+  const make = (...replies: Parameters<typeof mockFetch>) => {
+    const m = mockFetch(...replies);
+    const p = new EvolutionProvider({ baseUrl: "http://evolution.test/", apiKey: "k", instance: "main", fetch: m.fetch });
+    return { p, calls: m.calls };
+  };
+
+  it("sends text with the apikey header", async () => {
+    const { p, calls } = make({ body: { key: { id: "ABC" }, status: "PENDING" } });
+    const res = await p.send({ to: "9607111111", text: "hello" });
+    expect(res).toEqual({ providerMessageId: "ABC", status: "sent" });
+    expect(calls[0]).toMatchObject({
+      url: "http://evolution.test/message/sendText/main",
+      method: "POST",
+      headers: { apikey: "k" },
+      body: { number: "9607111111", text: "hello" },
+    });
+  });
+
+  it("sends media as base64 before the text", async () => {
+    const { p, calls } = make({ body: { key: { id: "M1" } } }, { body: { key: { id: "T1" } } });
+    const res = await p.send({ to: "9607111111", text: "see attached", media: [pdf] });
+    expect(res.providerMessageId).toBe("T1");
+    expect(calls[0]?.url).toBe("http://evolution.test/message/sendMedia/main");
+    expect(calls[0]?.body).toMatchObject({ mediatype: "document", fileName: "pass.pdf", media: "AQID" });
+  });
+
+  it("checks numbers", async () => {
+    const { p } = make({
+      body: [
+        { exists: true, jid: "9607111111@s.whatsapp.net", number: "9607111111" },
+        { exists: false, number: "9607222222" },
+      ],
+    });
+    expect(await p.checkNumbers(["9607111111", "9607222222", "9607333333"])).toEqual({
+      "9607111111": true,
+      "9607222222": false,
+      "9607333333": null,
+    });
+  });
+
+  it("reports connection state", async () => {
+    const { p } = make({ body: { instance: { instanceName: "main", state: "open" } } });
+    expect(await p.connection()).toMatchObject({ connected: true, state: "open" });
+    const { p: down } = make(new Error("ECONNREFUSED"));
+    expect(await down.connection()).toMatchObject({ connected: false, state: "unreachable" });
+  });
+
+  it("parses MESSAGES_UPDATE webhooks", () => {
+    const { p } = make();
+    expect(
+      p.parseWebhook({
+        event: "messages.update",
+        data: { keyId: "ABC", remoteJid: "9607111111@s.whatsapp.net", fromMe: true, status: "DELIVERY_ACK" },
+      }),
+    ).toEqual([{ providerMessageId: "ABC", status: "delivered", recipient: "9607111111" }]);
+    expect(p.parseWebhook({ event: "MESSAGES_UPDATE", data: [{ keyId: "X", status: "READ" }] })[0]?.status).toBe("read");
+    expect(p.parseWebhook({ event: "messages.upsert", data: {} })).toEqual([]);
+  });
+
+  it("turns 5xx into retryable errors", async () => {
+    const { p } = make({ status: 503, body: { message: "busy" } });
+    const err = await p.send({ to: "1", text: "x" }).catch((e: unknown) => e);
+    expect(err).toBeInstanceOf(ProviderError);
+    expect((err as ProviderError).retryable).toBe(true);
+  });
+});
+
+describe("MetaProvider", () => {
+  const make = (...replies: Parameters<typeof mockFetch>) => {
+    const m = mockFetch(...replies);
+    const p = new MetaProvider({
+      accessToken: "tok",
+      phoneNumberId: "123",
+      apiVersion: "v25.0",
+      appSecret: "shh",
+      graphUrl: "https://graph.test",
+      fetch: m.fetch,
+    });
+    return { p, calls: m.calls };
+  };
+
+  it("sends an approved template with body parameters", async () => {
+    const { p, calls } = make({ body: { messages: [{ id: "wamid.1" }] } });
+    const res = await p.send({
+      to: "9607111111",
+      text: "ignored",
+      template: { name: "visitor_arrived", language: "en", params: ["Aisha", "Gate 1"] },
+    });
+    expect(res.providerMessageId).toBe("wamid.1");
+    expect(calls[0]?.url).toBe("https://graph.test/v25.0/123/messages");
+    expect(calls[0]?.headers.authorization).toBe("Bearer tok");
+    expect(calls[0]?.body).toMatchObject({
+      messaging_product: "whatsapp",
+      type: "template",
+      template: {
+        name: "visitor_arrived",
+        language: { code: "en" },
+        components: [{ type: "body", parameters: [{ type: "text", text: "Aisha" }, { type: "text", text: "Gate 1" }] }],
+      },
+    });
+  });
+
+  it("uploads media then sends it by id", async () => {
+    const { p, calls } = make({ body: { id: "media1" } }, { body: { messages: [{ id: "wamid.m" }] } }, { body: { messages: [{ id: "wamid.t" }] } });
+    const res = await p.send({ to: "9607111111", text: "hi", media: [pdf] });
+    expect(res.providerMessageId).toBe("wamid.t");
+    expect(calls[0]?.url).toBe("https://graph.test/v25.0/123/media");
+    expect(calls[1]?.body).toMatchObject({ type: "document", document: { id: "media1", filename: "pass.pdf" } });
+    expect(calls[2]?.body).toMatchObject({ type: "text", text: { body: "hi" } });
+  });
+
+  it("surfaces Graph errors with their code", async () => {
+    const { p } = make({ status: 400, body: { error: { message: "Invalid parameter", code: 100 } } });
+    const err = (await p.send({ to: "1", text: "x" }).catch((e: unknown) => e)) as ProviderError;
+    expect(err.code).toBe(100);
+    expect(err.retryable).toBe(false);
+  });
+
+  it("cannot look numbers up", async () => {
+    const { p } = make();
+    expect(await p.checkNumbers(["9607111111"])).toEqual({ "9607111111": null });
+  });
+
+  it("verifies webhook signatures", () => {
+    const { p } = make();
+    const raw = JSON.stringify({ hello: "world" });
+    const sig = `sha256=${createHmac("sha256", "shh").update(raw).digest("hex")}`;
+    expect(p.verifySignature(raw, sig)).toBe(true);
+    expect(p.verifySignature(`${raw} `, sig)).toBe(false);
+    expect(p.verifySignature(raw, undefined)).toBe(false);
+  });
+
+  it("parses status webhooks", () => {
+    const { p } = make();
+    const updates = p.parseWebhook({
+      object: "whatsapp_business_account",
+      entry: [
+        {
+          changes: [
+            {
+              field: "messages",
+              value: {
+                statuses: [
+                  { id: "wamid.1", status: "delivered", timestamp: "1700000000", recipient_id: "9607111111" },
+                  { id: "wamid.2", status: "failed", errors: [{ code: 131026, title: "Message undeliverable" }] },
+                ],
+              },
+            },
+          ],
+        },
+      ],
+    });
+    expect(updates[0]).toMatchObject({ providerMessageId: "wamid.1", status: "delivered", recipient: "9607111111" });
+    expect(updates[0]?.at?.toISOString()).toBe("2023-11-14T22:13:20.000Z");
+    expect(updates[1]).toMatchObject({ status: "failed", error: "131026 Message undeliverable" });
+  });
+});
+
+describe("MsgOwlProvider", () => {
+  const make = (...replies: Parameters<typeof mockFetch>) => {
+    const m = mockFetch(...replies);
+    const p = new MsgOwlProvider({ accessKey: "key", senderId: "Example", baseUrl: "https://msgowl.test", fetch: m.fetch });
+    return { p, calls: m.calls };
+  };
+
+  it("sends with the AccessKey header", async () => {
+    const { p, calls } = make({ status: 201, body: { message: "Message has been sent successfully.", id: 8848 } });
+    expect(await p.send({ to: "9607111111", body: "hello" })).toEqual({ providerMessageId: "8848", status: "sent" });
+    expect(calls[0]).toMatchObject({
+      url: "https://msgowl.test/messages",
+      method: "POST",
+      headers: { authorization: "AccessKey key" },
+      body: { recipients: "9607111111", sender_id: "Example", body: "hello" },
+    });
+  });
+
+  it("reports 429 with Retry-After as retryable", async () => {
+    const { p } = make({
+      status: 429,
+      headers: { "retry-after": "26" },
+      body: { message: "Too many requests. Please try again later", retry_after: 26 },
+    });
+    const err = (await p.send({ to: "1", body: "x" }).catch((e: unknown) => e)) as ProviderError;
+    expect(err.retryable).toBe(true);
+    expect(err.retryAfterSeconds).toBe(26);
+  });
+
+  it("polls status", async () => {
+    const { p, calls } = make({
+      body: {
+        id: 8848,
+        status: 4,
+        recipients: [{ phone_number: "9607111111", delivery_status: 1, sms_status: 1, delivered_on: "2026-01-12T15:07:33.454+05:00" }],
+      },
+    });
+    const s = await p.getStatus("8848");
+    expect(calls[0]?.url).toBe("https://msgowl.test/messages/8848");
+    expect(s).toMatchObject({ providerMessageId: "8848", status: "delivered", recipient: "9607111111" });
+  });
+
+  it("maps statuses", () => {
+    expect(mapMsgOwlStatus(1, 1)).toBe("delivered");
+    expect(mapMsgOwlStatus(7)).toBe("delivered");
+    expect(mapMsgOwlStatus(3)).toBe("sent");
+    expect(mapMsgOwlStatus(5)).toBe("sent");
+    expect(mapMsgOwlStatus(6)).toBe("failed");
+    expect(mapMsgOwlStatus(8)).toBe("failed");
+    expect(mapMsgOwlStatus(1, 6)).toBe("failed");
+  });
+});
+
+describe("CloudflareEmailProvider", () => {
+  const make = (...replies: Parameters<typeof mockFetch>) => {
+    const m = mockFetch(...replies);
+    const p = new CloudflareEmailProvider({ accountId: "acc", apiToken: "cf", fetch: m.fetch });
+    return { p, calls: m.calls };
+  };
+  const ok = (extra: Record<string, unknown>) => ({
+    body: { success: true, errors: [], messages: [], result: { message_id: "<m1@example.com>", delivered: [], permanent_bounces: [], queued: [], suppressed_recipients: [], ...extra } },
+  });
+
+  it("posts to the Email Sending endpoint with attachments", async () => {
+    const { p, calls } = make(ok({ delivered: ["someone@example.com"] }));
+    const res = await p.send({
+      to: "someone@example.com",
+      from: "noreply@example.com",
+      subject: "Hi",
+      text: "hello",
+      html: "<p>hello</p>",
+      attachments: [pdf],
+    });
+    expect(res).toEqual({ providerMessageId: "<m1@example.com>", status: "delivered" });
+    expect(calls[0]?.url).toBe("https://api.cloudflare.com/client/v4/accounts/acc/email/sending/send");
+    expect(calls[0]?.headers.authorization).toBe("Bearer cf");
+    expect(calls[0]?.body).toMatchObject({
+      to: "someone@example.com",
+      attachments: [{ content: "AQID", filename: "pass.pdf", type: "application/pdf", disposition: "attachment" }],
+    });
+  });
+
+  it("maps queued and bounced recipients", async () => {
+    const { p } = make(ok({ queued: ["a@example.com"] }), ok({ permanent_bounces: ["a@example.com"] }));
+    const msg = { to: "a@example.com", from: "n@example.com", subject: "s", text: "t" };
+    expect((await p.send(msg)).status).toBe("sent");
+    expect(await p.send(msg)).toMatchObject({ status: "failed", error: "permanent bounce" });
+  });
+
+  it("rejects messages over 25 MiB without calling the API", async () => {
+    const { p, calls } = make();
+    const big: MediaFile = { ...pdf, size: 20 * 1024 * 1024 };
+    const err = await p
+      .send({ to: "a@example.com", from: "n@example.com", subject: "s", text: "t", attachments: [big] })
+      .catch((e: unknown) => e);
+    expect(err).toBeInstanceOf(ProviderError);
+    expect(calls).toHaveLength(0);
+  });
+
+  it("surfaces API error codes", async () => {
+    const { p } = make({
+      status: 403,
+      body: { success: false, errors: [{ code: 10204, message: "email.sending.error.email.sender_not_configured" }], result: null },
+    });
+    const err = (await p
+      .send({ to: "a@example.com", from: "n@example.com", subject: "s", text: "t" })
+      .catch((e: unknown) => e)) as ProviderError;
+    expect(err.code).toBe(10204);
+    expect(err.message).toContain("sender_not_configured");
+  });
+});

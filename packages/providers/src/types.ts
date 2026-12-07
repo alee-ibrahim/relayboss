@@ -1,0 +1,87 @@
+export type FetchLike = (input: string | URL | Request, init?: RequestInit) => Promise<Response>;
+
+/** Status a provider reports for a message, mapped onto RelayBoss delivery statuses. */
+export type ProviderStatus = "sent" | "delivered" | "read" | "failed";
+
+export interface SendResult {
+  providerMessageId: string;
+  status: ProviderStatus;
+  error?: string;
+}
+
+export interface MediaFile {
+  filename: string;
+  contentType: string;
+  size: number;
+  data: Uint8Array;
+}
+
+export interface WhatsAppTemplateRef {
+  /** Approved template name (Meta Cloud API). */
+  name: string;
+  /** Template language code, e.g. "en". */
+  language: string;
+  /** Body parameters, in order. */
+  params: string[];
+}
+
+export interface WhatsAppMessage {
+  /** E.164 digits without "+". */
+  to: string;
+  text: string;
+  /** Used by providers that require pre-approved templates (Meta) when set. */
+  template?: WhatsAppTemplateRef;
+  media?: MediaFile[];
+}
+
+export interface ConnectionStatus {
+  provider: string;
+  connected: boolean;
+  state: string;
+  detail?: Record<string, unknown>;
+}
+
+export interface StatusUpdate {
+  providerMessageId: string;
+  status: ProviderStatus;
+  recipient?: string;
+  error?: string;
+  at?: Date;
+}
+
+export interface WhatsAppProvider {
+  readonly name: "evolution" | "meta";
+  send(message: WhatsAppMessage): Promise<SendResult>;
+  /** true/false per number, or null when the provider cannot tell. */
+  checkNumbers(phones: string[]): Promise<Record<string, boolean | null>>;
+  connection(): Promise<ConnectionStatus>;
+  /** Parse a status webhook body into updates. */
+  parseWebhook(body: unknown): StatusUpdate[];
+}
+
+export interface SmsMessage {
+  to: string;
+  body: string;
+}
+
+export interface SmsProvider {
+  readonly name: string;
+  send(message: SmsMessage): Promise<SendResult>;
+  /** Poll the provider for the current status of a sent message. */
+  getStatus(providerMessageId: string): Promise<StatusUpdate>;
+}
+
+export interface EmailMessage {
+  to: string;
+  from: string;
+  replyTo?: string;
+  subject: string;
+  html?: string;
+  text: string;
+  attachments?: MediaFile[];
+}
+
+export interface EmailProvider {
+  readonly name: string;
+  send(message: EmailMessage): Promise<SendResult>;
+}
