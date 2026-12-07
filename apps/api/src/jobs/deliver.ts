@@ -4,6 +4,7 @@ import { and, eq, gt, lt } from "drizzle-orm";
 import { deliveries, messages } from "../db/schema";
 import type { Deps } from "../deps";
 import { downloadUrl, loadMedia } from "../services/attachments";
+import { emailAddressOf, emailNameOf } from "../services/senders";
 import {
   applyDeliveryStatus,
   cacheLookup,
@@ -102,7 +103,12 @@ export async function runDelivery(deps: Deps, deliveryId: string, retryCount: nu
         to: m.toEmail!,
         ...(sender
           ? { from: sender.address, fromName: sender.name ?? undefined, replyTo: sender.replyTo ?? undefined }
-          : { from: deps.config.EMAIL_FROM!, replyTo: deps.config.EMAIL_REPLY_TO }),
+          : {
+              // EMAIL_FROM may be "Name <address>": the provider gets the address and the name separately.
+              from: emailAddressOf(deps.config.EMAIL_FROM) ?? deps.config.EMAIL_FROM!,
+              fromName: emailNameOf(deps.config.EMAIL_FROM),
+              replyTo: deps.config.EMAIL_REPLY_TO,
+            }),
         subject: rendered.subject ?? "",
         text: rendered.text,
         html: rendered.html,
