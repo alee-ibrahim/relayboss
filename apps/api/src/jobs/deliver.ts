@@ -73,7 +73,13 @@ export async function runDelivery(deps: Deps, deliveryId: string, retryCount: nu
               params: (variant.metaParams ?? []).map((k) => String(vars[k] ?? "")),
             }
           : undefined;
-      result = await wa.send({ to: phone, text: rendered.text, template, media: await loadMedia(deps, attachmentIds) });
+      result = await wa.send({
+        to: phone,
+        text: rendered.text,
+        template,
+        media: await loadMedia(deps, attachmentIds),
+        from: m.senders.whatsapp,
+      });
     } else if (d.channel === "sms") {
       const sms = deps.providers.sms;
       if (!sms) return fail(deps, d, "no SMS provider configured");
@@ -86,15 +92,17 @@ export async function runDelivery(deps: Deps, deliveryId: string, retryCount: nu
       // SMS cannot carry files: append short-lived signed download links.
       const links = m.attachments.map((a) => `${a.filename}: ${downloadUrl(deps, a.id)}`);
       const body = links.length ? `${rendered.text}\n${links.join("\n")}` : rendered.text;
-      result = await sms.send({ to: m.toPhone!, body });
+      result = await sms.send({ to: m.toPhone!, body, senderId: m.senders.sms });
     } else {
       const email = deps.providers.email;
       if (!email) return fail(deps, d, "no email provider configured");
       providerName = email.name;
+      const sender = m.senders.email;
       result = await email.send({
         to: m.toEmail!,
-        from: deps.config.EMAIL_FROM!,
-        replyTo: deps.config.EMAIL_REPLY_TO,
+        ...(sender
+          ? { from: sender.address, fromName: sender.name ?? undefined, replyTo: sender.replyTo ?? undefined }
+          : { from: deps.config.EMAIL_FROM!, replyTo: deps.config.EMAIL_REPLY_TO }),
         subject: rendered.subject ?? "",
         text: rendered.text,
         html: rendered.html,

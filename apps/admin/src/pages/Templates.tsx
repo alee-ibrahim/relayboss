@@ -59,6 +59,7 @@ export function TemplatesPage() {
   const [creating, setCreating] = useState(false);
   const [editing, setEditing] = useState<{ templateId: string; templateKey: string; draft: Draft } | null>(null);
   const [previewing, setPreviewing] = useState<TemplateItem | null>(null);
+  const [pinning, setPinning] = useState<TemplateItem | null>(null);
 
   const remove = useMutation({
     mutationFn: async (v: { templateId: string; variantId: string }) =>
@@ -85,10 +86,16 @@ export function TemplatesPage() {
         <Card key={t.id}>
           <CardHeader>
             <CardTitle>{t.key}</CardTitle>
-            <CardDescription>{t.description || "No description"}</CardDescription>
+            <CardDescription>
+              {t.description || "No description"}
+              {(t.emailSender || t.smsSender) && ` · sends as ${[t.emailSender, t.smsSender].filter(Boolean).join(", ")}`}
+            </CardDescription>
             <CardAction className="flex gap-2">
               <Button variant="outline" size="sm" disabled={t.variants.length === 0} onClick={() => setPreviewing(t)}>
                 Preview
+              </Button>
+              <Button variant="outline" size="sm" onClick={() => setPinning(t)}>
+                Senders
               </Button>
               <Button variant="outline" size="sm" onClick={() => setEditing({ templateId: t.id, templateKey: t.key, draft: emptyDraft })}>
                 Add variant
@@ -161,7 +168,84 @@ export function TemplatesPage() {
       <NewTemplateDialog open={creating} onClose={() => setCreating(false)} />
       {editing && <VariantDialog {...editing} onClose={() => setEditing(null)} />}
       {previewing && <TemplatePreviewDialog template={previewing} onClose={() => setPreviewing(null)} />}
+      {pinning && <TemplateSendersDialog template={pinning} onClose={() => setPinning(null)} />}
     </div>
+  );
+}
+
+/** Pin a template to one of its app's senders (used when the sending app has that sender). */
+function TemplateSendersDialog({ template, onClose }: { template: TemplateItem; onClose: () => void }) {
+  const qc = useQueryClient();
+  const apps = useQuery({ queryKey: ["apps"], queryFn: async () => unwrap(await api.apps.$get()) });
+  const senders = apps.data?.items.find((a) => a.id === template.appId)?.senders ?? [];
+  const [emailSender, setEmailSender] = useState(template.emailSender ?? "");
+  const [smsSender, setSmsSender] = useState(template.smsSender ?? "");
+  const save = useMutation({
+    mutationFn: async () =>
+      unwrap(
+        await api.templates[":id"].$patch({
+          param: { id: template.id },
+          json: { emailSender: emailSender || null, smsSender: smsSender || null },
+        }),
+      ),
+    onSuccess: () => {
+      void qc.invalidateQueries({ queryKey: ["templates"] });
+      onClose();
+    },
+  });
+
+  return (
+    <Dialog open onOpenChange={(o) => !o && onClose()}>
+      <DialogContent>
+        <DialogHeader>
+          <DialogTitle>Senders for {template.key}</DialogTitle>
+        </DialogHeader>
+        <form
+          className="flex flex-col gap-4"
+          onSubmit={(e) => {
+            e.preventDefault();
+            save.mutate();
+          }}
+        >
+          <div className="flex flex-col gap-2">
+            <Label htmlFor="pin-email">Email from</Label>
+            <NativeSelect id="pin-email" value={emailSender} onChange={(e) => setEmailSender(e.target.value)}>
+              <NativeSelectOption value="">App default</NativeSelectOption>
+              {senders
+                .filter((s) => s.channel === "email")
+                .map((s) => (
+                  <NativeSelectOption key={s.id} value={s.value}>
+                    {s.displayName ? `${s.displayName} <${s.value}>` : s.value}
+                  </NativeSelectOption>
+                ))}
+            </NativeSelect>
+          </div>
+          <div className="flex flex-col gap-2">
+            <Label htmlFor="pin-sms">SMS sender ID</Label>
+            <NativeSelect id="pin-sms" value={smsSender} onChange={(e) => setSmsSender(e.target.value)}>
+              <NativeSelectOption value="">App default</NativeSelectOption>
+              {senders
+                .filter((s) => s.channel === "sms")
+                .map((s) => (
+                  <NativeSelectOption key={s.id} value={s.value}>
+                    {s.value}
+                  </NativeSelectOption>
+                ))}
+            </NativeSelect>
+          </div>
+          {save.error && (
+            <Alert variant="destructive">
+              <AlertDescription>{save.error.message}</AlertDescription>
+            </Alert>
+          )}
+          <DialogFooter>
+            <Button type="submit" disabled={save.isPending}>
+              Save
+            </Button>
+          </DialogFooter>
+        </form>
+      </DialogContent>
+    </Dialog>
   );
 }
 

@@ -1,7 +1,7 @@
 import { createRoute, OpenAPIHono, z } from "@hono/zod-openapi";
 import { CHANNELS, DELIVERY_STATUSES, LANGS, MESSAGE_STATUSES } from "@relayboss/shared";
 import type { Deps } from "../deps";
-import { appAuth, type AppEnv } from "../lib/auth";
+import { appAuth, requireApiScope, type AppEnv } from "../lib/auth";
 import { ApiError } from "../lib/errors";
 import { fetchAttachment, parseAllowedHosts, UrlFetchError } from "../lib/fetch-url";
 import { storeAttachment } from "../services/attachments";
@@ -35,6 +35,16 @@ const SendMessageBody = z
       .default("auto")
       .openapi({ description: '"auto" picks WhatsApp/SMS/email; or force a list such as ["sms"]' }),
     attachments: z.array(z.uuid()).max(10).default([]).openapi({ description: "Ids from POST /v1/attachments" }),
+    from: z
+      .object({
+        email: z.string().min(3).max(320).optional().openapi({ example: "hr@example.com" }),
+        sms: z.string().min(1).max(11).optional().openapi({ example: "Example" }),
+      })
+      .optional()
+      .openapi({
+        description:
+          "Send as one of the app's senders instead of its default. Anything not on the app's list is refused with 403 sender_not_allowed.",
+      }),
   })
   .openapi("SendMessage");
 
@@ -79,6 +89,10 @@ const AttachmentSchema = z
 const errors = {
   400: { description: "Invalid request", content: { "application/json": { schema: ErrorSchema } } },
   401: { description: "Missing or invalid API key", content: { "application/json": { schema: ErrorSchema } } },
+  403: {
+    description: "The API key lacks the scope or channel, or the template or sender is not allowed for this app",
+    content: { "application/json": { schema: ErrorSchema } },
+  },
   429: { description: "Rate limited", content: { "application/json": { schema: ErrorSchema } } },
 };
 
@@ -102,7 +116,6 @@ const sendRoute = createRoute({
     202: { description: "Queued", content: { "application/json": { schema: MessageSchema } } },
     200: { description: "Replay of an earlier request with the same Idempotency-Key", content: { "application/json": { schema: MessageSchema } } },
     ...errors,
-    403: { description: "Template not allowed for this app", content: { "application/json": { schema: ErrorSchema } } },
     404: { description: "Unknown template", content: { "application/json": { schema: ErrorSchema } } },
     422: { description: "Cannot be sent as requested", content: { "application/json": { schema: ErrorSchema } } },
   },
@@ -158,14 +171,20 @@ export function v1Routes(deps: Deps) {
   });
 
   app.use("/v1/*", appAuth(deps));
+  // Scope checks run as middleware so they come before the route's body/param validators (403, not 400).
+  app.on("POST", "/v1/messages", requireApiScope("messages:send"));
+  app.on("GET", "/v1/messages/:id", requireApiScope("messages:read"));
+  app.on("POST", "/v1/attachments", requireApiScope("attachments:write"));
 
   app.openapi(sendRoute, async (c) => {
     const body = c.req.valid("json");
     const headers = c.req.valid("header");
-    const { view, created } = await createMessage(deps, c.var.app, {
-      ...body,
-      idempotencyKey: headers["idempotency-key"],
-    });
+    const { view, created } = await createMessage(
+      deps,
+      c.var.app,
+      { ...body, idempotencyKey: headers["idempotency-key"] },
+      { allowedChannels: c.var.apiKey.allowedChannels },
+    );
     return created ? c.json(view, 202) : c.json(view, 200);
   });
 
@@ -217,7 +236,7 @@ export function v1Routes(deps: Deps) {
   app.openAPIRegistry.registerComponent("securitySchemes", "bearer", {
     type: "http",
     scheme: "bearer",
-    description: "App API key (rb_<app>_...)",
+    description: "App API key (rb_<app>_...). Scopes: messages:send, messages:read, attachments:write.",
   });
 
   return app;

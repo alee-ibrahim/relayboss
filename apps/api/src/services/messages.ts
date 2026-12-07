@@ -20,6 +20,7 @@ import { apps, deliveries, deliveryEvents, messages, optOuts, templates, templat
 import type { Deps } from "../deps";
 import { ApiError } from "../lib/errors";
 import { getAppAttachments } from "./attachments";
+import { listSenders, resolveSenders } from "./senders";
 
 export type AppRow = typeof apps.$inferSelect;
 export type MessageRow = typeof messages.$inferSelect;
@@ -42,6 +43,13 @@ export interface SendInput {
   channels: RequestedChannels;
   attachments: string[];
   idempotencyKey?: string;
+  /** Pick one of the app's senders instead of the default. */
+  from?: { email?: string; sms?: string };
+}
+
+export interface SendOptions {
+  /** Channels the API key may send on. Null/undefined = all. */
+  allowedChannels?: readonly Channel[] | null;
 }
 
 export function canUseTemplate(app: AppRow, key: string): boolean {
@@ -150,7 +158,7 @@ export async function getMessage(deps: Pick<Deps, "db">, id: string, appId?: str
 }
 
 /** Validate, plan and queue a message. Replays return the original message (`created: false`). */
-export async function createMessage(deps: Deps, app: AppRow, input: SendInput) {
+export async function createMessage(deps: Deps, app: AppRow, input: SendInput, options: SendOptions = {}) {
   const { db, config, queue } = deps;
 
   if (input.idempotencyKey) {
@@ -170,6 +178,19 @@ export async function createMessage(deps: Deps, app: AppRow, input: SendInput) {
   const loaded = await loadTemplate(deps, input.template);
   if (!loaded) throw new ApiError(404, "unknown_template", `template ${input.template} does not exist`);
 
+  const allowed = options.allowedChannels?.length ? new Set<Channel>(options.allowedChannels) : null;
+  if (allowed && input.channels !== "auto") {
+    const denied = input.channels.filter((ch) => !allowed.has(ch));
+    if (denied.length) throw new ApiError(403, "channel_not_allowed", `this API key may not send on ${denied.join(", ")}`);
+  }
+  const senders = resolveSenders({
+    app,
+    senders: await listSenders(deps, app.id),
+    template: loaded.tpl,
+    from: input.from,
+    config,
+  });
+
   const phone = input.to.phone
     ? normalizePhone(input.to.phone, { defaultCountryCode: config.DEFAULT_COUNTRY_CODE, localLength: config.LOCAL_NUMBER_LENGTH })
     : null;
@@ -177,7 +198,8 @@ export async function createMessage(deps: Deps, app: AppRow, input: SendInput) {
   const email = input.to.email ? normalizeEmail(input.to.email) : null;
   if (!phone && !email) throw new ApiError(422, "no_recipient", "give to.phone and/or to.email");
 
-  const variants = loaded.variants.filter((v) => v.lang === input.lang);
+  // A key limited to some channels routes "auto" as if the other channels had no template variant.
+  const variants = loaded.variants.filter((v) => v.lang === input.lang && (!allowed || allowed.has(v.channel)));
   const variantSet = new Set(variants.map((v) => v.channel));
   const optedOut = await isOptedOut(deps, phone, email);
   const onWhatsapp = phone ? await readCachedLookup(deps, phone) : null;
@@ -221,6 +243,7 @@ export async function createMessage(deps: Deps, app: AppRow, input: SendInput) {
         vars: input.vars,
         requestedChannels: input.channels,
         smsFallback: plan.smsFallback,
+        senders,
         attachments: atts.map((a) => ({ id: a.id, filename: a.filename, sha256: a.sha256, size: a.size, contentType: a.contentType })),
         status: pending.length ? "queued" : "failed",
       })

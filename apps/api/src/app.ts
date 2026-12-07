@@ -7,6 +7,7 @@ import { existsSync } from "node:fs";
 import { adminRoutes } from "./admin/routes";
 import type { Deps } from "./deps";
 import { ApiError } from "./lib/errors";
+import { mcpHandler } from "./mcp/server";
 import { publicRoutes } from "./routes/public";
 import { OPENAPI_INFO, v1Routes } from "./routes/v1";
 
@@ -41,6 +42,10 @@ export function createApp(deps: Deps) {
     }),
   );
   app.route("/admin/api", adminRoutes(deps));
+
+  // MCP (Streamable HTTP) for AI agents, authenticated with admin tokens.
+  const mcp = mcpHandler(deps);
+  app.on(["GET", "POST", "DELETE"], "/mcp", (c) => mcp(c.req.raw));
 
   const staticDir = deps.config.ADMIN_STATIC_DIR;
   if (existsSync(staticDir)) {

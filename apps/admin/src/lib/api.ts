@@ -44,6 +44,7 @@ export type MessageDetail = InferResponseType<(typeof api.messages)[":id"]["$get
 export type TemplateList = InferResponseType<typeof api.templates.$get, 200>;
 export type TemplateItem = TemplateList["items"][number];
 export type AppList = InferResponseType<typeof api.apps.$get, 200>;
+export type AppItem = AppList["items"][number];
 
 export interface PublicConfig {
   authDisabled: boolean;

@@ -13,6 +13,12 @@ import {
   uuid,
 } from "drizzle-orm/pg-core";
 
+export interface MessageSenders {
+  email?: { address: string; name?: string | null; replyTo?: string | null };
+  sms?: string;
+  whatsapp?: string;
+}
+
 const createdAt = () => timestamp("created_at", { withTimezone: true }).notNull().defaultNow();
 const updatedAt = () => timestamp("updated_at", { withTimezone: true }).notNull().defaultNow();
 
@@ -27,9 +33,37 @@ export const apps = pgTable("apps", {
   rateLimitPerMinute: integer("rate_limit_per_minute").notNull().default(120),
   /** Template keys this app may use. Null = every template in its own namespace. */
   allowedTemplates: text("allowed_templates").array(),
+  /** WhatsApp sending identity (Evolution instance or Meta phone_number_id). Null = the global one. */
+  whatsappSender: text("whatsapp_sender"),
   disabled: boolean("disabled").notNull().default(false),
   createdAt: createdAt(),
 });
+
+/** Sender identities an app may use: email from-addresses and SMS sender IDs. One default per channel. */
+export const appSenders = pgTable(
+  "app_senders",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    appId: text("app_id")
+      .notNull()
+      .references(() => apps.id, { onDelete: "cascade" }),
+    channel: text("channel", { enum: ["email", "sms"] }).notNull(),
+    /** Email from-address (lower case) or SMS sender ID. */
+    value: text("value").notNull(),
+    /** Email display name. */
+    displayName: text("display_name"),
+    /** Email reply-to address. */
+    replyTo: text("reply_to"),
+    isDefault: boolean("is_default").notNull().default(false),
+    createdAt: createdAt(),
+  },
+  (t) => [
+    uniqueIndex("app_senders_unique_idx").on(t.appId, t.channel, t.value),
+    uniqueIndex("app_senders_default_idx")
+      .on(t.appId, t.channel)
+      .where(sql`${t.isDefault}`),
+  ],
+);
 
 export const apiKeys = pgTable(
   "api_keys",
@@ -43,11 +77,56 @@ export const apiKeys = pgTable(
     prefix: text("prefix").notNull(),
     /** SHA-256 of the full key. The key itself is never stored. */
     keyHash: text("key_hash").notNull(),
+    /** What the key may do (messages:send, messages:read, attachments:write). */
+    scopes: text("scopes").array().notNull().default(sql`'{messages:send,messages:read,attachments:write}'::text[]`),
+    /** Channels the key may send on. Null = all. */
+    allowedChannels: text("allowed_channels").array(),
     createdAt: createdAt(),
     lastUsedAt: timestamp("last_used_at", { withTimezone: true }),
     revokedAt: timestamp("revoked_at", { withTimezone: true }),
   },
   (t) => [uniqueIndex("api_keys_hash_idx").on(t.keyHash)],
+);
+
+/** Admin API tokens for non-human clients (AI agents, scripts). Created by a signed-in admin. */
+export const adminTokens = pgTable(
+  "admin_tokens",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    name: text("name").notNull(),
+    prefix: text("prefix").notNull(),
+    /** SHA-256 of the token. The token itself is never stored. */
+    tokenHash: text("token_hash").notNull(),
+    /** admin:read and/or admin:write. */
+    scopes: text("scopes").array().notNull(),
+    createdBy: text("created_by").notNull(),
+    createdByName: text("created_by_name"),
+    createdAt: createdAt(),
+    expiresAt: timestamp("expires_at", { withTimezone: true }).notNull(),
+    lastUsedAt: timestamp("last_used_at", { withTimezone: true }),
+    revokedAt: timestamp("revoked_at", { withTimezone: true }),
+  },
+  (t) => [uniqueIndex("admin_tokens_hash_idx").on(t.tokenHash)],
+);
+
+/** Audit trail of admin actions (signed-in admins and admin tokens). */
+export const adminAudit = pgTable(
+  "admin_audit",
+  {
+    id: bigserial("id", { mode: "number" }).primaryKey(),
+    /** "user" (OIDC) or "token" (admin token). */
+    actorKind: text("actor_kind", { enum: ["user", "token"] }).notNull(),
+    /** OIDC subject or admin token id. */
+    actorId: text("actor_id").notNull(),
+    actorName: text("actor_name"),
+    /** e.g. "PUT /templates/:id/variants" or "mcp:update_template". */
+    action: text("action").notNull(),
+    target: text("target"),
+    status: integer("status"),
+    detail: jsonb("detail").$type<Record<string, unknown>>(),
+    at: timestamp("at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [index("admin_audit_at_idx").on(t.at)],
 );
 
 export const templates = pgTable("templates", {
@@ -58,6 +137,10 @@ export const templates = pgTable("templates", {
     .notNull()
     .references(() => apps.id, { onDelete: "cascade" }),
   description: text("description").notNull().default(""),
+  /** Pinned email from-address; used when the sending app has it among its senders. */
+  emailSender: text("email_sender"),
+  /** Pinned SMS sender ID; used when the sending app has it among its senders. */
+  smsSender: text("sms_sender"),
   createdAt: createdAt(),
   updatedAt: updatedAt(),
 });
@@ -98,6 +181,8 @@ export const messages = pgTable(
     /** "auto" or an explicit channel list. */
     requestedChannels: jsonb("requested_channels").$type<"auto" | string[]>().notNull(),
     smsFallback: boolean("sms_fallback").notNull().default(false),
+    /** Senders resolved when the message was accepted. Missing entries use the global defaults. */
+    senders: jsonb("senders").$type<MessageSenders>().notNull().default({}),
     /** Audit snapshot of attachments: survives the 30-day blob retention. */
     attachments: jsonb("attachments")
       .$type<Array<{ id: string; filename: string; sha256: string; size: number; contentType: string }>>()

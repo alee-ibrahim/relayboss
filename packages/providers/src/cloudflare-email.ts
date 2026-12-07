@@ -64,7 +64,7 @@ export class CloudflareEmailProvider implements EmailProvider {
         headers: { authorization: `Bearer ${this.config.apiToken}`, "content-type": "application/json" },
         body: JSON.stringify({
           to: message.to,
-          from: message.from,
+          from: message.fromName ? { address: message.from, name: message.fromName } : message.from,
           ...(message.replyTo ? { reply_to: message.replyTo } : {}),
           subject: message.subject,
           text: message.text,

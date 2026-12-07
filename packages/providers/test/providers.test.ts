@@ -288,3 +288,41 @@ describe("CloudflareEmailProvider", () => {
     expect(err.message).toContain("sender_not_configured");
   });
 });
+
+describe("per-message senders", () => {
+  it("Evolution sends through another instance", async () => {
+    const m = mockFetch({ body: { key: { id: "X" } } });
+    const p = new EvolutionProvider({ baseUrl: "http://evolution.test", apiKey: "k", instance: "main", fetch: m.fetch });
+    await p.send({ to: "9607111111", text: "hi", from: "hr" });
+    expect(m.calls[0]?.url).toBe("http://evolution.test/message/sendText/hr");
+  });
+
+  it("Meta sends from another phone number id", async () => {
+    const m = mockFetch({ body: { messages: [{ id: "wamid.2" }] } });
+    const p = new MetaProvider({ accessToken: "t", phoneNumberId: "123", apiVersion: "v25.0", graphUrl: "https://graph.test", fetch: m.fetch });
+    await p.send({ to: "9607111111", text: "hi", from: "456" });
+    expect(m.calls[0]?.url).toBe("https://graph.test/v25.0/456/messages");
+  });
+
+  it("MsgOwl uses the given sender id and lists sender ids", async () => {
+    const m = mockFetch(
+      { status: 201, body: { id: 1 } },
+      { body: [{ id: 1, name: "Example", status: "approved" }, { id: 2, name: "Other", status: "pending verification" }] },
+    );
+    const p = new MsgOwlProvider({ accessKey: "key", senderId: "Example", baseUrl: "https://msgowl.test", fetch: m.fetch });
+    await p.send({ to: "9607111111", body: "x", senderId: "Other" });
+    expect(m.calls[0]?.body).toMatchObject({ sender_id: "Other" });
+    expect(await p.listSenderIds()).toEqual([
+      { name: "Example", status: "approved" },
+      { name: "Other", status: "pending verification" },
+    ]);
+    expect(m.calls[1]).toMatchObject({ url: "https://msgowl.test/sms_headers", method: "GET", headers: { authorization: "AccessKey key" } });
+  });
+
+  it("Cloudflare sends a named from address", async () => {
+    const m = mockFetch({ body: { success: true, result: { message_id: "<m@example.com>", queued: ["a@example.com"] } } });
+    const p = new CloudflareEmailProvider({ accountId: "acc", apiToken: "cf", fetch: m.fetch });
+    await p.send({ to: "a@example.com", from: "hr@example.com", fromName: "HR", replyTo: "help@example.com", subject: "s", text: "t" });
+    expect(m.calls[0]?.body).toMatchObject({ from: { address: "hr@example.com", name: "HR" }, reply_to: "help@example.com" });
+  });
+});
