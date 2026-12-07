@@ -119,7 +119,7 @@ describe("sender resolution", () => {
     expect(allowedEmailDomains({ EMAIL_ALLOWED_DOMAINS: "", EMAIL_FROM: "RelayBoss <noreply@mail.example.com>" })).toEqual(["mail.example.com"]);
     expect(allowedEmailDomains({ EMAIL_ALLOWED_DOMAINS: "", EMAIL_FROM: undefined })).toEqual([]);
     expect(emailAddressOf("Name <a@example.com>")).toBe("a@example.com");
-    expect(emailNameOf("Majlis <noreply@example.com>")).toBe("Majlis");
+    expect(emailNameOf("Example Org <noreply@example.com>")).toBe("Example Org");
     expect(emailNameOf('"Example HR" <hr@example.com>')).toBe("Example HR");
     expect(emailNameOf("noreply@example.com")).toBeUndefined();
   });
