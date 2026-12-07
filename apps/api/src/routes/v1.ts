@@ -1,9 +1,8 @@
 import { createRoute, OpenAPIHono, z } from "@hono/zod-openapi";
 import { CHANNELS, DELIVERY_STATUSES, LANGS, MESSAGE_STATUSES } from "@relayboss/shared";
 import type { Deps } from "../deps";
-import { appAuth, type AppEnv } from "../lib/auth";
+import { appAuth, requireApiScope, type AppEnv } from "../lib/auth";
 import { ApiError } from "../lib/errors";
-import { assertScope } from "../lib/scopes";
 import { fetchAttachment, parseAllowedHosts, UrlFetchError } from "../lib/fetch-url";
 import { storeAttachment } from "../services/attachments";
 import { createMessage, getMessage, messageView } from "../services/messages";
@@ -172,9 +171,12 @@ export function v1Routes(deps: Deps) {
   });
 
   app.use("/v1/*", appAuth(deps));
+  // Scope checks run as middleware so they come before the route's body/param validators (403, not 400).
+  app.on("POST", "/v1/messages", requireApiScope("messages:send"));
+  app.on("GET", "/v1/messages/:id", requireApiScope("messages:read"));
+  app.on("POST", "/v1/attachments", requireApiScope("attachments:write"));
 
   app.openapi(sendRoute, async (c) => {
-    assertScope(c.var.apiKey.scopes, "messages:send");
     const body = c.req.valid("json");
     const headers = c.req.valid("header");
     const { view, created } = await createMessage(
@@ -187,7 +189,6 @@ export function v1Routes(deps: Deps) {
   });
 
   app.openapi(getRoute, async (c) => {
-    assertScope(c.var.apiKey.scopes, "messages:read");
     const { id } = c.req.valid("param");
     const full = await getMessage(deps, id, c.var.app.id);
     if (!full) throw new ApiError(404, "not_found", "message not found");
@@ -195,7 +196,6 @@ export function v1Routes(deps: Deps) {
   });
 
   app.openapi(uploadRoute, async (c) => {
-    assertScope(c.var.apiKey.scopes, "attachments:write");
     const contentType = c.req.header("content-type") ?? "";
     let file: { data: Uint8Array; contentType: string; filename: string };
     if (contentType.includes("application/json")) {

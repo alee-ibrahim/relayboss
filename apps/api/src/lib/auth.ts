@@ -8,7 +8,7 @@ import type { Deps } from "../deps";
 import type { AppRow } from "../services/messages";
 import { ADMIN_TOKEN_PREFIX, sha256Hex } from "./crypto";
 import { ApiError } from "./errors";
-import { ADMIN_SCOPES, adminScopeFor, assertScope, type AdminScope } from "./scopes";
+import { ADMIN_SCOPES, adminScopeFor, assertScope, type AdminScope, type ApiKeyScope } from "./scopes";
 
 export interface ApiKeyInfo {
   id: string;
@@ -66,6 +66,14 @@ export function appAuth(deps: Pick<Deps, "db" | "apiLimiter">): MiddlewareHandle
       scopes: row.scopes,
       allowedChannels: row.allowedChannels?.length ? (row.allowedChannels as Channel[]) : null,
     });
+    await next();
+  };
+}
+
+/** Refuses (403) an app API key without `scope`. Mount before request validation so scope errors win over 400s. */
+export function requireApiScope(scope: ApiKeyScope): MiddlewareHandler<AppEnv> {
+  return async (c, next) => {
+    assertScope(c.var.apiKey.scopes, scope);
     await next();
   };
 }
