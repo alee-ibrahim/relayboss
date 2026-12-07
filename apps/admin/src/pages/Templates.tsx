@@ -12,6 +12,7 @@ import { NativeSelect, NativeSelectOption } from "@/components/ui/native-select"
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { Textarea } from "@/components/ui/textarea";
 import { api, unwrap, type TemplateItem } from "@/lib/api";
+import { TemplatePreviewDialog } from "@/pages/TemplatePreview";
 
 type Channel = "whatsapp" | "sms" | "email";
 type Lang = "dv" | "en";
@@ -57,6 +58,7 @@ export function TemplatesPage() {
   const list = useQuery({ queryKey: ["templates"], queryFn: async () => unwrap(await api.templates.$get()) });
   const [creating, setCreating] = useState(false);
   const [editing, setEditing] = useState<{ templateId: string; templateKey: string; draft: Draft } | null>(null);
+  const [previewing, setPreviewing] = useState<TemplateItem | null>(null);
 
   const remove = useMutation({
     mutationFn: async (v: { templateId: string; variantId: string }) =>
@@ -84,7 +86,10 @@ export function TemplatesPage() {
           <CardHeader>
             <CardTitle>{t.key}</CardTitle>
             <CardDescription>{t.description || "No description"}</CardDescription>
-            <CardAction>
+            <CardAction className="flex gap-2">
+              <Button variant="outline" size="sm" disabled={t.variants.length === 0} onClick={() => setPreviewing(t)}>
+                Preview
+              </Button>
               <Button variant="outline" size="sm" onClick={() => setEditing({ templateId: t.id, templateKey: t.key, draft: emptyDraft })}>
                 Add variant
               </Button>
@@ -155,6 +160,7 @@ export function TemplatesPage() {
 
       <NewTemplateDialog open={creating} onClose={() => setCreating(false)} />
       {editing && <VariantDialog {...editing} onClose={() => setEditing(null)} />}
+      {previewing && <TemplatePreviewDialog template={previewing} onClose={() => setPreviewing(null)} />}
     </div>
   );
 }

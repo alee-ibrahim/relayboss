@@ -27,7 +27,6 @@ provider adapters, attachment storage and an admin UI. Deferred:
 
 ## Admin UI
 
-- [ ] Template preview with sample variables (API: `POST /admin/api/templates/{id}/preview` exists).
 - [ ] Edit app settings (rate limit, allowed templates, webhook URL) in the UI (API exists).
 - [ ] Evolution QR pairing from the WhatsApp page.
 - [ ] Message log paging and CSV export.
