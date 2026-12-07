@@ -3,10 +3,6 @@ import { CHANNELS, DELIVERY_STATUSES, LANGS, MESSAGE_STATUSES } from "@relayboss
 
 /** Schemas of the admin read API (message log and analytics). Shared by the routes, services and MCP tools. */
 
-export const ErrorSchema = z
-  .object({ error: z.object({ code: z.string(), message: z.string(), details: z.unknown().optional() }) })
-  .openapi("AdminError");
-
 /**
  * Status shown on a channel badge: a delivery status, with "pending" shown as "queued" and a WhatsApp
  * delivery that an SMS fallback took over shown as "fallback".
@@ -97,6 +93,7 @@ export const DeliveryDetailSchema = z.object({
   provider_message_id: z.string().nullable(),
   reason: z.string().nullable(),
   error: z.string().nullable(),
+  error_code: z.string().nullable().openapi({ description: "Normalized delivery error code (docs/errors.md)" }),
   attempts: z.number(),
   fallback_for: z.string().nullable().openapi({ description: "Id of the WhatsApp delivery this SMS replaced" }),
   superseded_by: z.string().nullable().openapi({ description: "Id of the SMS delivery that replaced this one" }),

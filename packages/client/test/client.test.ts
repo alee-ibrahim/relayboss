@@ -1,0 +1,71 @@
+import { createHmac } from "node:crypto";
+import { describe, expect, it } from "vitest";
+import { RelayBoss, RelayBossError, verifyWebhook, WebhookVerificationError } from "../src/index";
+
+const problem = {
+  type: "https://github.com/alee-ibrahim/relayboss/blob/main/docs/errors.md#rate_limited",
+  title: "Rate limit exceeded",
+  status: 429,
+  code: "rate_limited",
+  detail: 'App "vms" may make 120 requests per minute; try again in 17 s.',
+  hint: "Wait for the number of seconds in the Retry-After header, then retry.",
+  request_id: "req_1",
+};
+
+describe("RelayBoss client", () => {
+  it("sends with an idempotency key and reports replays", async () => {
+    const calls: Array<{ url: string; init: RequestInit }> = [];
+    const fetchFn = (async (url: string, init: RequestInit) => {
+      calls.push({ url, init });
+      return new Response(JSON.stringify({ id: "m1", status: "queued" }), {
+        status: 202,
+        headers: { "content-type": "application/json", "idempotent-replayed": "true", "x-request-id": "req_9" },
+      });
+    }) as unknown as typeof fetch;
+    const rb = new RelayBoss({ baseUrl: "https://relay.example.com/", apiKey: "rb_vms_x", fetch: fetchFn });
+    const res = await rb.sendMessage({ to: { phone: "+9607771234" }, template: "vms.visit" }, { idempotencyKey: "k1", requestId: "trace" });
+    expect(res).toMatchObject({ replayed: true, requestId: "req_9", message: { id: "m1" } });
+    expect(calls[0]?.url).toBe("https://relay.example.com/v1/messages");
+    const h = new Headers(calls[0]?.init.headers);
+    expect(h.get("authorization")).toBe("Bearer rb_vms_x");
+    expect(h.get("idempotency-key")).toBe("k1");
+    expect(h.get("x-request-id")).toBe("trace");
+  });
+
+  it("throws RelayBossError with the problem and Retry-After", async () => {
+    const fetchFn = (async () =>
+      new Response(JSON.stringify(problem), {
+        status: 429,
+        headers: { "content-type": "application/problem+json", "retry-after": "17" },
+      })) as unknown as typeof fetch;
+    const rb = new RelayBoss({ baseUrl: "https://relay.example.com", apiKey: "k", fetch: fetchFn });
+    const err = (await rb.getMessage("m1").catch((e: unknown) => e)) as RelayBossError;
+    expect(err).toBeInstanceOf(RelayBossError);
+    expect(err).toMatchObject({ status: 429, code: "rate_limited", retryAfter: 17, requestId: "req_1" });
+  });
+
+  it("wraps non-problem error bodies", async () => {
+    const fetchFn = (async () => new Response("Bad Gateway", { status: 502, statusText: "Bad Gateway" })) as unknown as typeof fetch;
+    const rb = new RelayBoss({ baseUrl: "https://relay.example.com", apiKey: "k", fetch: fetchFn });
+    const err = (await rb.getMessage("m1").catch((e: unknown) => e)) as RelayBossError;
+    expect(err).toMatchObject({ status: 502, code: "internal_error" });
+  });
+});
+
+describe("verifyWebhook", () => {
+  const body = JSON.stringify({ id: "evt_1", object: "event", type: "message.delivered", created_at: "x", data: {} });
+  const now = new Date("2026-12-07T10:00:00Z");
+  const t = Math.floor(now.getTime() / 1000);
+  const sig = (secret: string, ts = t) => `t=${ts},v1=${createHmac("sha256", secret).update(`${ts}.${body}`).digest("hex")}`;
+
+  it("accepts a valid signature", async () => {
+    expect(await verifyWebhook("secret", body, sig("secret"), { now })).toMatchObject({ id: "evt_1", type: "message.delivered" });
+  });
+
+  it("rejects a wrong secret, an old timestamp and garbage", async () => {
+    await expect(verifyWebhook("other", body, sig("secret"), { now })).rejects.toBeInstanceOf(WebhookVerificationError);
+    await expect(verifyWebhook("secret", body, sig("secret", t - 600), { now })).rejects.toThrow(/tolerance/);
+    await expect(verifyWebhook("secret", body, "nope", { now })).rejects.toThrow(/malformed/);
+    await expect(verifyWebhook("secret", `${body} `, sig("secret"), { now })).rejects.toThrow(/mismatch/);
+  });
+});

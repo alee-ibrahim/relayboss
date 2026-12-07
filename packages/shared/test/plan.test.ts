@@ -1,0 +1,103 @@
+import { describe, expect, it } from "vitest";
+import { explainPlan, overallStatus, planDeliveries, publicStatus, type Channel, type PlanInput } from "../src/index";
+
+const all = new Set<Channel>(["whatsapp", "sms", "email"]);
+const base: PlanInput = {
+  requested: "auto",
+  phone: "9607111111",
+  email: "someone@example.com",
+  variants: all,
+  optedOut: { phone: false, email: false },
+  onWhatsapp: null,
+};
+const checkedAt = new Date("2026-12-05T08:00:00Z");
+const explain = (input: PlanInput, lookup: Date | null = null) =>
+  explainPlan(input, planDeliveries(input), { fallbackMinutes: 10, lookupCheckedAt: lookup, template: "vms.visit", lang: "dv" });
+
+describe("explainPlan", () => {
+  it("auto: on WhatsApp, SMS as fallback, email given", () => {
+    expect(explain({ ...base, onWhatsapp: true }, checkedAt)).toEqual([
+      {
+        channel: "whatsapp",
+        decision: "send",
+        reason_code: "on_whatsapp",
+        reason: "The number is on WhatsApp (checked 2026-12-05).",
+        checked_at: "2026-12-05T08:00:00.000Z",
+      },
+      {
+        channel: "sms",
+        decision: "fallback",
+        reason_code: "sms_fallback",
+        reason: "Sent only if WhatsApp fails, or is not delivered within 10 minutes of being sent.",
+        fallback_after_minutes: 10,
+      },
+      { channel: "email", decision: "send", reason_code: "email_given", reason: "An email address was given." },
+    ]);
+  });
+
+  it("auto: unchecked number", () => {
+    expect(explain(base)[0]).toMatchObject({ decision: "send", reason_code: "whatsapp_unchecked" });
+  });
+
+  it("auto: not on WhatsApp goes straight to SMS", () => {
+    const plan = explain({ ...base, onWhatsapp: false, email: null }, checkedAt);
+    expect(plan.map((e) => [e.channel, e.decision, e.reason_code])).toEqual([
+      ["whatsapp", "skip", "not_on_whatsapp"],
+      ["sms", "send", "sms_instead_of_whatsapp"],
+      ["email", "skip", "no_address"],
+    ]);
+    expect(plan[0]?.reason).toBe("The number is not on WhatsApp (checked 2026-12-05).");
+    expect(plan[1]?.reason).toBe("Sent by SMS because WhatsApp cannot be used: the number is not on WhatsApp (checked 2026-12-05).");
+    expect(plan[2]?.reason).toBe("No email address given.");
+  });
+
+  it("auto: opt-outs, missing variants, key limits and missing providers", () => {
+    expect(explain({ ...base, optedOut: { phone: true, email: true } }).map((e) => e.reason)).toEqual([
+      "The recipient opted out of SMS and WhatsApp.",
+      "The recipient opted out of SMS and WhatsApp.",
+      "The recipient opted out of email.",
+    ]);
+    const noEmailVariant = explain({ ...base, variants: new Set<Channel>(["whatsapp", "sms"]) });
+    expect(noEmailVariant[2]).toMatchObject({ decision: "skip", reason: 'The template vms.visit has no email version in "dv".' });
+    const keyLimited = explain({ ...base, allowed: new Set<Channel>(["sms", "email"]) });
+    expect(keyLimited.map((e) => [e.decision, e.reason_code])).toEqual([
+      ["skip", "channel_not_allowed"],
+      ["send", "sms_instead_of_whatsapp"],
+      ["send", "email_given"],
+    ]);
+    const noWaProvider = explain({ ...base, available: new Set<Channel>(["sms", "email"]) });
+    expect(noWaProvider[0]).toMatchObject({ reason: "No WhatsApp provider is configured on this RelayBoss." });
+    expect(noWaProvider[1]?.decision).toBe("send");
+  });
+
+  it("explicit channels", () => {
+    const plan = explain({ ...base, requested: ["sms", "email"], email: null });
+    expect(plan).toEqual([
+      { channel: "sms", decision: "send", reason_code: "requested", reason: 'SMS was requested in "channels".' },
+      { channel: "email", decision: "skip", reason_code: "no_address", reason: "No email address given." },
+    ]);
+  });
+
+  it("explicit channel without a provider is skipped", () => {
+    const input: PlanInput = { ...base, requested: ["whatsapp"], available: new Set<Channel>(["sms"]) };
+    expect(planDeliveries(input).deliveries).toEqual([{ channel: "whatsapp", status: "skipped", reason: "provider_not_configured" }]);
+  });
+});
+
+describe("public status model", () => {
+  it("splits pending into queued and sending", () => {
+    expect(publicStatus("pending", 0)).toBe("queued");
+    expect(publicStatus("pending", 2)).toBe("sending");
+    expect(publicStatus("delivered", 1)).toBe("delivered");
+  });
+
+  it("rolls channels up to the furthest progress", () => {
+    expect(overallStatus(["sent", "fallback_scheduled", "skipped"])).toBe("sent");
+    expect(overallStatus(["read", "failed"])).toBe("read");
+    expect(overallStatus(["delivered", "sending"])).toBe("delivered");
+    expect(overallStatus(["queued", "fallback_scheduled"])).toBe("queued");
+    expect(overallStatus(["failed", "failed", "skipped"])).toBe("failed");
+    expect(overallStatus(["skipped", "skipped"])).toBe("skipped");
+    expect(overallStatus(["cancelled"])).toBe("cancelled");
+  });
+});

@@ -101,7 +101,7 @@ describe("analytics SQL", () => {
   it("ranks apps and groups failures by reason", () => {
     expect(topAppsQuery(sqlDb, range).toSQL().sql).toContain("order by count(*) desc limit");
     const f = failuresQuery(sqlDb, range).toSQL().sql;
-    expect(f).toContain("coalesce(\"deliveries\".\"reason\", left(\"deliveries\".\"error\", 120), 'unknown')");
+    expect(f).toContain("coalesce(\"deliveries\".\"reason\", \"deliveries\".\"error_code\", left(\"deliveries\".\"error\", 120), 'unknown')");
     expect(f).toContain("in ('failed', 'skipped')");
   });
 });

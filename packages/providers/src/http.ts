@@ -1,8 +1,13 @@
+import { classifyHttpStatus, deliveryError, type DeliveryError, type DeliveryErrorCode } from "./errors";
 import type { FetchLike } from "./types";
 
 export interface ProviderErrorOptions {
   status?: number;
-  /** Worth retrying later (rate limit, timeout, 5xx). */
+  /** Normalized error. Default: derived from the HTTP status. */
+  kind?: DeliveryErrorCode;
+  /** Plain-language reason; default: the code's catalogue reason. */
+  reason?: string;
+  /** Override the catalogue's retryable flag. */
   retryable?: boolean;
   retryAfterSeconds?: number;
   code?: string | number;
@@ -11,10 +16,12 @@ export interface ProviderErrorOptions {
 
 export class ProviderError extends Error {
   readonly status?: number;
-  readonly retryable: boolean;
   readonly retryAfterSeconds?: number;
+  /** The provider's own error code. */
   readonly code?: string | number;
   readonly body?: unknown;
+  /** The failure in RelayBoss terms (stable code, retryable, plain reason). */
+  readonly error: DeliveryError;
 
   constructor(
     readonly provider: string,
@@ -24,10 +31,20 @@ export class ProviderError extends Error {
     super(`${provider}: ${message}`);
     this.name = "ProviderError";
     this.status = opts.status;
-    this.retryable = opts.retryable ?? false;
     this.retryAfterSeconds = opts.retryAfterSeconds;
     this.code = opts.code;
     this.body = opts.body;
+    this.error = deliveryError(opts.kind ?? classifyHttpStatus(opts.status), {
+      reason: opts.reason,
+      retryable: opts.retryable,
+      provider_code: opts.code ?? null,
+      provider_message: message,
+    });
+  }
+
+  /** Worth retrying later (rate limit, timeout, 5xx). */
+  get retryable(): boolean {
+    return this.error.retryable;
   }
 }
 
@@ -51,31 +68,50 @@ async function readBody(res: Response): Promise<unknown> {
   }
 }
 
+/** What a provider's error body says, in RelayBoss terms. */
+export interface ErrorDescription {
+  message?: string;
+  code?: string | number;
+  retryAfter?: unknown;
+  /** Normalized code; default: derived from the HTTP status. */
+  kind?: DeliveryErrorCode;
+  /** Specific plain-language reason. */
+  reason?: string;
+  /** Override the catalogue's retryable flag for this case. */
+  retryable?: boolean;
+}
+
+export type Describe = (body: unknown, status: number) => ErrorDescription;
+
 /**
- * fetch + JSON parsing + uniform errors. 429, 408 and 5xx are retryable;
- * other 4xx are permanent. `describe` pulls a readable message from an error body.
+ * fetch + JSON parsing + uniform errors. Network errors, 408, 429 and 5xx are retryable unless the provider's
+ * `describe` maps the body to a permanent error. `describe` pulls the message, code and normalized kind from a body.
  */
 export async function requestJson<T>(
   provider: string,
   fetchFn: FetchLike,
   url: string,
   init: RequestInit & { timeoutMs?: number },
-  describe: (body: unknown) => { message?: string; code?: string | number; retryAfter?: unknown } = () => ({}),
+  describe: Describe = () => ({}),
 ): Promise<T> {
   const { timeoutMs = 30_000, ...rest } = init;
   let res: Response;
   try {
     res = await fetchFn(url, { ...rest, signal: rest.signal ?? AbortSignal.timeout(timeoutMs) });
   } catch (err) {
-    throw new ProviderError(provider, `request failed: ${(err as Error).message}`, { retryable: true });
+    throw new ProviderError(provider, `request failed: ${(err as Error).message}`, {
+      kind: "provider_unavailable",
+      reason: "The provider could not be reached (network error or timeout); RelayBoss retries later.",
+    });
   }
   const body = await readBody(res);
   if (!res.ok) {
-    const info = describe(body);
-    const retryable = res.status === 429 || res.status === 408 || res.status >= 500;
+    const info = describe(body, res.status);
     throw new ProviderError(provider, info.message ?? `HTTP ${res.status}`, {
       status: res.status,
-      retryable,
+      kind: info.kind,
+      reason: info.reason,
+      retryable: info.retryable,
       retryAfterSeconds: res.status === 429 ? parseRetryAfter(res.headers.get("retry-after"), info.retryAfter) : undefined,
       code: info.code,
       body,

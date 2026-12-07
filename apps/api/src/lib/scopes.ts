@@ -18,7 +18,7 @@ export function hasScope(granted: readonly string[], scope: string): boolean {
 }
 
 export function assertScope(granted: readonly string[], scope: string): void {
-  if (!hasScope(granted, scope)) throw new ApiError(403, "insufficient_scope", `requires scope ${scope}`);
+  if (!hasScope(granted, scope)) throw new ApiError(403, "insufficient_scope", `This key or token lacks the "${scope}" scope.`, { required_scope: scope });
 }
 
 /** Admin API: reads need admin:read, everything else admin:write. */

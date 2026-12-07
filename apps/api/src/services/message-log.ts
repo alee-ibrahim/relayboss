@@ -203,6 +203,7 @@ export async function getMessageLogDetail(deps: Pick<Deps, "db" | "config">, id:
       provider_message_id: d.providerMessageId,
       reason: d.reason,
       error: d.error,
+      error_code: d.errorCode ?? null,
       attempts: d.attempts,
       fallback_for: fallbackFor.get(d.id) ?? null,
       superseded_by: d.supersededBy,

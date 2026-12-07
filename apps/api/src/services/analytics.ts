@@ -208,11 +208,12 @@ export function topTemplatesQuery(db: Db, r: Range) {
 }
 
 export function failuresQuery(db: Db, r: Range) {
-  // Skip reasons are short codes; provider errors are free text, so group on their first 120 characters.
+  // Skip reasons and normalized error codes are short codes; older rows only have free-text errors, so group on
+  // their first 120 characters.
   return db
     .select({
       channel: deliveries.channel,
-      reason: sql<string>`coalesce(${deliveries.reason}, left(${deliveries.error}, 120), 'unknown')`,
+      reason: sql<string>`coalesce(${deliveries.reason}, ${deliveries.errorCode}, left(${deliveries.error}, 120), 'unknown')`,
       n: sql<number>`count(*)::int`,
     })
     .from(deliveries)

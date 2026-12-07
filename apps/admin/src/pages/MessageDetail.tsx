@@ -25,6 +25,7 @@ function describeEvent(e: Event): string {
   const parts = [
     typeof d.reason === "string" ? d.reason.replaceAll("_", " ") : null,
     typeof d.error === "string" ? d.error : null,
+    d.error && typeof d.error === "object" ? String((d.error as { reason?: unknown }).reason ?? "") : null,
     d.source === "webhook" ? "provider callback" : null,
   ].filter(Boolean);
   return parts.join(" · ");
@@ -154,7 +155,9 @@ function DeliveryCard({ d, all }: { d: DeliveryDetail; all: DeliveryDetail[] }) 
         </div>
         {(d.reason || d.error) && (
           <div className="col-span-2">
-            <Field label={d.error ? "Error" : "Reason"}>{d.error ?? d.reason?.replaceAll("_", " ")}</Field>
+            <Field label={d.error ? "Error" : "Reason"}>
+              {d.error ? `${d.error_code ? `${d.error_code}: ` : ""}${d.error}` : d.reason?.replaceAll("_", " ")}
+            </Field>
           </div>
         )}
         {replaced && (

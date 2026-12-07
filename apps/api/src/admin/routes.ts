@@ -9,6 +9,7 @@ import type { Deps } from "../deps";
 import { adminAuth, userOnly, type AdminEnv } from "../lib/auth";
 import { generateAdminToken, generateApiKey } from "../lib/crypto";
 import { ApiError } from "../lib/errors";
+import { zodHook } from "../lib/validate";
 import { ADMIN_SCOPES, API_KEY_SCOPES } from "../lib/scopes";
 import { addOptOut, listAppsWithSenders, listTemplates, removeOptOut, updateTemplate, upsertVariant } from "../services/admin";
 import { messageAttachment } from "../services/message-log";
@@ -64,7 +65,7 @@ export function adminRoutes(deps: Deps) {
     // Attachment of a logged message, while it is within ATTACHMENT_RETENTION_DAYS.
     .get(
       "/messages/:id/attachments/:attachmentId",
-      zValidator("param", z.object({ id: z.uuid(), attachmentId: z.uuid() })),
+      zValidator("param", z.object({ id: z.uuid(), attachmentId: z.uuid() }), zodHook),
       async (c) => {
         const { id, attachmentId } = c.req.valid("param");
         const row = await messageAttachment(deps, id, attachmentId);
@@ -84,7 +85,7 @@ export function adminRoutes(deps: Deps) {
 
     .post(
       "/templates",
-      zValidator("json", z.object({ key: templateKeySchema, description: z.string().max(500).default("") })),
+      zValidator("json", z.object({ key: templateKeySchema, description: z.string().max(500).default("") }), zodHook),
       async (c) => {
         const { key, description } = c.req.valid("json");
         const appId = key.split(".")[0]!;
@@ -98,7 +99,7 @@ export function adminRoutes(deps: Deps) {
 
     .patch(
       "/templates/:id",
-      zValidator("param", z.object({ id: z.uuid() })),
+      zValidator("param", z.object({ id: z.uuid() }), zodHook),
       zValidator(
         "json",
         z.object({
@@ -106,11 +107,12 @@ export function adminRoutes(deps: Deps) {
           emailSender: z.string().max(320).nullable().optional(),
           smsSender: z.string().max(11).nullable().optional(),
         }),
+        zodHook,
       ),
       async (c) => c.json(await updateTemplate(deps, c.req.valid("param").id, c.req.valid("json"))),
     )
 
-    .put("/templates/:id/variants", zValidator("param", z.object({ id: z.uuid() })), zValidator("json", variantSchema), async (c) =>
+    .put("/templates/:id/variants", zValidator("param", z.object({ id: z.uuid() }), zodHook), zValidator("json", variantSchema, zodHook), async (c) =>
       c.json(await upsertVariant(deps, c.req.valid("param").id, c.req.valid("json"))),
     )
 
@@ -123,7 +125,7 @@ export function adminRoutes(deps: Deps) {
 
     .post(
       "/templates/:id/preview",
-      zValidator("json", z.object({ lang: z.enum(LANGS), vars: z.record(z.string(), z.string()).default({}) })),
+      zValidator("json", z.object({ lang: z.enum(LANGS), vars: z.record(z.string(), z.string()).default({}) }), zodHook),
       async (c) => {
         const { lang, vars } = c.req.valid("json");
         const vs = await db
@@ -146,7 +148,7 @@ export function adminRoutes(deps: Deps) {
 
     .get("/apps", async (c) => c.json({ items: await listAppsWithSenders(deps) }))
 
-    .post("/apps", userOnly, zValidator("json", appSchema.extend({ id: appIdSchema })), async (c) => {
+    .post("/apps", userOnly, zValidator("json", appSchema.extend({ id: appIdSchema }), zodHook), async (c) => {
       const a = c.req.valid("json");
       const webhookSecret = randomBytes(32).toString("base64url");
       const [row] = await db
@@ -159,7 +161,7 @@ export function adminRoutes(deps: Deps) {
       return c.json({ id: row.id, webhookSecret }, 201);
     })
 
-    .patch("/apps/:id", userOnly, zValidator("json", appSchema.partial()), async (c) => {
+    .patch("/apps/:id", userOnly, zValidator("json", appSchema.partial(), zodHook), async (c) => {
       const patch = c.req.valid("json");
       const [row] = await db.update(apps).set(patch).where(eq(apps.id, c.req.param("id"))).returning({ id: apps.id });
       if (!row) throw new ApiError(404, "not_found", "app not found");
@@ -168,7 +170,7 @@ export function adminRoutes(deps: Deps) {
 
     .put(
       "/apps/:id/whatsapp-sender",
-      zValidator("json", z.object({ whatsappSender: z.string().trim().max(200).nullable() })),
+      zValidator("json", z.object({ whatsappSender: z.string().trim().max(200).nullable() }), zodHook),
       async (c) => {
         const value = c.req.valid("json").whatsappSender || null;
         const [row] = await db.update(apps).set({ whatsappSender: value }).where(eq(apps.id, c.req.param("id"))).returning({ id: apps.id });
@@ -177,7 +179,7 @@ export function adminRoutes(deps: Deps) {
       },
     )
 
-    .post("/apps/:id/senders", zValidator("json", senderSchema), async (c) => {
+    .post("/apps/:id/senders", zValidator("json", senderSchema, zodHook), async (c) => {
       const appId = c.req.param("id");
       const [app] = await db.select({ id: apps.id }).from(apps).where(eq(apps.id, appId));
       if (!app) throw new ApiError(404, "not_found", "app not found");
@@ -203,6 +205,7 @@ export function adminRoutes(deps: Deps) {
           scopes: z.array(z.enum(API_KEY_SCOPES)).min(1).default([...API_KEY_SCOPES]),
           allowedChannels: z.array(z.enum(CHANNELS)).min(1).nullable().optional(),
         }),
+        zodHook,
       ),
       async (c) => {
         const appId = c.req.param("id");
@@ -261,7 +264,7 @@ export function adminRoutes(deps: Deps) {
 
     .post(
       "/opt-outs",
-      zValidator("json", z.object({ kind: z.enum(["phone", "email"]), value: z.string().min(3).max(200), reason: z.string().max(500).optional() })),
+      zValidator("json", z.object({ kind: z.enum(["phone", "email"]), value: z.string().min(3).max(200), reason: z.string().max(500).optional() }), zodHook),
       async (c) => {
         const { kind, value, reason } = c.req.valid("json");
         return c.json(await addOptOut(deps, kind, value, reason), 201);
@@ -301,6 +304,7 @@ export function adminRoutes(deps: Deps) {
           scopes: z.array(z.enum(ADMIN_SCOPES)).min(1),
           expiresInDays: z.number().int().min(1).max(3650).default(30),
         }),
+        zodHook,
       ),
       async (c) => {
         const body = c.req.valid("json");
@@ -343,6 +347,7 @@ export function adminRoutes(deps: Deps) {
           before: z.coerce.number().int().positive().optional(),
           limit: z.coerce.number().int().min(1).max(500).default(100),
         }),
+        zodHook,
       ),
       async (c) => {
         const q = c.req.valid("query");

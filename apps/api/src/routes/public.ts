@@ -10,7 +10,7 @@ async function applyUpdates(deps: Deps, provider: string, updates: StatusUpdate[
   for (const u of updates) {
     const d = await findDeliveryByProviderId(deps, provider, u.providerMessageId);
     if (!d) continue;
-    await applyDeliveryStatus(deps, d, u.status, { error: u.error, detail: { source: "webhook" } });
+    await applyDeliveryStatus(deps, d, u.status, { error: u.error, raw: u.raw, detail: { source: "webhook" } });
   }
 }
 

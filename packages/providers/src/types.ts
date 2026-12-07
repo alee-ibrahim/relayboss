@@ -1,3 +1,5 @@
+import type { DeliveryError } from "./errors";
+
 export type FetchLike = (input: string | URL | Request, init?: RequestInit) => Promise<Response>;
 
 /** Status a provider reports for a message, mapped onto RelayBoss delivery statuses. */
@@ -6,7 +8,8 @@ export type ProviderStatus = "sent" | "delivered" | "read" | "failed";
 export interface SendResult {
   providerMessageId: string;
   status: ProviderStatus;
-  error?: string;
+  /** Set when the provider accepted the request but already reports the recipient as failed. */
+  error?: DeliveryError;
 }
 
 export interface MediaFile {
@@ -47,7 +50,10 @@ export interface StatusUpdate {
   providerMessageId: string;
   status: ProviderStatus;
   recipient?: string;
-  error?: string;
+  /** Normalized failure, when status is "failed". */
+  error?: DeliveryError;
+  /** The provider's own status value(s), verbatim. */
+  raw?: Record<string, unknown>;
   at?: Date;
 }
 
@@ -81,6 +87,8 @@ export interface SmsProvider {
   getStatus(providerMessageId: string): Promise<StatusUpdate>;
   /** Sender IDs registered with the provider, when it can list them. */
   listSenderIds?(): Promise<SmsSenderId[]>;
+  /** Remaining account balance, when the provider can tell. */
+  getBalance?(): Promise<number | null>;
 }
 
 export interface EmailMessage {
