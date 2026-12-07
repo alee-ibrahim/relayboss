@@ -1,27 +1,131 @@
-# RelayBoss
+<div align="center">
 
-A self-hosted, multi-channel notification service. Your internal apps call **one HTTP API**; RelayBoss
-picks the channel — WhatsApp, SMS or email — renders the right template in Dhivehi or English, sends it,
-falls back when a channel does not deliver, and keeps an audit log of everything.
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/assets/logo-dark.svg">
+  <img alt="RelayBoss" src="docs/assets/logo.svg" width="360">
+</picture>
 
-- **Channels:** WhatsApp ([Evolution API](https://github.com/EvolutionAPI/evolution-api) or the
-  [Meta WhatsApp Cloud API](https://developers.facebook.com/docs/whatsapp/cloud-api)),
-  SMS ([MsgOwl](https://msgowl.com/docs)), email ([Cloudflare Email Service](https://developers.cloudflare.com/email-service/)).
-- **Templates** per message type, namespaced per app (`vms.visitor_arrived`), each with WhatsApp / SMS / email
-  variants in Dhivehi (Thaana, right-to-left) and English.
-- **Attachments** in any S3-compatible store, deduplicated by hash, sent natively on WhatsApp and email and as a
-  signed download link on SMS.
-- **Queue** on the same Postgres ([pg-boss](https://github.com/timgit/pg-boss)): retries with backoff, delayed SMS
-  fallback, idempotency, cron polling.
-- **Admin UI** (React + [shadcn/ui](https://ui.shadcn.com)) behind any OIDC provider: message log, templates,
-  apps with their senders and scoped keys, opt-outs, WhatsApp connection status, admin tokens and audit log.
-- **AI agents:** scoped, expiring admin tokens and an [MCP](https://modelcontextprotocol.io) endpoint.
+**One API for WhatsApp, SMS and email notifications — self-hosted, with automatic fallback.**
 
-Status: early MVP. See [ROADMAP.md](ROADMAP.md).
+[![CI](https://img.shields.io/github/actions/workflow/status/alee-ibrahim/relayboss/ci.yml?branch=main&label=CI&logo=github)](https://github.com/alee-ibrahim/relayboss/actions/workflows/ci.yml)
+[![Release](https://img.shields.io/github/v/release/alee-ibrahim/relayboss?sort=semver)](https://github.com/alee-ibrahim/relayboss/releases/latest)
+[![Container](https://img.shields.io/badge/ghcr.io-alee--ibrahim%2Frelayboss-2496ED?logo=docker&logoColor=white)](https://github.com/alee-ibrahim/relayboss/pkgs/container/relayboss)
+[![License](https://img.shields.io/badge/license-Apache--2.0-blue)](LICENSE)
+[![TypeScript](https://img.shields.io/badge/TypeScript-strict-3178C6?logo=typescript&logoColor=white)](tsconfig.base.json)
+[![PRs welcome](https://img.shields.io/badge/PRs-welcome-brightgreen)](CONTRIBUTING.md)
 
-## Routing rules
+[Quick start](#quick-start) · [API](#api-examples) · [Configuration](#configuration) · [Providers](#providers) ·
+[AI agents](#ai-agents-admin-tokens-and-mcp) · [Security](#security-model) · [Roadmap](ROADMAP.md)
 
-`channels: "auto"` (the default):
+</div>
+
+---
+
+## Why RelayBoss?
+
+Every internal app ends up needing "send this person a message". Without a shared service, each one grows its own
+WhatsApp bridge, SMS client, email setup, retry logic and templates — and nobody can say what was sent to whom.
+
+RelayBoss is that shared service. Your apps call **one HTTP API**; RelayBoss picks the channel — WhatsApp, SMS or
+email — renders the right template in Dhivehi or English, sends it, falls back to SMS when WhatsApp does not
+deliver, and keeps an audit log of everything. It runs as a single container next to Postgres and any
+S3-compatible store.
+
+> **Status:** early MVP. See the [roadmap](ROADMAP.md) for what is next.
+
+## Features
+
+<table>
+<tr>
+<td width="50%" valign="top">
+
+**Smart routing** — `channels: "auto"` sends WhatsApp first and falls back to SMS if it is not delivered in
+time; email goes out alongside when the template has an email variant. Or force specific channels.
+
+</td>
+<td width="50%" valign="top">
+
+**Pluggable providers** — WhatsApp via [Evolution API](https://github.com/EvolutionAPI/evolution-api) or the
+[Meta Cloud API](https://developers.facebook.com/docs/whatsapp/cloud-api), SMS via
+[MsgOwl](https://msgowl.com/docs), email via [Cloudflare Email Service](https://developers.cloudflare.com/email-service/).
+Switching is configuration only.
+
+</td>
+</tr>
+<tr>
+<td valign="top">
+
+**Templates** — one template per message type, namespaced per app (`vms.visitor_arrived`), with WhatsApp / SMS /
+email variants in Dhivehi (Thaana, right-to-left) and English.
+
+</td>
+<td valign="top">
+
+**Attachments** — stored in any S3-compatible bucket, deduplicated by hash, sent natively on WhatsApp and email
+and as a signed, expiring download link on SMS.
+
+</td>
+</tr>
+<tr>
+<td valign="top">
+
+**Reliable queue** — [pg-boss](https://github.com/timgit/pg-boss) on the same Postgres: retries with backoff,
+delayed fallback, idempotency keys, delivery polling. No Redis.
+
+</td>
+<td valign="top">
+
+**Per-app senders and scoped keys** — each app has its own email from-addresses, SMS sender IDs and WhatsApp
+number, and API keys limited by scope and channel.
+
+</td>
+</tr>
+<tr>
+<td valign="top">
+
+**Admin UI** — React + [shadcn/ui](https://ui.shadcn.com) behind any OIDC provider: message log, templates with
+live preview, apps and keys, opt-outs, WhatsApp status, admin tokens and audit log.
+
+</td>
+<td valign="top">
+
+**Built for AI agents** — scoped, expiring admin tokens and a [Model Context Protocol](https://modelcontextprotocol.io)
+endpoint, so agents can search the log, edit templates and send tests.
+
+</td>
+</tr>
+<tr>
+<td valign="top">
+
+**Status webhooks** — every delivery status change is POSTed to your app, signed with HMAC-SHA256.
+
+</td>
+<td valign="top">
+
+**Supply-chain hygiene** — release images are Trivy-scanned, cosign-signed and ship SBOM and SLSA provenance
+attestations.
+
+</td>
+</tr>
+</table>
+
+## How routing works
+
+With `channels: "auto"` (the default):
+
+```mermaid
+flowchart LR
+    A([POST /v1/messages]) --> O{Opted out?}
+    O -- yes --> S[skipped: opted_out]
+    O -- no --> W{Phone on WhatsApp?}
+    W -- "yes / not checked yet" --> WA[Send WhatsApp]
+    W -- "known: no" --> SMS[Send SMS]
+    WA --> D{Delivered within<br/>SMS_FALLBACK_MINUTES?}
+    D -- yes --> OK([delivered / read])
+    D -- "no, or provider failure" --> SMS
+    A --> E{Email address and<br/>email variant?}
+    E -- yes --> EM[Send email too]
+```
 
 | Situation | What is sent |
 | --- | --- |
@@ -30,18 +134,75 @@ Status: early MVP. See [ROADMAP.md](ROADMAP.md).
 | Email address given and the template has an email variant | Email as well. |
 | Recipient on the opt-out list | Nothing on that channel (recorded as `skipped: opted_out`). |
 
-WhatsApp lookups (Evolution) are cached for `WHATSAPP_LOOKUP_TTL_DAYS` (default 30). The Meta Cloud API has no
-lookup: an "undeliverable" error marks the number as not on WhatsApp and triggers the SMS fallback.
+- WhatsApp lookups (Evolution) are cached for `WHATSAPP_LOOKUP_TTL_DAYS` (default 30). The Meta Cloud API has no
+  lookup: an "undeliverable" error marks the number as not on WhatsApp and triggers the SMS fallback.
+- Apps can force channels, e.g. `"channels": ["sms"]` or `["whatsapp", "email"]`. A forced channel that cannot be
+  used (no address, no template variant, opted out) is recorded as `skipped` with the reason. Forced channels have
+  no fallback.
+- SMS length is checked before queueing: GSM-7 fits 160 characters per SMS (153 per part when split); anything else,
+  including all Thaana, is UCS-2 with 70 (67). Messages over `SMS_MAX_SEGMENTS` are rejected with `422 sms_too_long`.
 
-Apps can force channels instead, e.g. `"channels": ["sms"]` or `["whatsapp", "email"]`. A forced channel that
-cannot be used (no address, no template variant, opted out) is recorded as `skipped` with the reason. There is
-no fallback for forced channels.
+## Architecture
 
-SMS text is checked before queueing: GSM-7 text fits 160 characters per SMS (153 per part when split), anything
-else — including all Thaana — is UCS-2 with 70 (67) characters. Messages over `SMS_MAX_SEGMENTS` are rejected
-with `422 sms_too_long`.
+```mermaid
+flowchart LR
+    subgraph clients [Your side]
+        apps[Internal apps]
+        admins[Admins via OIDC]
+        agents[AI agents]
+    end
+    subgraph rb [RelayBoss container]
+        api[Hono API<br/>/v1 · /admin/api · /mcp]
+        ui[Admin UI<br/>React + shadcn/ui]
+        workers[pg-boss workers<br/>send · fallback · poll · cleanup]
+    end
+    pg[(Postgres<br/>data + queue)]
+    s3[(S3-compatible<br/>attachments)]
+    subgraph providers [Providers]
+        wa[WhatsApp<br/>Evolution / Meta]
+        sms[SMS<br/>MsgOwl]
+        mail[Email<br/>Cloudflare]
+    end
+    apps -- API key --> api
+    admins --> ui --> api
+    agents -- admin token --> api
+    api --> pg
+    api --> s3
+    workers --> pg
+    workers --> wa & sms & mail
+    wa -. status webhooks .-> api
+    workers -. signed status webhooks .-> apps
+```
 
-## Quick start (local)
+One image serves the API, the workers and the built admin UI. The API is stateless; pg-boss coordinates workers
+through Postgres, so you can run several replicas.
+
+## Quick start
+
+### Docker Compose
+
+```sh
+git clone https://github.com/alee-ibrahim/relayboss.git && cd relayboss
+cp .env.example .env    # set SIGNING_SECRET (openssl rand -base64 48); ADMIN_AUTH_DISABLED=true to try it locally
+docker compose --profile app up -d --build
+```
+
+This starts Postgres, an S3-compatible store (RustFS), Evolution API and RelayBoss on
+[http://localhost:8080](http://localhost:8080) (admin UI at `/`, Swagger UI at `/docs`, OpenAPI at `/openapi.json`).
+Without `--profile app` you get only Postgres and S3, for running RelayBoss from source.
+
+### Published image
+
+Releases are published to GHCR (linux/amd64):
+
+```sh
+docker pull ghcr.io/alee-ibrahim/relayboss:latest
+```
+
+Pin a version (`ghcr.io/alee-ibrahim/relayboss:0.1`) in production. Each release lists the image digest and how to
+verify its signature with `cosign` and `gh attestation verify`.
+
+### From source
 
 Requires [mise](https://mise.jdx.dev) (pins Node and pnpm) and Docker.
 
@@ -54,7 +215,9 @@ pnpm dev:api                      # http://localhost:8080 (runs migrations, star
 pnpm dev:admin                    # http://localhost:5173
 ```
 
-Create an app and an API key (or use the admin UI):
+### Create an app and an API key
+
+Use the admin UI (**Apps & keys**) or the CLI:
 
 ```sh
 cd apps/api
@@ -62,13 +225,13 @@ pnpm exec tsx src/cli.ts app:create vms "Visitor management" https://vms.example
 pnpm exec tsx src/cli.ts key:create vms "production"   # all scopes; use the admin UI to limit scopes/channels
 ```
 
-In the container image the same commands are `node dist/cli.mjs ...`.
-
-API reference: `GET /openapi.json`, Swagger UI at `/docs`.
+In the container image the same commands are `node dist/cli.mjs ...`. The key is shown once.
 
 ## API examples
 
-Send a message (the app's key is a bearer token):
+Full reference: `GET /openapi.json`, Swagger UI at `/docs`.
+
+**Send a message** (the app's key is a bearer token):
 
 ```sh
 curl -X POST http://localhost:8080/v1/messages \
@@ -103,26 +266,34 @@ curl -X POST http://localhost:8080/v1/messages \
 }
 ```
 
-Check status: `GET /v1/messages/{id}`. Delivery statuses: `pending → sent → delivered → read`, or `failed`,
-`skipped`, `cancelled`. Message status: `queued`, `sending`, `delivered`, `partial`, `failed`.
+**Check status:**
 
-Upload an attachment, then pass its id in `attachments`:
+```sh
+curl http://localhost:8080/v1/messages/6f1c… -H "Authorization: Bearer rb_vms_..."
+```
+
+Delivery statuses: `pending → sent → delivered → read`, or `failed`, `skipped`, `cancelled`.
+Message status: `queued`, `sending`, `delivered`, `partial`, `failed`.
+
+**Attachments** — upload a file (or let RelayBoss fetch a URL), then pass its id in `attachments`:
 
 ```sh
 curl -X POST http://localhost:8080/v1/attachments -H "Authorization: Bearer rb_vms_..." -F file=@pass.pdf
-# or let RelayBoss fetch it (host must be in ATTACHMENT_URL_ALLOWED_HOSTS):
+
+# fetch by URL (the host must be in ATTACHMENT_URL_ALLOWED_HOSTS):
 curl -X POST http://localhost:8080/v1/attachments -H "Authorization: Bearer rb_vms_..." \
   -H "Content-Type: application/json" -d '{"url": "https://files.example.com/pass.pdf"}'
 ```
 
-### Senders
+<details>
+<summary><b>Choosing a sender per message</b></summary>
 
-Each app has its own senders, managed on the **Apps** page:
+Each app has its own senders, managed on the **Apps & keys** page:
 
 - **Email:** from-addresses with an optional display name and reply-to. Their domain must be in
   `EMAIL_ALLOWED_DOMAINS` (empty = the domain of `EMAIL_FROM`).
 - **SMS:** MsgOwl sender IDs. With the `sms_headers.read` scope on the MsgOwl key, the admin UI lists the
-  account's sender IDs (`GET /sms_headers`) to choose from.
+  account's sender IDs to choose from.
 - **WhatsApp:** one Evolution instance name or Meta `phone_number_id` per app.
 
 One sender per channel is the default. A message can pick another of its app's senders:
@@ -131,18 +302,14 @@ One sender per channel is the default. A message can pick another of its app's s
 { "template": "hr.payslip", "to": { "email": "staff@example.com" }, "from": { "email": "hr@example.com", "sms": "ExampleHR" } }
 ```
 
-A `from` that is not on the app's list is refused with `403 sender_not_allowed`. Templates can pin a sender
-(used when the sending app has it). Order: request `from`, template pin, app default, then the global
-`EMAIL_FROM` / `MSGOWL_SENDER_ID` / WhatsApp settings.
+A `from` that is not on the app's list is refused with `403 sender_not_allowed`. Templates can pin a sender (used
+when the sending app has it). Order: request `from`, template pin, app default, then the global `EMAIL_FROM` /
+`MSGOWL_SENDER_ID` / WhatsApp settings.
 
-### API key scopes
+</details>
 
-Keys carry scopes: `messages:send`, `messages:read`, `attachments:write` (all three by default), and optionally
-a list of channels they may send on. A missing scope or channel answers `403 insufficient_scope` /
-`403 channel_not_allowed`; with `channels: "auto"` a channel-limited key only routes over its channels.
-The key is shown once.
-
-### Status webhooks to your app
+<details>
+<summary><b>Status webhooks to your app</b></summary>
 
 Give an app a status webhook URL and RelayBoss POSTs every status change (`delivered`, `read`, `failed`, ...):
 
@@ -154,98 +321,167 @@ Give an app a status webhook URL and RelayBoss POSTs every status change (`deliv
 Verify the `RelayBoss-Signature: t=<unix>,v1=<hex>` header: `v1` is HMAC-SHA256 of `"<t>.<raw body>"` with the
 app's webhook secret (shown once when the app is created). Failed deliveries are retried with backoff.
 
+</details>
+
+## Configuration
+
+All settings are environment variables; [`.env.example`](.env.example) is a complete, commented starting point.
+
+| Variable | Default | Description |
+| --- | --- | --- |
+| **Core** | | |
+| `PORT` | `8080` | HTTP port. |
+| `PUBLIC_BASE_URL` | `http://localhost:8080` | Public URL of this service, used in SMS download links. |
+| `DATABASE_URL` | — | Postgres connection string (required). |
+| `SIGNING_SECRET` | — | 32+ random characters; signs download links (required). |
+| `MIGRATE_ON_START` | `true` | `false` = run `node dist/cli.mjs migrate` as a separate step. |
+| `RELAYBOSS_WORKERS` | `true` | `false` turns the queue workers off in this replica. |
+| `LOG_LEVEL` | `info` | `debug`, `info`, `warn`, `error`. |
+| **Routing** | | |
+| `DEFAULT_COUNTRY_CODE` | `960` | Country code added to local numbers. |
+| `LOCAL_NUMBER_LENGTH` | `7` | Length of a local number without country code. |
+| `WHATSAPP_LOOKUP_TTL_DAYS` | `30` | How long "on WhatsApp?" lookups are cached. |
+| `SMS_FALLBACK_MINUTES` | `10` | Auto mode: send SMS if WhatsApp is not delivered within this time. |
+| `SMS_MAX_SEGMENTS` | `3` | Longer SMS are rejected with `422 sms_too_long`. |
+| **Attachments** | | |
+| `S3_ENDPOINT`, `S3_REGION`, `S3_BUCKET` | —, `us-east-1`, `relayboss` | Any S3-compatible store. |
+| `S3_ACCESS_KEY_ID`, `S3_SECRET_ACCESS_KEY` | — | Bucket credentials. |
+| `S3_FORCE_PATH_STYLE` | `true` | Path-style URLs (most self-hosted stores). |
+| `ATTACHMENT_RETENTION_DAYS` | `30` | Files are deleted after this; the log keeps name, hash and size. |
+| `DOWNLOAD_LINK_DAYS` | `7` | Lifetime of signed download links in SMS. |
+| `ATTACHMENT_MAX_BYTES` | `26214400` | Upload limit (25 MiB). |
+| `ATTACHMENT_URL_ALLOWED_HOSTS` | empty | Hosts attachments may be fetched from by URL (`*.example.com` allowed). Empty = disabled. |
+| **Providers** | | |
+| `WHATSAPP_PROVIDER` | `none` | `evolution`, `meta`, `none` — see [Providers](#providers). |
+| `SMS_PROVIDER` | `none` | `msgowl`, `none`. |
+| `EMAIL_PROVIDER` | `none` | `cloudflare`, `none`. |
+| **Admin** | | |
+| `OIDC_ISSUER`, `OIDC_CLIENT_ID` | — | OIDC provider with discovery; a public SPA client with redirect URI `https://<host>/`. |
+| `OIDC_AUDIENCE` | `OIDC_CLIENT_ID` | Expected token audience. |
+| `OIDC_SCOPES` | `openid profile email` | Requested scopes. |
+| `OIDC_ADMIN_CLAIM`, `OIDC_ADMIN_VALUE` | `groups`, empty | Claim and value an admin must have. Empty value = any signed-in user. |
+| `ADMIN_AUTH_DISABLED` | `false` | Local development only. |
+| `ADMIN_TOKEN_MAX_DAYS` | `90` | Longest lifetime of an admin token. |
+| **Error tracking** (optional) | | |
+| `SENTRY_DSN` | empty | Any Sentry-compatible server (Sentry, GlitchTip). Empty = off. |
+| `SENTRY_ENVIRONMENT`, `SENTRY_TRACES_SAMPLE_RATE` | `production`, `0` | Environment name and trace sampling. |
+
+Error reports never include request bodies, headers, cookies or user identity; e-mail addresses, phone numbers,
+tokens and keys are redacted.
+
 ## Providers
 
-| Variable | Values |
+| Channel | Provider | `*_PROVIDER` | Settings | Delivery status |
+| --- | --- | --- | --- | --- |
+| WhatsApp | [Evolution API](https://github.com/EvolutionAPI/evolution-api) (self-hosted WhatsApp Web bridge) | `evolution` | `EVOLUTION_BASE_URL`, `EVOLUTION_API_KEY`, `EVOLUTION_INSTANCE`, `EVOLUTION_WEBHOOK_TOKEN` | Webhook (`MESSAGES_UPDATE`) |
+| WhatsApp | [Meta WhatsApp Cloud API](https://developers.facebook.com/docs/whatsapp/cloud-api) | `meta` | `META_ACCESS_TOKEN`, `META_PHONE_NUMBER_ID`, `META_API_VERSION`, `META_APP_SECRET`, `META_VERIFY_TOKEN` | Webhook (`messages`), signature-checked |
+| SMS | [MsgOwl](https://msgowl.com/docs) | `msgowl` | `MSGOWL_ACCESS_KEY`, `MSGOWL_SENDER_ID`, `MSGOWL_SENDS_PER_MINUTE` | Polled every minute |
+| Email | [Cloudflare Email Service](https://developers.cloudflare.com/email-service/) | `cloudflare` | `CLOUDFLARE_ACCOUNT_ID`, `CLOUDFLARE_API_TOKEN`, `EMAIL_FROM`, `EMAIL_REPLY_TO`, `EMAIL_ALLOWED_DOMAINS` | `sent` on accept |
+
+<details>
+<summary><b>Provider notes</b></summary>
+
+- **Evolution API:** point the instance webhook (event `MESSAGES_UPDATE`) at
+  `/webhooks/evolution?token=<EVOLUTION_WEBHOOK_TOKEN>` on an internal address. Lookups tell RelayBoss whether a
+  number is on WhatsApp.
+- **Meta Cloud API:** subscribe the app's webhook to `messages` at `https://<public host>/webhooks/meta`;
+  `META_APP_SECRET` verifies `X-Hub-Signature-256`. Business-initiated messages need an approved template: set
+  the Meta template name, language and parameter order on the WhatsApp variant.
+- **MsgOwl:** no delivery webhook, so RelayBoss polls each message. Sends are throttled under MsgOwl's 50
+  requests/minute limit, and a `429` is retried after its `Retry-After`.
+- **Cloudflare Email Service:** REST API with an `Email Sending` API token, on a domain set up for Email Sending.
+  `EMAIL_FROM` (`Name <address>` allowed) is the fallback sender. Messages are capped at 25 MiB including attachments.
+
+New providers are adapters in [`packages/providers`](packages/providers/src) — contributions welcome.
+
+</details>
+
+## Admin UI
+
+The admin UI is served by the same container at `/` and signs in with any OIDC provider (Entra ID, Keycloak,
+Authentik, ...):
+
+| Page | What you can do |
 | --- | --- |
-| `WHATSAPP_PROVIDER` | `evolution`, `meta`, `none` |
-| `SMS_PROVIDER` | `msgowl`, `none` |
-| `EMAIL_PROVIDER` | `cloudflare`, `none` |
-
-Switching WhatsApp from Evolution to Meta is configuration only.
-
-**Evolution API** (self-hosted WhatsApp Web bridge): `EVOLUTION_BASE_URL`, `EVOLUTION_API_KEY`,
-`EVOLUTION_INSTANCE`. Point the instance webhook (event `MESSAGES_UPDATE`) at
-`/webhooks/evolution?token=<EVOLUTION_WEBHOOK_TOKEN>` on an internal address.
-
-**Meta WhatsApp Cloud API:** `META_ACCESS_TOKEN`, `META_PHONE_NUMBER_ID`, `META_API_VERSION`, `META_APP_SECRET`
-(verifies `X-Hub-Signature-256`), `META_VERIFY_TOKEN`. Subscribe the app's webhook to `messages` at
-`https://<public host>/webhooks/meta`. Business-initiated messages need an approved template: set the Meta
-template name, language and parameter order on the WhatsApp variant.
-
-**MsgOwl** (SMS): `MSGOWL_ACCESS_KEY`, `MSGOWL_SENDER_ID`. MsgOwl has no delivery webhook, so RelayBoss polls
-`GET /messages/:id` every minute. Sends are throttled under MsgOwl's 50 requests/minute limit, and a `429`
-is retried after its `Retry-After`.
-
-**Cloudflare Email Service** (REST API, `POST /accounts/{account_id}/email/sending/send`):
-`CLOUDFLARE_ACCOUNT_ID`, `CLOUDFLARE_API_TOKEN` (Email Sending permission), `EMAIL_FROM` (fallback sender) on a
-domain set up for Email Sending, `EMAIL_ALLOWED_DOMAINS` for per-app senders. Messages are capped at 25 MiB including attachments. Dhivehi emails are rendered right-to-left
-with a larger (about 1.3×) font.
-
-**Storage:** any S3-compatible service (`S3_ENDPOINT`, `S3_BUCKET`, keys, `S3_FORCE_PATH_STYLE`). Files are
-kept for `ATTACHMENT_RETENTION_DAYS` (30); the audit log keeps name, hash and size after that.
-
-**Admin sign-in:** any OIDC provider with discovery (Entra ID, Keycloak, Authentik, ...): `OIDC_ISSUER`,
-`OIDC_CLIENT_ID` (a public SPA client with redirect URI `https://<host>/`), `OIDC_SCOPES`, `OIDC_AUDIENCE`.
-Restrict admins with `OIDC_ADMIN_CLAIM` / `OIDC_ADMIN_VALUE` (e.g. a group id in the `groups` claim).
-
-**Error tracking (optional):** `SENTRY_DSN` of any Sentry-compatible server (Sentry, GlitchTip), plus
-`SENTRY_ENVIRONMENT` and `SENTRY_TRACES_SAMPLE_RATE` (default 0). Unset = off. Reports never include request bodies,
-headers, cookies or user identity, and e-mail addresses, phone numbers, tokens and keys are redacted.
-
-## Running in production
-
-The container image is published on each release tag as `ghcr.io/alee-ibrahim/relayboss:<version>` (linux/amd64,
-scanned, signed with cosign, SBOM and provenance attestations). Things to know:
-
-- **Migrations** run at startup by default. To run them as a separate step (an init container or a job), use
-  `node dist/cli.mjs migrate` and set `MIGRATE_ON_START=false` on the API. Either way, migrations hold a Postgres
-  advisory lock, so several replicas can start at the same time.
-- **Replicas:** the API is stateless; pg-boss coordinates the workers through Postgres, so every replica can run
-  them (`RELAYBOSS_WORKERS=false` turns them off in a replica).
-- **Attachment storage:** the daily cleanup job deletes expired blobs. A bucket lifecycle rule that expires objects
-  after `ATTACHMENT_RETENTION_DAYS` is a safe backstop: every upload rewrites its blob, so a blob shared by a newer
-  attachment is never older than that attachment.
-- **Health:** `GET /healthz`.
+| Message log | Search messages and follow each delivery, its provider id, fallback and errors. |
+| Templates | Edit WhatsApp / SMS / email variants per language and preview them. |
+| Apps & keys | Apps, their senders, status webhooks and scoped API keys. |
+| Opt-outs | Phone numbers and email addresses that must not be contacted. |
+| Agents & audit | Admin tokens for AI agents and scripts, and the audit log of every admin change. |
+| WhatsApp | Provider connection status. |
 
 ## AI agents: admin tokens and MCP
 
 A signed-in admin can create **admin tokens** (`rba_…`, page *Agents & audit*) for AI agents and scripts. Tokens
-are stored hashed, expire (at most `ADMIN_TOKEN_MAX_DAYS`, default 90) and can be revoked. Scopes:
+are stored hashed, expire (at most `ADMIN_TOKEN_MAX_DAYS`) and can be revoked.
 
 | Scope | Allows |
 | --- | --- |
 | `admin:read` | message log and delivery status, templates, apps and senders, opt-outs, audit log |
 | `admin:write` | edit templates and senders, add/remove opt-outs, send test messages |
 
-Tokens can never create API keys, apps or other admin tokens. The admin API (`/admin/api/*`) accepts them as
-a bearer token, and every token request (plus every change by a signed-in admin) goes to the audit log.
+Tokens can never create API keys, apps or other admin tokens. Every token request goes to the audit log.
 
-**MCP:** `POST /mcp` is a stateless [Model Context Protocol](https://modelcontextprotocol.io) endpoint
-(Streamable HTTP) authenticated with an admin token. Tools: `search_messages`, `get_message`, `list_templates`,
-`get_template`, `update_template`, `list_apps`, `add_opt_out`, `remove_opt_out`, `send_test_message`. A token
-only sees the tools its scopes allow. Example client config:
+`POST /mcp` is a stateless [Model Context Protocol](https://modelcontextprotocol.io) endpoint (Streamable HTTP)
+authenticated with an admin token. Tools: `search_messages`, `get_message`, `list_templates`, `get_template`,
+`update_template`, `list_apps`, `add_opt_out`, `remove_opt_out`, `send_test_message` — a token only sees the
+tools its scopes allow.
 
 ```json
 { "mcpServers": { "relayboss": { "type": "http", "url": "https://relayboss.example.com/mcp",
   "headers": { "Authorization": "Bearer rba_..." } } } }
 ```
 
-## Exposure
+## Dhivehi and right-to-left
 
-Only two routes need to be reachable from the internet:
+RelayBoss was built for a Dhivehi-speaking audience, so Thaana is a first-class language, not an afterthought:
 
-- `GET /d/{token}` — signed, expiring (7 days) attachment downloads linked from SMS;
+- every template variant exists in Dhivehi (`dv`) and English (`en`), chosen per message with `lang`;
+- Dhivehi emails are rendered right-to-left with a larger (about 1.3×) font for readability;
+- SMS length accounting knows Thaana is UCS-2 (70 characters per SMS);
+- the admin template editor and preview render Dhivehi right-to-left.
+
+Phone numbers default to the Maldives (`DEFAULT_COUNTRY_CODE=960`, 7-digit local numbers); change both for
+other countries.
+
+## Security model
+
+| Credential | Prefix | Used for | Limits |
+| --- | --- | --- | --- |
+| App API key | `rb_<app>_…` | `/v1/*` | Scopes `messages:send`, `messages:read`, `attachments:write`; optional channel list; per-app senders and templates. Missing scope → `403 insufficient_scope`, channel → `403 channel_not_allowed`. |
+| Admin session | OIDC token | Admin UI, `/admin/api/*` | Must carry `OIDC_ADMIN_CLAIM` = `OIDC_ADMIN_VALUE`. |
+| Admin token | `rba_…` | `/admin/api/*`, `/mcp` | `admin:read` / `admin:write`, expiring, revocable, audited; cannot mint credentials. |
+
+Keys and tokens are stored hashed and shown once. Status webhooks to apps are signed (HMAC-SHA256), inbound
+provider webhooks are verified (Meta signature, Evolution shared token), and download links are signed and expire.
+
+**Exposure.** Only two routes need to be reachable from the internet:
+
+- `GET /d/{token}` — signed, expiring attachment downloads linked from SMS;
 - `GET|POST /webhooks/meta` — Meta webhooks (signature-checked).
 
 Keep `/v1/*`, `/admin/*`, `/mcp`, `/webhooks/evolution`, `/docs` and `/openapi.json` on your internal network.
+
+To report a vulnerability, see [SECURITY.md](SECURITY.md).
+
+## Running in production
+
+- **Image:** `ghcr.io/alee-ibrahim/relayboss:<version>` (linux/amd64), scanned with Trivy, signed with cosign,
+  with SBOM and provenance attestations.
+- **Migrations** run at startup by default. To run them as a separate step (init container or job), use
+  `node dist/cli.mjs migrate` and set `MIGRATE_ON_START=false`. Migrations hold a Postgres advisory lock, so
+  replicas can start together.
+- **Replicas:** the API is stateless; set `RELAYBOSS_WORKERS=false` to run API-only replicas.
+- **Attachment storage:** a daily job deletes expired blobs. A bucket lifecycle rule that expires objects after
+  `ATTACHMENT_RETENTION_DAYS` is a safe backstop.
+- **Health:** `GET /healthz`.
 
 ## Development
 
 pnpm monorepo:
 
 ```
-apps/api            Hono API, pg-boss workers, Drizzle schema + migrations
+apps/api            Hono + zod-openapi API, pg-boss workers, Drizzle schema + migrations, MCP endpoint
 apps/admin          React + Vite + shadcn/ui admin UI (hono/client typed RPC)
 packages/providers  WhatsApp / SMS / email provider adapters
 packages/shared     Routing, templates, SMS length, phone numbers
@@ -253,6 +489,16 @@ packages/shared     Routing, templates, SMS length, phone numbers
 
 `pnpm lint`, `pnpm typecheck`, `pnpm test`, `pnpm build`. After changing `apps/api/src/db/schema.ts`, run
 `pnpm db:generate` and commit the new migration.
+
+## Roadmap
+
+Planned work — Meta template media, email bounce events, scheduled and bulk sends, quiet hours, metrics, a Helm
+chart and more — is tracked in [ROADMAP.md](ROADMAP.md).
+
+## Contributing
+
+Issues and pull requests are welcome. Please read [CONTRIBUTING.md](CONTRIBUTING.md) and the
+[Code of Conduct](CODE_OF_CONDUCT.md) first.
 
 ## License
 

@@ -1,0 +1,54 @@
+name: Bug report
+description: Something does not work as documented.
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for the report. Please remove phone numbers, email addresses, tokens and keys from anything you paste.
+        Security problems: do not file here — see SECURITY.md.
+  - type: input
+    id: version
+    attributes:
+      label: RelayBoss version
+      description: Image tag or commit.
+      placeholder: "0.1.1"
+    validations:
+      required: true
+  - type: dropdown
+    id: area
+    attributes:
+      label: Area
+      multiple: true
+      options:
+        - Routing / fallback
+        - WhatsApp (Evolution)
+        - WhatsApp (Meta Cloud API)
+        - SMS (MsgOwl)
+        - Email (Cloudflare)
+        - Attachments
+        - Templates
+        - Admin UI
+        - Admin tokens / MCP
+        - Deployment / image
+        - Other
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened?
+      description: What you did, what you expected and what happened instead.
+    validations:
+      required: true
+  - type: textarea
+    id: repro
+    attributes:
+      label: Steps to reproduce
+      placeholder: |
+        1. POST /v1/messages with ...
+        2. ...
+  - type: textarea
+    id: logs
+    attributes:
+      label: Logs
+      description: Relevant log lines (redacted).
+      render: text
