@@ -3,22 +3,15 @@ import { CHANNELS, LANGS, MESSAGE_STATUSES } from "@relayboss/shared";
 import { eq } from "drizzle-orm";
 import { z } from "zod";
 import { variantSchema } from "../admin/routes";
+import { DISPLAY_STATUSES } from "../admin/schemas";
 import { apps } from "../db/schema";
 import type { Deps } from "../deps";
 import { audit, bearer, isAdminToken, verifyAdminToken, type AdminPrincipal } from "../lib/auth";
 import { ApiError } from "../lib/errors";
 import { hasScope, type AdminScope } from "../lib/scopes";
-import {
-  addOptOut,
-  findTemplate,
-  getMessageDetail,
-  listAppsWithSenders,
-  listTemplates,
-  removeOptOut,
-  searchMessages,
-  updateTemplate,
-  upsertVariant,
-} from "../services/admin";
+import { addOptOut, findTemplate, listAppsWithSenders, listTemplates, removeOptOut, updateTemplate, upsertVariant } from "../services/admin";
+import { getAnalyticsSummary } from "../services/analytics";
+import { getMessageLogDetail, listMessages } from "../services/message-log";
 import { createMessage } from "../services/messages";
 
 export interface McpTool {
@@ -46,30 +39,55 @@ export function mcpTools(deps: Deps): McpTool[] {
     tool({
       name: "search_messages",
       title: "Search messages",
-      description: "Search the message log (newest first) by app, status, template, phone, email or idempotency key. Includes per-channel delivery status.",
+      description:
+        "Search the message log (newest first) by app, channel, status, template and date range, or find one recipient, " +
+        "message id or idempotency key. Each item has per-channel delivery badges. Page with next_cursor.",
       scope: "admin:read",
       readOnly: true,
       inputSchema: z.object({
         app: z.string().max(32).optional().describe("App id"),
-        status: z.enum(MESSAGE_STATUSES).optional(),
-        q: z.string().max(200).optional().describe("Template key, phone, email (substring) or exact idempotency key"),
-        before: z.iso.datetime().optional().describe("Only messages created before this time (paging)"),
+        channel: z.enum(CHANNELS).optional().describe("Only messages with a delivery on this channel"),
+        status: z.enum(MESSAGE_STATUSES).optional().describe("Message status"),
+        delivery_status: z.enum(DISPLAY_STATUSES).optional().describe("Only messages with a delivery in this state, e.g. failed or fallback"),
+        template: z.string().max(200).optional().describe("Exact template key"),
+        from: z.iso.datetime({ offset: true }).optional().describe("Created at or after (ISO 8601)"),
+        to: z.iso.datetime({ offset: true }).optional().describe("Created before (ISO 8601)"),
+        q: z.string().trim().max(200).optional().describe("Exact message id, phone number, email address or idempotency key"),
+        cursor: z.string().max(200).optional().describe("next_cursor from the previous page"),
         limit: z.number().int().min(1).max(100).default(20),
       }),
-      run: async (args) => ({ items: await searchMessages(deps, args) }),
+      run: async (args) => listMessages(deps, args),
     }),
     tool({
       name: "get_message",
       title: "Get message",
-      description: "One message with its deliveries, status history (events), vars, senders and attachments.",
+      description:
+        "One message: per-channel deliveries with the content as sent (email subject/HTML, SMS and WhatsApp text), " +
+        "status history (events), raw provider responses, vars, senders, attachments and the API key used.",
       scope: "admin:read",
       readOnly: true,
       inputSchema: z.object({ id: z.uuid() }),
       run: async ({ id }) => {
-        const m = await getMessageDetail(deps, id);
+        const m = await getMessageLogDetail(deps, id);
         if (!m) throw new ApiError(404, "not_found", "message not found");
         return m;
       },
+    }),
+    tool({
+      name: "analytics_summary",
+      title: "Analytics summary",
+      description:
+        "Totals, deliveries over time by channel, delivery/failure rates and median time to deliver per channel, " +
+        "WhatsApp-to-SMS fallback rate, top apps and templates, and failures by reason, for a date range (default: last 30 days).",
+      scope: "admin:read",
+      readOnly: true,
+      inputSchema: z.object({
+        from: z.iso.datetime({ offset: true }).optional().describe("Start (ISO 8601). Default: 30 days before `to`"),
+        to: z.iso.datetime({ offset: true }).optional().describe("End (ISO 8601). Default: now"),
+        app: z.string().max(32).optional().describe("Only this app"),
+        tz: z.string().max(64).optional().describe("IANA time zone for the time buckets. Default UTC"),
+      }),
+      run: async (args) => getAnalyticsSummary(deps, args),
     }),
     tool({
       name: "list_templates",
@@ -169,11 +187,16 @@ export function mcpTools(deps: Deps): McpTool[] {
         channels: z.union([z.literal("auto"), z.array(z.enum(CHANNELS)).min(1).max(3)]).default("auto"),
         from: z.object({ email: z.string().max(320).optional(), sms: z.string().max(11).optional() }).optional(),
       }),
-      run: async ({ app: appId, ...input }) => {
+      run: async ({ app: appId, ...input }, who) => {
         const [app] = await deps.db.select().from(apps).where(eq(apps.id, appId));
         if (!app) throw new ApiError(404, "not_found", "app not found");
         if (app.disabled) throw new ApiError(422, "app_disabled", "app is disabled");
-        const { view } = await createMessage(deps, app, { ...input, attachments: [] });
+        const { view } = await createMessage(
+          deps,
+          app,
+          { ...input, attachments: [] },
+          { adminTokenId: who.kind === "token" ? who.sub : null },
+        );
         return view;
       },
     }),

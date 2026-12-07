@@ -3,6 +3,7 @@ import { PgBoss, type Job } from "pg-boss";
 import type { Deps } from "../deps";
 import { cleanupAttachments } from "../services/attachments";
 import { QUEUES } from "../services/messages";
+import { redactExpiredContent } from "../services/retention";
 import { DELIVER_RETRY_LIMIT, pollSmsStatuses, runDelivery, runSmsFallback } from "./deliver";
 import { notifyApp } from "./notify";
 
@@ -27,6 +28,7 @@ export async function createQueues(boss: PgBoss) {
   await boss.createQueue(QUEUES.notifyApp, { retryLimit: 8, retryDelay: 30, retryBackoff: true, retryDelayMax: 3600 });
   await boss.createQueue(QUEUES.pollSms, { retryLimit: 0, expireInSeconds: 120 });
   await boss.createQueue(QUEUES.cleanup, { retryLimit: 1 });
+  await boss.createQueue(QUEUES.redact, { retryLimit: 1, expireInSeconds: 3600 });
 }
 
 function each<T>(fn: (job: Job<T>) => Promise<void>) {
@@ -71,6 +73,14 @@ export async function startWorkers(boss: PgBoss, deps: Deps) {
       if (removed) console.info(`attachments: removed ${removed} expired blobs`);
     }),
   );
+  await boss.work(
+    QUEUES.redact,
+    each(async () => {
+      const n = await redactExpiredContent(deps);
+      if (n) console.info(`message log: redacted content of ${n} messages`);
+    }),
+  );
   await boss.schedule(QUEUES.pollSms, "* * * * *");
   await boss.schedule(QUEUES.cleanup, "17 3 * * *");
+  await boss.schedule(QUEUES.redact, "47 3 * * *");
 }
