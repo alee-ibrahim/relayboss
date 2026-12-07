@@ -7,7 +7,7 @@ import { DISPLAY_STATUSES } from "../admin/schemas";
 import { apps } from "../db/schema";
 import type { Deps } from "../deps";
 import { audit, bearer, isAdminToken, verifyAdminToken, type AdminPrincipal } from "../lib/auth";
-import { ApiError } from "../lib/errors";
+import { ApiError, problemResponse } from "../lib/errors";
 import { hasScope, type AdminScope } from "../lib/scopes";
 import { addOptOut, findTemplate, listAppsWithSenders, listTemplates, removeOptOut, updateTemplate, upsertVariant } from "../services/admin";
 import { getAnalyticsSummary } from "../services/analytics";
@@ -221,7 +221,7 @@ export async function callTool(deps: Pick<Deps, "db">, t: McpTool, args: unknown
   } catch (err) {
     const status = err instanceof ApiError ? err.status : 500;
     await audit(deps, who, `mcp:${t.name}`, { status, detail: { args: args as Record<string, unknown> } });
-    if (err instanceof ApiError) return text(`${err.code}: ${err.message}`, true);
+    if (err instanceof ApiError) return text(err.toProblem(), true);
     if (err instanceof z.ZodError) return text(`invalid_arguments: ${z.prettifyError(err)}`, true);
     console.error(err);
     return text("internal error", true);
@@ -260,17 +260,16 @@ export function mcpHandler(deps: Deps) {
   return async (request: Request): Promise<Response> => {
     const token = bearer(request.headers.get("authorization"));
     if (!token || !isAdminToken(token)) {
-      return Response.json(
-        { error: { code: "unauthorized", message: "admin token (rba_...) required" } },
-        { status: 401, headers: { "www-authenticate": 'Bearer realm="relayboss"' } },
-      );
+      return problemResponse(new ApiError(401, "unauthorized", "An admin token (rba_...) is required."), null, {
+        "www-authenticate": 'Bearer realm="relayboss"',
+      });
     }
     let who: AdminPrincipal;
     try {
       who = await verifyAdminToken(deps, token);
     } catch (err) {
       if (err instanceof ApiError) {
-        return Response.json(err.toJSON(), { status: err.status, headers: { "www-authenticate": 'Bearer error="invalid_token"' } });
+        return problemResponse(err, null, { "www-authenticate": 'Bearer error="invalid_token"' });
       }
       throw err;
     }

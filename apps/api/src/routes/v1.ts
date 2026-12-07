@@ -1,17 +1,19 @@
 import { createRoute, OpenAPIHono, z } from "@hono/zod-openapi";
-import { CHANNELS, DELIVERY_STATUSES, LANGS, MESSAGE_STATUSES } from "@relayboss/shared";
+import { DELIVERY_ERROR_CODES } from "@relayboss/providers";
+import { CHANNELS, LANGS, PUBLIC_STATUSES } from "@relayboss/shared";
+import type { MiddlewareHandler } from "hono";
+import { bodyLimit } from "hono/body-limit";
 import type { Deps } from "../deps";
 import { appAuth, requireApiScope, type AppEnv } from "../lib/auth";
-import { ApiError } from "../lib/errors";
+import { ApiError, validationError } from "../lib/errors";
 import { fetchAttachment, parseAllowedHosts, UrlFetchError } from "../lib/fetch-url";
+import { problemResponse } from "../lib/problem-schema";
+import { zodHook } from "../lib/validate";
 import { storeAttachment } from "../services/attachments";
-import { createMessage, getMessage, messageView } from "../services/messages";
+import { createMessage, getMessage, viewMessage, WEBHOOK_EVENTS } from "../services/messages";
 
-const ErrorSchema = z
-  .object({
-    error: z.object({ code: z.string(), message: z.string(), details: z.unknown().optional() }),
-  })
-  .openapi("Error");
+/** JSON bodies of /v1 requests are small; files go through POST /v1/attachments. */
+export const JSON_BODY_LIMIT = 1024 * 1024;
 
 const SendMessageBody = z
   .object({
@@ -20,10 +22,10 @@ const SendMessageBody = z
         phone: z.string().min(3).max(32).optional().openapi({ example: "+960 7xx xxxx" }),
         email: z.email().optional().openapi({ example: "someone@example.com" }),
       })
-      .refine((t) => t.phone || t.email, { message: "give phone and/or email" }),
+      .refine((t) => t.phone || t.email, { message: "Give to.phone, to.email or both." }),
     template: z
       .string()
-      .regex(/^[a-z0-9_-]+\.[a-z0-9_.-]+$/)
+      .regex(/^[a-z0-9_-]+\.[a-z0-9_.-]+$/, { message: 'Must look like "<app>.<name>" in lower case, e.g. "vms.visitor_arrived".' })
       .openapi({ example: "vms.visitor_arrived", description: "Namespaced template key: <app>.<name>" }),
     lang: z.enum(LANGS).default("en"),
     vars: z
@@ -31,7 +33,9 @@ const SendMessageBody = z
       .default({})
       .openapi({ example: { visitor: "Aisha", gate: "Gate 1" } }),
     channels: z
-      .union([z.literal("auto"), z.array(z.enum(CHANNELS)).min(1).max(3)])
+      .union([z.literal("auto"), z.array(z.enum(CHANNELS)).min(1).max(3)], {
+        error: 'Must be "auto" or a list of channels from: "whatsapp", "sms", "email".',
+      })
       .default("auto")
       .openapi({ description: '"auto" picks WhatsApp/SMS/email; or force a list such as ["sms"]' }),
     attachments: z.array(z.uuid()).max(10).default([]).openapi({ description: "Ids from POST /v1/attachments" }),
@@ -48,32 +52,207 @@ const SendMessageBody = z
   })
   .openapi("SendMessage");
 
-const DeliverySchema = z
+const PlanEntrySchema = z
   .object({
-    id: z.string(),
     channel: z.enum(CHANNELS),
-    status: z.enum(DELIVERY_STATUSES),
+    decision: z.enum(["send", "fallback", "skip"]),
+    reason_code: z.string().openapi({
+      description:
+        "requested, on_whatsapp, whatsapp_unchecked, sms_fallback, sms_instead_of_whatsapp, email_given, no_address, " +
+        "no_template_variant, opted_out, not_on_whatsapp, channel_not_allowed, provider_not_configured",
+    }),
+    reason: z.string(),
+    sender: z.string().nullable().optional().openapi({ description: "Sender used when the channel sends" }),
+    checked_at: z.string().optional().openapi({ description: "When the WhatsApp lookup behind the decision was made" }),
+    fallback_after_minutes: z.number().optional(),
+  })
+  .openapi("PlanEntry");
+
+const ChannelErrorSchema = z
+  .object({
+    code: z.enum(DELIVERY_ERROR_CODES).openapi({ description: "Normalized delivery error (docs/errors.md#delivery-errors)" }),
+    reason: z.string(),
+    retryable: z.boolean().openapi({ description: "Sending the same message again later may work" }),
+    provider_code: z.union([z.string(), z.number()]).nullable(),
+    provider_message: z.string().nullable(),
+  })
+  .openapi("ChannelError");
+
+const TimestampsSchema = z.object({
+  queued_at: z.string().optional(),
+  sent_at: z.string().optional(),
+  delivered_at: z.string().optional(),
+  read_at: z.string().optional(),
+  failed_at: z.string().optional(),
+  skipped_at: z.string().optional(),
+  cancelled_at: z.string().optional(),
+});
+
+const ChannelSchema = z
+  .object({
+    id: z.string().nullable().openapi({ description: "Delivery id; null for an SMS fallback not created yet" }),
+    channel: z.enum(CHANNELS),
+    status: z.enum(PUBLIC_STATUSES),
+    sender: z.string().nullable(),
     provider: z.string().nullable(),
     provider_message_id: z.string().nullable(),
-    reason: z.string().nullable().openapi({ description: "Why a delivery was skipped" }),
-    error: z.string().nullable(),
-    fallback_for: z.string().nullable().openapi({ description: "Id of the WhatsApp delivery this SMS replaced" }),
-    updated_at: z.string(),
+    attempts: z.number().int(),
+    skip_reason: z.object({ code: z.string(), reason: z.string() }).nullable(),
+    error: ChannelErrorSchema.nullable(),
+    fallback_for: z.string().nullable().openapi({ description: "SMS: id of the WhatsApp delivery it replaced" }),
+    replaced_by: z.string().nullable().openapi({ description: "WhatsApp: id of the SMS delivery that replaced it" }),
+    scheduled_at: z.string().nullable().openapi({ description: "fallback_scheduled: when the SMS goes out unless WhatsApp is delivered" }),
+    timestamps: TimestampsSchema,
+    timeline: z.array(z.object({ status: z.enum(PUBLIC_STATUSES), at: z.string(), note: z.string().optional() })),
+    provider_response: z
+      .record(z.string(), z.unknown())
+      .nullable()
+      .openapi({ description: "The provider's raw last response/status. Not normalized; for debugging only." }),
   })
-  .openapi("Delivery");
+  .openapi("Channel");
+
+const EXAMPLE_MESSAGE = {
+  id: "6f1c2b9e-3a7d-4c1e-9b0a-5d2e8f4a1c3b",
+  object: "message",
+  app: "vms",
+  template: "vms.visitor_arrived",
+  lang: "dv",
+  status: "queued",
+  to: { phone: "9607771234", email: "host@example.com" },
+  plan: [
+    {
+      channel: "whatsapp",
+      decision: "send",
+      reason_code: "on_whatsapp",
+      reason: "The number is on WhatsApp (checked 2026-12-05).",
+      checked_at: "2026-12-05T08:12:00.000Z",
+      sender: "main",
+    },
+    {
+      channel: "sms",
+      decision: "fallback",
+      reason_code: "sms_fallback",
+      reason: "Sent only if WhatsApp fails, or is not delivered within 10 minutes of being sent.",
+      fallback_after_minutes: 10,
+      sender: "Example",
+    },
+    { channel: "email", decision: "send", reason_code: "email_given", reason: "An email address was given.", sender: "noreply@example.com" },
+  ],
+  channels: [
+    {
+      id: "0b8f0a52-7e0e-4f4e-9a55-1d3c2b1a0f9e",
+      channel: "whatsapp",
+      status: "queued",
+      sender: "main",
+      provider: null,
+      provider_message_id: null,
+      attempts: 0,
+      skip_reason: null,
+      error: null,
+      fallback_for: null,
+      replaced_by: null,
+      scheduled_at: null,
+      timestamps: { queued_at: "2026-12-07T09:30:00.000Z" },
+      timeline: [{ status: "queued", at: "2026-12-07T09:30:00.000Z" }],
+      provider_response: null,
+    },
+    {
+      id: "4d7e1c9a-2b3f-4a5e-8c6d-7e8f9a0b1c2d",
+      channel: "email",
+      status: "queued",
+      sender: "noreply@example.com",
+      provider: null,
+      provider_message_id: null,
+      attempts: 0,
+      skip_reason: null,
+      error: null,
+      fallback_for: null,
+      replaced_by: null,
+      scheduled_at: null,
+      timestamps: { queued_at: "2026-12-07T09:30:00.000Z" },
+      timeline: [{ status: "queued", at: "2026-12-07T09:30:00.000Z" }],
+      provider_response: null,
+    },
+    {
+      id: null,
+      channel: "sms",
+      status: "fallback_scheduled",
+      sender: "Example",
+      provider: null,
+      provider_message_id: null,
+      attempts: 0,
+      skip_reason: null,
+      error: null,
+      fallback_for: "0b8f0a52-7e0e-4f4e-9a55-1d3c2b1a0f9e",
+      replaced_by: null,
+      scheduled_at: null,
+      timestamps: {},
+      timeline: [{ status: "fallback_scheduled", at: "2026-12-07T09:30:00.000Z" }],
+      provider_response: null,
+    },
+  ],
+  created_at: "2026-12-07T09:30:00.000Z",
+  updated_at: "2026-12-07T09:30:00.000Z",
+  links: { self: "https://relay.example.com/v1/messages/6f1c2b9e-3a7d-4c1e-9b0a-5d2e8f4a1c3b" },
+};
+
+const FAILED_SMS_CHANNEL = {
+  ...EXAMPLE_MESSAGE.channels[0]!,
+  id: "9a8b7c6d-5e4f-4a3b-8c2d-1e0f9a8b7c6d",
+  channel: "sms",
+  status: "failed",
+  sender: "Example",
+  provider: "msgowl",
+  provider_message_id: "8848",
+  attempts: 1,
+  error: {
+    code: "recipient_invalid",
+    reason: "The operator reported the number as invalid.",
+    retryable: false,
+    provider_code: "delivery_status=6 sms_status=6",
+    provider_message: null,
+  },
+  timestamps: { queued_at: "2026-12-07T09:30:00.000Z", sent_at: "2026-12-07T09:30:02.000Z", failed_at: "2026-12-07T09:31:10.000Z" },
+  timeline: [
+    { status: "queued", at: "2026-12-07T09:30:00.000Z" },
+    { status: "sent", at: "2026-12-07T09:30:02.000Z" },
+    { status: "failed", at: "2026-12-07T09:31:10.000Z", note: "The operator reported the number as invalid." },
+  ],
+  provider_response: { providerMessageId: "8848", status: "sent", last_status: { status: 4, delivery_status: 6, sms_status: 6 } },
+};
 
 const MessageSchema = z
   .object({
     id: z.string(),
+    object: z.literal("message"),
     app: z.string(),
     template: z.string(),
     lang: z.enum(LANGS),
-    status: z.enum(MESSAGE_STATUSES),
+    status: z.enum(PUBLIC_STATUSES).openapi({
+      description: "Overall: the furthest any live channel got (read > delivered > sent > sending > queued); failed when all failed",
+    }),
+    to: z.object({ phone: z.string().nullable(), email: z.string().nullable() }).openapi({ description: "Recipient as normalized" }),
+    plan: z.array(PlanEntrySchema).openapi({ description: "Routing decision per channel, with the reason" }),
+    channels: z.array(ChannelSchema),
     created_at: z.string(),
     updated_at: z.string(),
-    deliveries: z.array(DeliverySchema),
+    links: z.object({ self: z.string() }),
   })
-  .openapi("Message");
+  .openapi("Message", { example: EXAMPLE_MESSAGE });
+
+const WebhookEventSchema = z
+  .object({
+    id: z.string().openapi({ example: "evt_2c1d3e4f-5a6b-4c7d-8e9f-0a1b2c3d4e5f", description: "Same on every retry; dedupe on it" }),
+    object: z.literal("event"),
+    type: z.enum(WEBHOOK_EVENTS),
+    created_at: z.string(),
+    data: z.object({ channel: ChannelSchema.nullable(), message: MessageSchema }),
+  })
+  .openapi("WebhookEvent", {
+    description:
+      "POSTed to the app's status webhook URL. Headers: RelayBoss-Event-Id, RelayBoss-Event-Type, RelayBoss-Timestamp and " +
+      "RelayBoss-Signature (t=<unix>,v1=<hex HMAC-SHA256 of `<t>.<raw body>` with the app's webhook secret).",
+  });
 
 const AttachmentSchema = z
   .object({
@@ -84,16 +263,43 @@ const AttachmentSchema = z
     sha256: z.string(),
     expires_at: z.string(),
   })
-  .openapi("Attachment");
+  .openapi("Attachment", {
+    example: {
+      id: "3c2b1a09-8f7e-4d6c-9b5a-4f3e2d1c0b9a",
+      filename: "pass.pdf",
+      content_type: "application/pdf",
+      size: 48213,
+      sha256: "9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08",
+      expires_at: "2027-01-06T09:30:00.000Z",
+    },
+  });
 
-const errors = {
-  400: { description: "Invalid request", content: { "application/json": { schema: ErrorSchema } } },
-  401: { description: "Missing or invalid API key", content: { "application/json": { schema: ErrorSchema } } },
-  403: {
-    description: "The API key lacks the scope or channel, or the template or sender is not allowed for this app",
-    content: { "application/json": { schema: ErrorSchema } },
+const requestIdHeader = { "X-Request-Id": { description: "Echo of the caller's X-Request-Id, or a new id", schema: { type: "string" as const } } };
+const rateLimitResponseHeaders = {
+  ...requestIdHeader,
+  "RateLimit-Limit": { description: "Requests allowed per window", schema: { type: "integer" as const } },
+  "RateLimit-Remaining": { description: "Requests left in this window", schema: { type: "integer" as const } },
+  "RateLimit-Reset": { description: "Seconds until the window resets", schema: { type: "integer" as const } },
+  "RateLimit-Policy": { description: 'Limit and window, e.g. "120;w=60"', schema: { type: "string" as const } },
+};
+
+const commonErrors = {
+  401: problemResponse("Missing, unknown or revoked API key, or the app is disabled", [
+    ["unauthorized", "The API key is unknown or has been revoked."],
+  ]),
+  429: {
+    ...problemResponse("Rate limited: wait for Retry-After seconds", [
+      ["rate_limited", 'App "vms" may make 120 requests per minute; try again in 17 s.', { retry_after: 17 }],
+    ]),
+    headers: { ...rateLimitResponseHeaders, "Retry-After": { description: "Seconds to wait", schema: { type: "integer" as const } } },
   },
-  429: { description: "Rate limited", content: { "application/json": { schema: ErrorSchema } } },
+  500: problemResponse("Unexpected error; quote request_id when reporting it", [["internal_error", "Something went wrong inside RelayBoss."]]),
+  503: {
+    ...problemResponse("Temporarily unavailable (database unreachable); retry after Retry-After", [
+      ["service_unavailable", "RelayBoss cannot reach its database right now."],
+    ]),
+    headers: { "Retry-After": { description: "Seconds to wait", schema: { type: "integer" as const } } },
+  },
 };
 
 const sendRoute = createRoute({
@@ -101,23 +307,77 @@ const sendRoute = createRoute({
   path: "/v1/messages",
   tags: ["messages"],
   summary: "Send a message",
+  description:
+    "Validates, plans and queues a message. The response explains the routing plan per channel. Repeat a request " +
+    "safely with an Idempotency-Key: the same key and body return the original message with `Idempotent-Replayed: true`; " +
+    "the same key with a different body is a 409.",
   security: [{ bearer: [] }],
   request: {
     headers: z.object({
       "idempotency-key": z
         .string()
+        .min(1)
         .max(200)
         .optional()
-        .openapi({ description: "Repeat a request safely: the same key returns the original message" }),
+        .openapi({ description: "Repeat a request safely: the same key and body return the original message" }),
     }),
     body: { required: true, content: { "application/json": { schema: SendMessageBody } } },
   },
   responses: {
-    202: { description: "Queued", content: { "application/json": { schema: MessageSchema } } },
-    200: { description: "Replay of an earlier request with the same Idempotency-Key", content: { "application/json": { schema: MessageSchema } } },
-    ...errors,
-    404: { description: "Unknown template", content: { "application/json": { schema: ErrorSchema } } },
-    422: { description: "Cannot be sent as requested", content: { "application/json": { schema: ErrorSchema } } },
+    202: {
+      description: "Accepted and queued (or a replay of an earlier request with the same Idempotency-Key)",
+      headers: {
+        ...rateLimitResponseHeaders,
+        Location: { description: "URL of the message", schema: { type: "string" } },
+        "Idempotent-Replayed": { description: '"true" when this is a replay of an earlier request', schema: { type: "string" } },
+      },
+      content: { "application/json": { schema: MessageSchema } },
+    },
+    400: problemResponse("The request is malformed or fails validation", [
+      [
+        "validation_failed",
+        "2 fields are invalid: body.to, body.template.",
+        {
+          errors: [
+            { field: "body.to", code: "custom", message: "Give to.phone, to.email or both." },
+            { field: "body.template", code: "invalid_format", message: 'Must look like "<app>.<name>" in lower case, e.g. "vms.visitor_arrived".' },
+          ],
+        },
+      ],
+      ["malformed_json", "The request body is not valid JSON."],
+    ]),
+    ...commonErrors,
+    403: problemResponse("The key lacks a scope or channel, or the template or sender is not allowed for this app", [
+      ["insufficient_scope", 'This key or token lacks the "messages:send" scope.', { required_scope: "messages:send" }],
+      ["template_not_allowed", 'App "vms" may not use template "hr.payslip".'],
+      ["channel_not_allowed", "This API key may not send on whatsapp.", { channels: ["whatsapp"] }],
+      ["sender_not_allowed", 'email sender "ceo@example.com" is not one of app "vms"\'s senders.'],
+    ]),
+    404: problemResponse("Unknown template", [["unknown_template", 'Template "vms.visitor_arived" does not exist.']]),
+    409: problemResponse("Idempotency-Key reused with a different body", [
+      [
+        "idempotency_conflict",
+        'Idempotency-Key "visit-4711-arrived" was already used for message 6f1c2b9e-3a7d-4c1e-9b0a-5d2e8f4a1c3b with a different request body.',
+        { message_id: "6f1c2b9e-3a7d-4c1e-9b0a-5d2e8f4a1c3b" },
+      ],
+    ]),
+    413: problemResponse("Body over 1 MiB", [["payload_too_large", "The request body is larger than 1048576 bytes."]]),
+    415: problemResponse("Not JSON", [["unsupported_media_type", 'Send the body as JSON with "Content-Type: application/json".']]),
+    422: problemResponse("Valid JSON, but the message cannot be sent as asked", [
+      [
+        "missing_variables",
+        "The sms template needs: gate.",
+        { missing: ["gate"], errors: [{ field: "body.vars.gate", code: "required", message: "Required by the template." }] },
+      ],
+      [
+        "sms_too_long",
+        "The SMS needs 4 parts; the limit is 3.",
+        { sms: { encoding: "ucs2", units: 260, segments: 4, remaining: 8, max_segments: 3 } },
+      ],
+      ["invalid_phone", '"12" is not a valid phone number.'],
+      ["no_recipient", "Give to.phone, to.email or both."],
+      ["unknown_attachment", "unknown attachment(s): 3c2b1a09-8f7e-4d6c-9b5a-4f3e2d1c0b9a"],
+    ]),
   },
 });
 
@@ -125,13 +385,46 @@ const getRoute = createRoute({
   method: "get",
   path: "/v1/messages/{id}",
   tags: ["messages"],
-  summary: "Message status, per channel",
+  summary: "Message status, per channel, with errors and a timeline",
   security: [{ bearer: [] }],
   request: { params: z.object({ id: z.uuid() }) },
   responses: {
-    200: { description: "The message", content: { "application/json": { schema: MessageSchema } } },
-    ...errors,
-    404: { description: "Not found", content: { "application/json": { schema: ErrorSchema } } },
+    200: {
+      description: "The message",
+      headers: rateLimitResponseHeaders,
+      content: {
+        "application/json": {
+          schema: MessageSchema,
+          examples: {
+            queued: { value: EXAMPLE_MESSAGE },
+            failed: {
+              value: {
+                ...EXAMPLE_MESSAGE,
+                status: "failed",
+                plan: [
+                  {
+                    channel: "sms",
+                    decision: "send",
+                    reason_code: "requested",
+                    reason: 'SMS was requested in "channels".',
+                    sender: "Example",
+                  },
+                ],
+                channels: [FAILED_SMS_CHANNEL],
+              },
+            },
+          },
+        },
+      },
+    },
+    400: problemResponse("The id is not a UUID", [
+      ["validation_failed", "param.id: Must be a UUID.", { errors: [{ field: "param.id", code: "invalid_format", message: "Must be a UUID." }] }],
+    ]),
+    ...commonErrors,
+    403: problemResponse("The key lacks messages:read", [
+      ["insufficient_scope", 'This key or token lacks the "messages:read" scope.', { required_scope: "messages:read" }],
+    ]),
+    404: problemResponse("No such message for this app", [["not_found", "Message 6f1c2b9e-3a7d-4c1e-9b0a-5d2e8f4a1c3b not found for this app."]]),
   },
 });
 
@@ -155,26 +448,69 @@ const uploadRoute = createRoute({
     },
   },
   responses: {
-    201: { description: "Stored", content: { "application/json": { schema: AttachmentSchema } } },
-    ...errors,
-    413: { description: "Too large", content: { "application/json": { schema: ErrorSchema } } },
+    201: {
+      description: "Stored",
+      headers: rateLimitResponseHeaders,
+      content: { "application/json": { schema: AttachmentSchema } },
+    },
+    400: problemResponse("Missing file, empty file or a refused URL", [
+      ["validation_failed", "body.file: Required.", { errors: [{ field: "body.file", code: "required", message: "Required." }] }],
+      ["empty_file", "The uploaded file is empty."],
+      ["fetch_failed", "host files.evil.example is not allowed"],
+    ]),
+    ...commonErrors,
+    403: problemResponse("The key lacks attachments:write", [
+      ["insufficient_scope", 'This key or token lacks the "attachments:write" scope.', { required_scope: "attachments:write" }],
+    ]),
+    413: problemResponse("File over ATTACHMENT_MAX_BYTES", [["payload_too_large", "The attachment is larger than 26214400 bytes."]]),
+    415: problemResponse("Neither multipart/form-data nor JSON", [
+      ["unsupported_media_type", "Upload the file as multipart/form-data (field \"file\") or send JSON {\"url\": ...}."],
+    ]),
+    502: problemResponse("The URL could not be fetched", [["fetch_failed", "upstream answered HTTP 404"]]),
   },
 });
 
-export function v1Routes(deps: Deps) {
-  const app = new OpenAPIHono<AppEnv>({
-    defaultHook: (result) => {
-      if (!result.success) {
-        throw new ApiError(400, "invalid_request", "request validation failed", z.treeifyError(result.error));
-      }
+/** 415 unless the request's Content-Type is one of `types`. */
+function requireContentType(types: string[], detail: string): MiddlewareHandler {
+  return async (c, next) => {
+    const ct = (c.req.header("content-type") ?? "").split(";")[0]!.trim().toLowerCase();
+    if (!types.includes(ct)) throw new ApiError(415, "unsupported_media_type", detail, { accepted: types });
+    await next();
+  };
+}
+
+function limitBody(maxSize: number, what: string): MiddlewareHandler {
+  return bodyLimit({
+    maxSize,
+    onError: () => {
+      throw new ApiError(413, "payload_too_large", `${what} is larger than ${maxSize} bytes.`, { max_bytes: maxSize });
     },
   });
+}
+
+export function v1Routes(deps: Deps) {
+  const app = new OpenAPIHono<AppEnv>({ defaultHook: zodHook });
 
   app.use("/v1/*", appAuth(deps));
-  // Scope checks run as middleware so they come before the route's body/param validators (403, not 400).
+  // Scope and content checks run as middleware so they come before the route's validators (403/415, not 400).
   app.on("POST", "/v1/messages", requireApiScope("messages:send"));
   app.on("GET", "/v1/messages/:id", requireApiScope("messages:read"));
   app.on("POST", "/v1/attachments", requireApiScope("attachments:write"));
+  app.on(
+    "POST",
+    "/v1/messages",
+    requireContentType(["application/json"], 'Send the body as JSON with "Content-Type: application/json".'),
+    limitBody(JSON_BODY_LIMIT, "The request body"),
+  );
+  app.on(
+    "POST",
+    "/v1/attachments",
+    requireContentType(
+      ["multipart/form-data", "application/json"],
+      'Upload the file as multipart/form-data (field "file") or send JSON {"url": ...}.',
+    ),
+    limitBody(deps.config.ATTACHMENT_MAX_BYTES + 64 * 1024, "The attachment"),
+  );
 
   app.openapi(sendRoute, async (c) => {
     const body = c.req.valid("json");
@@ -185,21 +521,25 @@ export function v1Routes(deps: Deps) {
       { ...body, idempotencyKey: headers["idempotency-key"] },
       { allowedChannels: c.var.apiKey.allowedChannels, apiKeyId: c.var.apiKey.id },
     );
-    return created ? c.json(view, 202) : c.json(view, 200);
+    c.header("location", view.links.self);
+    if (!created) c.header("idempotent-replayed", "true");
+    return c.json(view, 202);
   });
 
   app.openapi(getRoute, async (c) => {
     const { id } = c.req.valid("param");
     const full = await getMessage(deps, id, c.var.app.id);
-    if (!full) throw new ApiError(404, "not_found", "message not found");
-    return c.json(messageView(full.message, full.deliveries), 200);
+    if (!full) throw new ApiError(404, "not_found", `Message ${id} not found for this app.`);
+    return c.json(viewMessage(deps, full), 200);
   });
 
   app.openapi(uploadRoute, async (c) => {
     const contentType = c.req.header("content-type") ?? "";
     let file: { data: Uint8Array; contentType: string; filename: string };
     if (contentType.includes("application/json")) {
-      const { url, filename } = (await c.req.json()) as { url: string; filename?: string };
+      const parsed = z.object({ url: z.url(), filename: z.string().max(200).optional() }).safeParse(await c.req.json());
+      if (!parsed.success) throw validationError(parsed.error, "body");
+      const { url, filename } = parsed.data;
       try {
         const fetched = await fetchAttachment(url, {
           allowedHosts: parseAllowedHosts(deps.config.ATTACHMENT_URL_ALLOWED_HOSTS),
@@ -208,15 +548,24 @@ export function v1Routes(deps: Deps) {
         file = { ...fetched, filename: filename ?? fetched.filename };
       } catch (err) {
         if (err instanceof UrlFetchError) {
-          throw new ApiError(err.status === 413 ? 413 : err.status === 502 ? 502 : 400, "fetch_failed", err.message);
+          if (err.status === 413) throw new ApiError(413, "payload_too_large", err.message, { max_bytes: deps.config.ATTACHMENT_MAX_BYTES });
+          throw new ApiError(err.status === 502 ? 502 : 400, "fetch_failed", err.message, { url });
         }
         throw err;
       }
     } else {
       const form = await c.req.parseBody();
       const f = form.file;
-      if (!(f instanceof File)) throw new ApiError(400, "invalid_request", "multipart field 'file' is required");
-      if (f.size > deps.config.ATTACHMENT_MAX_BYTES) throw new ApiError(413, "too_large", "attachment too large");
+      if (!(f instanceof File)) {
+        throw new ApiError(400, "validation_failed", 'body.file: Required (multipart field "file").', {
+          errors: [{ field: "body.file", code: "required", message: "Required." }],
+        });
+      }
+      if (f.size > deps.config.ATTACHMENT_MAX_BYTES) {
+        throw new ApiError(413, "payload_too_large", `The attachment is larger than ${deps.config.ATTACHMENT_MAX_BYTES} bytes.`, {
+          max_bytes: deps.config.ATTACHMENT_MAX_BYTES,
+        });
+      }
       file = { data: new Uint8Array(await f.arrayBuffer()), contentType: f.type || "application/octet-stream", filename: f.name };
     }
     const row = await storeAttachment(deps, { appId: c.var.app.id, ...file });
@@ -238,6 +587,7 @@ export function v1Routes(deps: Deps) {
     scheme: "bearer",
     description: "App API key (rb_<app>_...). Scopes: messages:send, messages:read, attachments:write.",
   });
+  app.openAPIRegistry.register("WebhookEvent", WebhookEventSchema);
 
   return app;
 }
@@ -246,8 +596,12 @@ export const OPENAPI_INFO = {
   openapi: "3.1.0",
   info: {
     title: "RelayBoss API",
-    version: "0.1.0",
-    description: "Send WhatsApp, SMS and email notifications through one API.",
+    version: "0.2.0",
+    description:
+      "Send WhatsApp, SMS and email notifications through one API.\n\n" +
+      "Every error is `application/problem+json` (RFC 9457) with a stable `code`, a `hint` and the `request_id`; " +
+      "the catalogue is in [docs/errors.md](https://github.com/alee-ibrahim/relayboss/blob/main/docs/errors.md). " +
+      "Every response carries `X-Request-Id`; authenticated responses carry `RateLimit-*` headers.",
     license: { name: "Apache-2.0", identifier: "Apache-2.0" },
   },
 };

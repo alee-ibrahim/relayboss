@@ -1,4 +1,5 @@
-import { ProviderError, requestJson, toBase64, trimSlash } from "./http";
+import { deliveryError } from "./errors";
+import { malformedResponse, requestJson, toBase64, trimSlash, type ErrorDescription } from "./http";
 import type {
   ConnectionStatus,
   FetchLike,
@@ -41,10 +42,29 @@ const STATUS_MAP: Record<string, ProviderStatus> = {
   ERROR: "failed",
 };
 
-function describe(body: unknown) {
+/**
+ * Evolution API v2 error bodies look like `{ status, error, response: { message } }` where `message` is a string,
+ * a list of strings, or (for unknown numbers) a list of `{ exists: false, jid, number }`.
+ */
+export function describeEvolutionError(body: unknown, status: number): ErrorDescription {
   const b = body as { response?: { message?: unknown }; message?: unknown; error?: unknown } | null;
-  const msg = b?.response?.message ?? b?.message ?? b?.error;
-  return { message: msg === undefined ? undefined : typeof msg === "string" ? msg : JSON.stringify(msg) };
+  const msg = b?.response?.message ?? b?.message ?? b?.error ?? (typeof body === "string" ? body : undefined);
+  const message = msg === undefined ? undefined : typeof msg === "string" ? msg : JSON.stringify(msg);
+  const text = (message ?? "").toLowerCase();
+  const list = Array.isArray(msg) ? (msg as unknown[]) : [];
+  if (list.some((m) => typeof m === "object" && m !== null && (m as { exists?: unknown }).exists === false)) {
+    return { message, kind: "recipient_not_on_whatsapp", reason: "The number is not on WhatsApp." };
+  }
+  if (status === 401 || status === 403) {
+    return { message, kind: "provider_auth_failed", reason: "Evolution API rejected the API key." };
+  }
+  if (/instance.*(does not exist|not found)|not.?connected|connection closed|logged ?out/.test(text)) {
+    return status >= 500 || /connection closed|not.?connected/.test(text)
+      ? { message, kind: "provider_unavailable", reason: "The WhatsApp instance is not connected; RelayBoss retries later." }
+      : { message, kind: "provider_not_configured", reason: "The Evolution instance does not exist." };
+  }
+  if (status === 413 || /too large|payload/.test(text)) return { message, kind: "attachment_too_large" };
+  return { message };
 }
 
 /**
@@ -71,7 +91,7 @@ export class EvolutionProvider implements WhatsAppProvider {
         headers: { apikey: this.config.apiKey, "content-type": "application/json" },
         body: JSON.stringify(body),
       },
-      describe,
+      describeEvolutionError,
     );
   }
 
@@ -99,7 +119,7 @@ export class EvolutionProvider implements WhatsAppProvider {
       last = await this.post<EvolutionSendResponse>("/message/sendText", { number: message.to, text: message.text }, instance);
     }
     const id = last?.key?.id;
-    if (!id) throw new ProviderError(this.name, "response has no message id", { body: last });
+    if (!id) throw malformedResponse(this.name, "response has no message id", last);
     return { providerMessageId: id, status: "sent" };
   }
 
@@ -123,7 +143,7 @@ export class EvolutionProvider implements WhatsAppProvider {
         this.fetchFn,
         `${this.base}/instance/connectionState/${encodeURIComponent(this.config.instance)}`,
         { method: "GET", headers: { apikey: this.config.apiKey } },
-        describe,
+        describeEvolutionError,
       );
       const state = res.instance?.state ?? "unknown";
       return { provider: this.name, connected: state === "open", state, detail: { instance: this.config.instance } };
@@ -154,7 +174,13 @@ export class EvolutionProvider implements WhatsAppProvider {
       const raw = String(d.status ?? d.update?.status ?? "").toUpperCase();
       const status = STATUS_MAP[raw];
       if (!id || !status || d.fromMe === false) continue;
-      updates.push({ providerMessageId: id, status, recipient: d.remoteJid?.split("@")[0] });
+      updates.push({
+        providerMessageId: id,
+        status,
+        recipient: d.remoteJid?.split("@")[0],
+        error: status === "failed" ? deliveryError("delivery_failed", { provider_code: raw, reason: "WhatsApp reported the message as failed." }) : undefined,
+        raw: { status: raw },
+      });
     }
     return updates;
   }

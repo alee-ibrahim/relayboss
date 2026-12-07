@@ -1,0 +1,482 @@
+# Errors and statuses
+
+RelayBoss hides the differences between providers: every error the API returns has the same shape, and every
+provider failure is mapped to one stable delivery error code. This page is the catalogue; each problem `type`
+URL links to its section here.
+
+- [Error responses](#error-responses)
+- [Request errors](#request-errors) (HTTP API)
+- [Message and channel statuses](#message-and-channel-statuses)
+- [Routing plan reasons](#routing-plan-reasons)
+- [Delivery errors](#delivery-errors) (provider failures, normalized)
+- [How provider responses are mapped](#how-provider-responses-are-mapped)
+- [Status webhooks](#status-webhooks)
+
+## Error responses
+
+Every error is `application/problem+json` ([RFC 9457](https://www.rfc-editor.org/rfc/rfc9457)):
+
+```json
+{
+  "type": "https://github.com/alee-ibrahim/relayboss/blob/main/docs/errors.md#validation_failed",
+  "title": "Request validation failed",
+  "status": 400,
+  "code": "validation_failed",
+  "detail": "2 fields are invalid: body.to, body.template.",
+  "hint": "Fix the fields listed in `errors` and send the request again.",
+  "request_id": "req_6c0c5b7e-5d4f-4a51-9a39-2f1f4a3b9c10",
+  "errors": [
+    { "field": "body.to", "code": "custom", "message": "Give to.phone, to.email or both." },
+    { "field": "body.template", "code": "invalid_format", "message": "Must look like \"<app>.<name>\" in lower case, e.g. \"vms.visitor_arrived\"." }
+  ]
+}
+```
+
+| Member | Meaning |
+| --- | --- |
+| `code` | Stable, machine-readable. Branch on this, never on `detail`. |
+| `title` | Fixed summary of the code. |
+| `detail` | What was wrong with this request. |
+| `hint` | What to do about it. |
+| `request_id` | Same as the `X-Request-Id` response header. Send your own `X-Request-Id` (letters, digits, `._:-`, up to 128) to trace a call end to end. |
+| `errors` | Validation only: one entry per field, `field` is a dotted path prefixed with `body`, `query`, `param` or `header`. Field `code`s: `required`, `invalid_type`, `too_small`, `too_big`, `invalid_format`, `invalid_value`, `unknown_field`, `custom`, `invalid_phone`. |
+
+Some codes add members (for example `missing`, `retry_after`, `message_id`, `required_scope`); they are listed below.
+
+Headers on every response: `X-Request-Id`. On authenticated `/v1` responses: `RateLimit-Limit`, `RateLimit-Remaining`,
+`RateLimit-Reset` (seconds) and `RateLimit-Policy` (`<limit>;w=<window seconds>`). `429` and `503` add `Retry-After`.
+
+## Request errors
+
+### validation_failed
+
+`400` — the body, query, path or headers do not match the schema. `errors` lists every field with a short message.
+Fix those fields and retry.
+
+### malformed_json
+
+`400` — the body is not valid JSON.
+
+### invalid_request
+
+`400` — the request is not valid in a way not covered by a more specific code. Check it against `/docs`.
+
+### invalid_cursor
+
+`400` — admin message log: `cursor` is not a value returned by the previous page.
+
+### invalid_range
+
+`400` — admin analytics: `from`/`to` are not ISO 8601 timestamps, or `from` is not before `to`.
+
+### invalid_tz
+
+`400` — admin analytics: `tz` is not an IANA time zone name.
+
+### empty_file
+
+`400` — the uploaded attachment has no content.
+
+### unauthorized
+
+`401` — no API key, an unknown or revoked key, or the key's app is disabled. Send `Authorization: Bearer rb_<app>_...`.
+The admin API and `/mcp` use the same code for missing or expired admin tokens.
+
+### insufficient_scope
+
+`403` — the key lacks a scope. `required_scope` names it (`messages:send`, `messages:read`, `attachments:write`,
+`admin:read`, `admin:write`).
+
+### forbidden
+
+`403` — admin API: the signed-in user is not an administrator, or the action needs a signed-in administrator instead of a token.
+
+### template_not_allowed
+
+`403` — the app may only use templates in its own namespace (`<app>.<name>`) or on its allow-list.
+
+### channel_not_allowed
+
+`403` — the key is limited to some channels and the request forces another one. `channels` lists the refused ones.
+With `"channels": "auto"` the limits are applied silently and show up in the plan as `channel_not_allowed`.
+
+### sender_not_allowed
+
+`403` — `from` names a sender that is not one of the app's senders.
+
+### not_found
+
+`404` — no such message for your app (messages of other apps are never visible), or no such route.
+
+### unknown_template
+
+`404` — the template key does not exist.
+
+### idempotency_conflict
+
+`409` — the `Idempotency-Key` was already used by your app for a different request body. `message_id` is the
+message created with it. Send the original body to get that message back, or use a new key.
+
+The same key with the same body (whatever the key order in the JSON) is a replay: `202` with the original message,
+in its current state, and `Idempotent-Replayed: true`.
+
+### exists
+
+`409` — admin API: an app, template or sender with that id already exists.
+
+### gone
+
+`410` — admin API: the attachment is past its retention and was deleted.
+
+### payload_too_large
+
+`413` — JSON bodies are capped at 1 MiB, attachments at `ATTACHMENT_MAX_BYTES`. `max_bytes` gives the limit.
+
+### unsupported_media_type
+
+`415` — `POST /v1/messages` needs `Content-Type: application/json`; `POST /v1/attachments` takes
+`multipart/form-data` (field `file`) or JSON `{"url": ...}`. `accepted` lists the types.
+
+### invalid_phone
+
+`422` — `to.phone` cannot be read as a phone number. Use international format (`+960 7xx xxxx`) or a local number
+of `LOCAL_NUMBER_LENGTH` digits.
+
+### no_recipient
+
+`422` — neither `to.phone` nor `to.email` was given.
+
+### missing_variables
+
+`422` — the template needs variables that are not in `vars`. `missing` lists them; `errors` has one entry per
+variable (`body.vars.<name>`).
+
+### sms_too_long
+
+`422` — the rendered SMS needs more parts than `SMS_MAX_SEGMENTS`. `sms` has `encoding` (`gsm7` or `ucs2`), `units`, `segments`,
+`remaining` and `max_segments`. Thaana is UCS-2: 70 characters (67 per part when split).
+
+### unknown_attachment
+
+`422` — an attachment id is unknown, belongs to another app, or expired. `missing` lists them.
+
+### unknown_app
+
+`422` — admin API: create the app before its templates.
+
+### app_disabled
+
+`422` — MCP test send: the app is disabled.
+
+### invalid_sender
+
+`422` — admin API: the sender value has the wrong format for its channel.
+
+### unknown_sender
+
+`422` — admin API: the sender is not one of the app's senders.
+
+### domain_not_allowed
+
+`422` — admin API: email senders must use a domain in `EMAIL_ALLOWED_DOMAINS`.
+
+### invalid_value
+
+`422` — admin API: a value is not allowed (see `detail`).
+
+### too_long
+
+`422` — admin API: an admin token may not last longer than `ADMIN_TOKEN_MAX_DAYS`.
+
+### rate_limited
+
+`429` — the app's `rate_limit_per_minute` is used up. Wait `Retry-After` seconds (also in `retry_after`).
+
+### internal_error
+
+`500` — a bug or an unexpected failure. Retry later; report the `request_id` if it persists.
+
+### fetch_failed
+
+`502` (or `400` when the URL is refused) — RelayBoss could not fetch an attachment URL: the host is not in
+`ATTACHMENT_URL_ALLOWED_HOSTS`, the server answered an error, or the URL is not http(s).
+
+### service_unavailable
+
+`503` — the database is unreachable. Retry after `Retry-After` seconds.
+
+### oidc_unavailable
+
+`503` — admin sign-in: the OIDC issuer did not answer.
+
+## Message and channel statuses
+
+The same statuses are used for every provider, for each channel and for the message as a whole:
+
+| Status | Meaning |
+| --- | --- |
+| `queued` | Accepted, waiting for a worker. |
+| `sending` | A send attempt is in progress or will be retried (the provider was unreachable or rate limiting). |
+| `sent` | The provider accepted it. |
+| `delivered` | The recipient's device or mailbox got it. |
+| `read` | Read (WhatsApp only). |
+| `failed` | Gave up; `error` says why. |
+| `fallback_scheduled` | The SMS held back in case WhatsApp is not delivered. `scheduled_at` is when it goes out (set once WhatsApp is sent). |
+| `skipped` | Not attempted; `skip_reason` says why. |
+| `cancelled` | Cancelled before sending. |
+
+The message `status` is the furthest any live channel got (`read` > `delivered` > `sent` > `sending` > `queued`).
+It is `failed` only when every live channel failed, and `skipped` when nothing could be sent. A WhatsApp delivery
+replaced by an SMS fallback keeps its own status and `replaced_by`, but no longer counts toward the message status.
+
+Each channel has `timestamps` (`queued_at`, `sent_at`, `delivered_at`, `read_at`, `failed_at`, `skipped_at`) and a
+`timeline` of every transition. `provider_response` holds the provider's raw answer and status codes, apart from the
+normalized fields, for debugging.
+
+## Routing plan reasons
+
+`plan` has one entry per channel considered (all three with `"channels": "auto"`): `decision` is `send`, `fallback`
+or `skip`, with a `reason_code` and a plain `reason`.
+
+| `reason_code` | Decision | Meaning |
+| --- | --- | --- |
+| `on_whatsapp` | send | The cached lookup says the number is on WhatsApp; `checked_at` says when. |
+| `whatsapp_unchecked` | send | Not checked yet: checked just before sending; SMS is used if it is not on WhatsApp. |
+| `sms_fallback` | fallback | SMS goes out if WhatsApp fails or is not delivered within `fallback_after_minutes` of being sent. |
+| `sms_instead_of_whatsapp` | send | WhatsApp cannot be used (see the reason); SMS straight away. |
+| `email_given` | send | An email address was given and the template has an email version. |
+| `requested` | send | Forced in `channels`. |
+| `no_address` | skip | No phone number / email address for this channel. |
+| `no_template_variant` | skip | The template has no version for this channel and language. |
+| `opted_out` | skip | The recipient is on the opt-out list. |
+| `not_on_whatsapp` | skip | The number is known not to be on WhatsApp. |
+| `channel_not_allowed` | skip | The API key may not send on this channel. |
+| `provider_not_configured` | skip | No provider is configured for this channel. |
+
+A channel can also show `skip_reason.code = "whatsapp_delivered"`: the SMS fallback was not needed.
+
+## Delivery errors
+
+When a channel fails, `channels[].error` is:
+
+```json
+{
+  "code": "recipient_invalid",
+  "reason": "The operator reported the number as invalid.",
+  "retryable": false,
+  "provider_code": "delivery_status=6 sms_status=6",
+  "provider_message": null
+}
+```
+
+`retryable` errors are retried by RelayBoss with backoff (about 15 s doubling to 15 min, 5 attempts; a provider
+`Retry-After` is honoured exactly). Everything else fails at once, and in auto mode a failed WhatsApp delivery
+hands over to SMS straight away. Codes marked *alert* also notify operators (log, error tracking and
+`ALERT_WEBHOOK_URL`, at most hourly per provider and code).
+
+### recipient_invalid
+
+The number or address is not valid (operator says invalid, sender equals recipient, Cloudflare plan only allows
+verified destinations). Not retryable. Check the recipient.
+
+### recipient_not_on_whatsapp
+
+The number is not on WhatsApp. RelayBoss remembers this (`WHATSAPP_LOOKUP_TTL_DAYS`) and sends SMS instead.
+
+### recipient_opted_out
+
+The recipient opted out of marketing messages or blocked the business (WhatsApp).
+
+### recipient_unreachable
+
+The provider would not deliver to this recipient now: WhatsApp's per-user engagement limit (131049) or a test
+number not on the allowed list (131030). Retrying soon does not help.
+
+### recipient_suppressed
+
+The email address (or sender) is on Cloudflare's suppression list.
+
+### recipient_bounced
+
+The email bounced permanently.
+
+### outside_service_window
+
+WhatsApp only allows approved templates more than 24 hours after the recipient's last reply. Give the WhatsApp
+variant a Meta template name.
+
+### provider_auth_failed
+
+*Alert.* The provider rejected RelayBoss's credentials or they lack a permission/scope (MsgOwl `message.write`,
+Meta token, Cloudflare Email Sending permission, Evolution API key). An operator must fix the configuration.
+
+### provider_balance_low
+
+*Alert.* The provider account has no balance (MsgOwl) or a payment problem (Meta). Set `SMS_BALANCE_ALERT_BELOW`
+to be warned before it runs out.
+
+### provider_rate_limited
+
+Retryable. The provider is throttling; RelayBoss waits for its `Retry-After`.
+
+### provider_account_restricted
+
+*Alert.* The provider account is restricted, suspended or flagged (Meta policy enforcement, Cloudflare sending paused).
+
+### provider_not_configured
+
+*Alert.* The channel is not set up: no provider configured in RelayBoss, WhatsApp number not registered, Evolution
+instance missing, Cloudflare setup still in progress (retried).
+
+### sender_not_approved
+
+*Alert.* The sender ID, number or domain is not approved (MsgOwl sender ID pending, Cloudflare sender domain not
+configured, WhatsApp display name not approved).
+
+### template_not_approved
+
+*Alert.* The WhatsApp template is missing for the language, paused, disabled or rejected.
+
+### template_params_invalid
+
+The template parameters do not match the approved WhatsApp template (count or format).
+
+### content_rejected
+
+The provider refused the content (MsgOwl scam filter, invalid email content, unsupported WhatsApp message type).
+
+### attachment_too_large
+
+The attachments exceed the provider's limit (Cloudflare 25 MiB in total).
+
+### attachment_rejected
+
+The provider refused an attachment, usually its type.
+
+### provider_bad_request
+
+The provider called the request malformed. This is most likely a RelayBoss bug; please report it.
+
+### provider_unavailable
+
+Retryable. The provider timed out, was unreachable or answered 5xx (or WhatsApp's Evolution instance is disconnected).
+
+### delivery_failed
+
+The provider or the operator reported the message as failed without saying more.
+
+### template_missing
+
+The template's version for this channel and language was removed after the message was accepted.
+
+### unknown_provider_error
+
+The provider returned an error RelayBoss does not recognise. `provider_code` and `provider_message` hold what it
+said; please report it so it can be mapped.
+
+## How provider responses are mapped
+
+### MsgOwl (SMS)
+
+MsgOwl's API is thin, so most of the mapping is defensive:
+
+- Error bodies are only `{"message": "..."}`. HTTP `422` ("resource couldn't be created") covers every refusal —
+  no balance, unknown sender ID, bad recipient, too many recipients — so the message text is matched:
+  balance/credit → `provider_balance_low`, sender/header → `sender_not_approved`, recipient/number →
+  `recipient_invalid`, body/content → `content_rejected`, anything else → `provider_bad_request`.
+- `401` (`"Request not allowed (incorrect access_key)"`) and missing scopes → `provider_auth_failed`.
+- `429` carries both `Retry-After` and `retry_after`; POST is limited to 50 requests a minute per account, so
+  RelayBoss throttles itself to `MSGOWL_SENDS_PER_MINUTE`. `408`/`5xx` → `provider_unavailable`.
+- A `2xx` without a message `id` is treated as an error (its `message` is classified as above).
+- There is no delivery webhook: RelayBoss polls `GET /messages/{id}` every minute. The per-recipient
+  `delivery_status` (MsgOwl: 1 delivered, 3 scheduled, 5 retry, 6 failed, 7 delivered duplicate, 8 scam) and
+  `sms_status` (operator: 1 delivered, 5 failed, 6 invalid) map to: delivered for 1/7 or operator 1; failed for
+  6/8 or operator 5/6 (`recipient_invalid` for operator 6, `content_rejected` for scam, else `delivery_failed`);
+  still `sent` otherwise. The message-level `status` field is undocumented and ignored.
+- The documented bulk limit (10,000 recipients) disagrees with the example error (25,000); RelayBoss sends one
+  recipient per message, so it never hits it.
+
+### Meta WhatsApp Cloud API
+
+[Error codes](https://developers.facebook.com/docs/whatsapp/cloud-api/support/error-codes) are mapped by `code`
+(send errors and failed-status webhooks alike):
+
+| Codes | Delivery error |
+| --- | --- |
+| 0, 3, 10, 190, 200–299, 131005 | `provider_auth_failed` |
+| 4, 80007, 130429, 131056 | `provider_rate_limited` |
+| 368, 130497, 131031, 131048, 131064 | `provider_account_restricted` |
+| 131026 | `recipient_not_on_whatsapp` |
+| 131049, 131030 | `recipient_unreachable` |
+| 131047 | `outside_service_window` |
+| 131050, 130403 | `recipient_opted_out` |
+| 131021 | `recipient_invalid` |
+| 1, 2, 131000, 131016, 133004, 131057, 2494100 | `provider_unavailable` |
+| 33, 131045, 133006, 133010 | `provider_not_configured` |
+| 131037 | `sender_not_approved` |
+| 131042 | `provider_balance_low` |
+| 132001, 132007, 132015, 132016 | `template_not_approved` |
+| 132000, 132005, 132012, 132018 | `template_params_invalid` |
+| 131051 | `content_rejected` |
+| 131053 | `attachment_rejected` |
+| 100, 131008, 131009, 135000 | `provider_bad_request` |
+
+Unknown codes fall back to the HTTP status. `error_data.details` is kept as `provider_message`.
+
+### Evolution API (WhatsApp)
+
+Errors look like `{"status": 400, "error": "Bad Request", "response": {"message": ...}}`. A `message` list with
+`{"exists": false}` → `recipient_not_on_whatsapp`; `401`/`403` → `provider_auth_failed`; "instance does not exist"
+→ `provider_not_configured`; "Connection Closed" / not connected / `5xx` → `provider_unavailable`. An `ERROR`
+status on the `MESSAGES_UPDATE` webhook → `delivery_failed`.
+
+### Cloudflare Email Service
+
+[Send API errors](https://developers.cloudflare.com/email-service/api/send-emails/rest-api/) are mapped by code:
+10001/10201/10000/10003 → `provider_bad_request`; 10200 → `attachment_too_large`; 10202 → `content_rejected`;
+10205 → `recipient_suppressed`; 10101/10102/10103 → `provider_auth_failed`; 10105/10203/10207 →
+`provider_account_restricted`; 10204 → `sender_not_approved`; 10208 → `recipient_invalid`; 10206 →
+`provider_not_configured` (retried); 10004 → `provider_rate_limited`; 10002/10100 → `provider_unavailable`.
+On success, a recipient in `permanent_bounces` → `recipient_bounced`, in `suppressed_recipients` →
+`recipient_suppressed`, in `delivered` → delivered.
+
+## Status webhooks
+
+Give an app a status webhook URL and RelayBoss POSTs an event for every channel transition:
+
+| Type | When |
+| --- | --- |
+| `message.sent` | A channel was accepted by its provider. |
+| `message.delivered` | A channel was delivered. |
+| `message.read` | A WhatsApp message was read. |
+| `message.failed` | A channel failed (`data.channel.error` says why). Check `data.message.status`: a fallback may still deliver. |
+| `message.fallback` | WhatsApp was handed over to SMS (`data.channel` is the new SMS). |
+
+Every event has the same shape; `data.message` is exactly what `GET /v1/messages/{id}` returns at that moment:
+
+```json
+{
+  "id": "evt_2c1d3e4f-5a6b-4c7d-8e9f-0a1b2c3d4e5f",
+  "object": "event",
+  "type": "message.delivered",
+  "created_at": "2026-12-07T09:30:41.000Z",
+  "data": { "channel": { "id": "…", "channel": "whatsapp", "status": "delivered", "…": "…" }, "message": { "id": "…", "status": "delivered", "…": "…" } }
+}
+```
+
+Headers: `RelayBoss-Event-Id`, `RelayBoss-Event-Type`, `RelayBoss-Timestamp` and
+`RelayBoss-Signature: t=<unix>,v1=<hex>`, where `v1` is HMAC-SHA256 of `"<t>.<raw body>"` keyed with the app's
+webhook secret. To verify:
+
+1. Take `t` and `v1` from `RelayBoss-Signature`.
+2. Compute HMAC-SHA256 of `t + "." + rawBody` (the bytes as received, before parsing) with the secret.
+3. Compare with `v1` in constant time, and reject if `t` is more than 5 minutes from your clock.
+4. Deduplicate on the event `id`; answer `2xx` quickly.
+
+```ts
+import { verifyWebhook } from "@relayboss/client";
+const event = await verifyWebhook(process.env.RELAYBOSS_WEBHOOK_SECRET!, rawBody, req.headers["relayboss-signature"]);
+```
+
+Non-2xx answers and timeouts (15 s) are retried with backoff (30 s doubling, up to 1 h, 8 retries) with the same
+event `id`. Events can arrive out of order; use `data.message` (current state) rather than the event type alone.

@@ -30,8 +30,11 @@ export async function unwrap<R extends JsonResponse>(res: R): Promise<SuccessBod
   if (res.ok) return (await res.json()) as SuccessBody<R>;
   let message = `HTTP ${res.status}`;
   try {
-    const body = (await res.json()) as { error?: { message?: string } };
-    if (body?.error?.message) message = body.error.message;
+    // Errors are RFC 9457 problem details: { code, title, detail, hint, errors? }.
+    const body = (await res.json()) as { detail?: string; title?: string; errors?: Array<{ field: string; message: string }> };
+    const fields = body?.errors?.map((e) => `${e.field}: ${e.message}`).join("; ");
+    if (fields) message = fields;
+    else if (body?.detail || body?.title) message = body.detail ?? body.title!;
   } catch {
     // not JSON
   }

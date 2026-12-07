@@ -1,5 +1,6 @@
 import { createHmac, timingSafeEqual } from "node:crypto";
-import { ProviderError, requestJson } from "./http";
+import { classifyHttpStatus, deliveryError, type DeliveryError, type DeliveryErrorCode } from "./errors";
+import { malformedResponse, requestJson, type ErrorDescription } from "./http";
 import type {
   ConnectionStatus,
   FetchLike,
@@ -22,8 +23,60 @@ export interface MetaConfig {
   fetch?: FetchLike;
 }
 
-/** Meta error codes that mean "this number cannot get WhatsApp" — fall back to SMS straight away. */
-export const META_UNDELIVERABLE_CODES = new Set([131026, 131030, 131049, 131047]);
+/**
+ * Meta WhatsApp Cloud API error codes (https://developers.facebook.com/docs/whatsapp/cloud-api/support/error-codes)
+ * mapped onto RelayBoss delivery errors.
+ */
+const META_CODES: Array<[DeliveryErrorCode, number[], string?]> = [
+  ["provider_auth_failed", [0, 3, 10, 190, 131005], "Meta rejected the access token, or it lacks the WhatsApp permissions."],
+  ["provider_rate_limited", [4, 80007, 130429, 131056]],
+  ["provider_account_restricted", [368, 130497, 131031, 131048, 131064]],
+  ["recipient_not_on_whatsapp", [131026], "The number is not on WhatsApp (or its app is too old to receive the message)."],
+  ["recipient_unreachable", [131049, 131030], "Meta did not deliver to this number (engagement limit, or not an allowed test number)."],
+  ["outside_service_window", [131047]],
+  ["recipient_opted_out", [131050, 130403], "The recipient opted out of marketing messages or blocked the business."],
+  ["recipient_invalid", [131021], "The recipient is the sending number itself."],
+  ["provider_unavailable", [1, 2, 131000, 131016, 133004, 131057, 2494100]],
+  ["provider_not_configured", [33, 131045, 133006, 133010], "The WhatsApp business number is not registered with the Cloud API."],
+  ["sender_not_approved", [131037], "The WhatsApp business number has no approved display name."],
+  ["provider_balance_low", [131042], "The WhatsApp Business Account has a payment problem."],
+  ["template_not_approved", [132001, 132007, 132015, 132016]],
+  ["template_params_invalid", [132000, 132005, 132012, 132018]],
+  ["content_rejected", [131051]],
+  ["attachment_rejected", [131053]],
+  ["provider_bad_request", [100, 131008, 131009, 135000]],
+];
+
+const META_CODE_MAP = new Map<number, { kind: DeliveryErrorCode; reason?: string }>(
+  META_CODES.flatMap(([kind, codes, reason]) => codes.map((c) => [c, { kind, reason }] as const)),
+);
+
+/** Classify a Meta error code (send error or failed status webhook). */
+export function classifyMetaError(code: number | undefined, httpStatus?: number): { kind: DeliveryErrorCode; reason?: string } {
+  if (code !== undefined) {
+    const hit = META_CODE_MAP.get(code);
+    if (hit) return hit;
+    if (code >= 200 && code <= 299) return { kind: "provider_auth_failed", reason: META_CODE_MAP.get(10)!.reason };
+  }
+  if (httpStatus === undefined) return { kind: code === undefined ? "delivery_failed" : "unknown_provider_error" };
+  return { kind: classifyHttpStatus(httpStatus) };
+}
+
+/** A failed status from the webhook, in RelayBoss terms. */
+export function metaStatusError(err: { code?: number; title?: string; message?: string; error_data?: { details?: string } } | undefined): DeliveryError {
+  const { kind, reason } = classifyMetaError(err?.code);
+  return deliveryError(kind, {
+    reason,
+    provider_code: err?.code ?? null,
+    provider_message: err?.error_data?.details ?? err?.message ?? err?.title ?? null,
+  });
+}
+
+export function describeMetaError(body: unknown, status: number): ErrorDescription {
+  const e = (body as { error?: { message?: string; code?: number; error_data?: { details?: string } } } | null)?.error;
+  const { kind, reason } = classifyMetaError(e?.code, status);
+  return { message: e?.error_data?.details ?? e?.message ?? (typeof body === "string" ? body : undefined), code: e?.code, kind, reason };
+}
 
 type MetaMediaType = "image" | "video" | "audio" | "document";
 
@@ -32,11 +85,6 @@ function mediaType(contentType: string): MetaMediaType {
   if (contentType === "video/mp4" || contentType === "video/3gpp") return "video";
   if (contentType.startsWith("audio/")) return "audio";
   return "document";
-}
-
-function describe(body: unknown) {
-  const e = (body as { error?: { message?: string; code?: number; error_data?: { details?: string } } } | null)?.error;
-  return { message: e?.error_data?.details ?? e?.message, code: e?.code };
 }
 
 const STATUS_MAP: Record<string, ProviderStatus> = {
@@ -71,10 +119,10 @@ export class MetaProvider implements WhatsAppProvider {
         headers: { ...this.auth, "content-type": "application/json" },
         body: JSON.stringify({ messaging_product: "whatsapp", recipient_type: "individual", ...payload }),
       },
-      describe,
+      describeMetaError,
     );
     const id = res.messages?.[0]?.id;
-    if (!id) throw new ProviderError(this.name, "response has no message id", { body: res });
+    if (!id) throw malformedResponse(this.name, "response has no message id", res);
     return id;
   }
 
@@ -89,9 +137,9 @@ export class MetaProvider implements WhatsAppProvider {
       this.fetchFn,
       `${this.base}/${encodeURIComponent(phoneNumberId)}/media`,
       { method: "POST", headers: this.auth, body: form },
-      describe,
+      describeMetaError,
     );
-    if (!res.id) throw new ProviderError(this.name, "media upload returned no id", { body: res });
+    if (!res.id) throw malformedResponse(this.name, "media upload returned no id", res, "Meta accepted the media upload but returned no media id.");
     return res.id;
   }
 
@@ -135,7 +183,7 @@ export class MetaProvider implements WhatsAppProvider {
         this.fetchFn,
         `${this.base}/${this.config.phoneNumberId}?fields=display_phone_number,verified_name,quality_rating,name_status`,
         { method: "GET", headers: this.auth },
-        describe,
+        describeMetaError,
       );
       return { provider: this.name, connected: true, state: "connected", detail: res };
     } catch (err) {
@@ -163,7 +211,7 @@ export class MetaProvider implements WhatsAppProvider {
               status: string;
               timestamp?: string;
               recipient_id?: string;
-              errors?: Array<{ code?: number; title?: string; message?: string }>;
+              errors?: Array<{ code?: number; title?: string; message?: string; error_data?: { details?: string } }>;
             }>;
           };
         }>;
@@ -176,12 +224,12 @@ export class MetaProvider implements WhatsAppProvider {
         for (const s of change.value?.statuses ?? []) {
           const status = STATUS_MAP[s.status];
           if (!status) continue;
-          const err = s.errors?.[0];
           updates.push({
             providerMessageId: s.id,
             status,
             recipient: s.recipient_id,
-            error: err ? `${err.code ?? ""} ${err.title ?? err.message ?? ""}`.trim() : undefined,
+            error: status === "failed" ? metaStatusError(s.errors?.[0]) : undefined,
+            raw: { status: s.status, errors: s.errors ?? null },
             at: s.timestamp ? new Date(Number(s.timestamp) * 1000) : undefined,
           });
         }

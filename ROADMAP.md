@@ -15,6 +15,14 @@ provider adapters, attachment storage and an admin UI. Deferred:
 - [ ] Quiet hours per app.
 - [ ] Remove the Evolution adapter once the Meta Cloud API is live everywhere.
 
+## Responses and errors
+
+- [ ] Publish `@relayboss/client` to npm (today it is a workspace package; copy `packages/client/src/index.ts`).
+- [ ] Confirm MsgOwl's exact 422 messages (balance, sender ID, recipient) against a live account; the docs only
+      show `{ "message": ... }`, so RelayBoss matches the text loosely.
+- [ ] Share the alert throttle (once an hour per provider and code) across replicas.
+- [ ] Generate the client types from `/openapi.json` in CI to catch drift.
+
 ## Platform
 
 - [ ] Rate limits shared across replicas (Postgres-backed); today limits are per process.
@@ -39,6 +47,15 @@ provider adapters, attachment storage and an admin UI. Deferred:
 - [x] Message log with cursor paging and filters, message detail with the content as sent, status timeline and
       attachment download; analytics (volume, delivery/failure/fallback rates, time to deliver, top apps and
       templates, failure reasons) in the admin UI, admin API (OpenAPI) and MCP.
+- [x] One error format for the whole API: RFC 9457 problem details with stable codes, hints, request ids and
+      friendly per-field validation errors; catalogue in `docs/errors.md`.
+- [x] Normalized status model (`queued, sending, sent, delivered, read, failed, fallback_scheduled, skipped,
+      cancelled`) with per-channel timestamps and timeline; routing plan with a reason per channel.
+- [x] Provider failures mapped to stable delivery error codes with a `retryable` flag (MsgOwl, Meta, Evolution,
+      Cloudflare); non-retryable failures fail fast and fall back; operator alerts for balance/credential problems.
+- [x] Idempotent replays (`Idempotent-Replayed: true`) and `409 idempotency_conflict`; `X-Request-Id`,
+      `RateLimit-*` and `Retry-After` headers; typed status webhooks (`message.sent/delivered/read/failed/fallback`).
+- [x] Typed TypeScript client with webhook verification (`packages/client`).
 - [x] Message content retention (`MESSAGE_CONTENT_RETENTION_DAYS`) and redaction (`MESSAGE_CONTENT_REDACT`).
 
 ## Access and agents

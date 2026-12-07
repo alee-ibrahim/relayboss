@@ -136,6 +136,9 @@ flowchart LR
 
 - WhatsApp lookups (Evolution) are cached for `WHATSAPP_LOOKUP_TTL_DAYS` (default 30). The Meta Cloud API has no
   lookup: an "undeliverable" error marks the number as not on WhatsApp and triggers the SMS fallback.
+- Every send response explains the decision per channel in `plan` (`send`, `fallback` or `skip`, with a reason
+  such as "The number is on WhatsApp (checked 2026-12-05)." or "No email address given."). Channels the API key
+  may not use, or with no provider configured, are routed around.
 - Apps can force channels, e.g. `"channels": ["sms"]` or `["whatsapp", "email"]`. A forced channel that cannot be
   used (no address, no template variant, opted out) is recorded as `skipped` with the reason. Forced channels have
   no fallback.
@@ -248,32 +251,84 @@ curl -X POST http://localhost:8080/v1/messages \
   }'
 ```
 
-`202 Accepted` returns the message with one entry per channel. Repeating the request with the same
-`Idempotency-Key` returns the original message (`200`).
+`202 Accepted` returns the message, the routing **plan** with a reason per channel, and one entry per channel
+(`Location` points at it). Repeating the request with the same `Idempotency-Key` and body returns the original
+message with `Idempotent-Replayed: true`; the same key with a different body is `409 idempotency_conflict`.
 
 ```json
 {
   "id": "6f1c…",
+  "object": "message",
   "app": "vms",
   "template": "vms.visitor_arrived",
   "lang": "dv",
   "status": "queued",
-  "deliveries": [
-    { "id": "…", "channel": "whatsapp", "status": "pending", "provider": null, "provider_message_id": null,
-      "reason": null, "error": null, "fallback_for": null, "updated_at": "…" },
-    { "id": "…", "channel": "email", "status": "pending", "…": "…" }
-  ]
+  "to": { "phone": "9607771234", "email": "host@example.com" },
+  "plan": [
+    { "channel": "whatsapp", "decision": "send", "reason_code": "on_whatsapp",
+      "reason": "The number is on WhatsApp (checked 2026-12-05).", "sender": "main" },
+    { "channel": "sms", "decision": "fallback", "reason_code": "sms_fallback", "fallback_after_minutes": 10,
+      "reason": "Sent only if WhatsApp fails, or is not delivered within 10 minutes of being sent.", "sender": "Example" },
+    { "channel": "email", "decision": "send", "reason_code": "email_given",
+      "reason": "An email address was given.", "sender": "noreply@example.com" }
+  ],
+  "channels": [
+    { "id": "…", "channel": "whatsapp", "status": "queued", "error": null, "timestamps": { "queued_at": "…" }, "…": "…" },
+    { "id": "…", "channel": "email", "status": "queued", "…": "…" },
+    { "id": null, "channel": "sms", "status": "fallback_scheduled", "fallback_for": "…", "scheduled_at": null, "…": "…" }
+  ],
+  "links": { "self": "https://relay.example.com/v1/messages/6f1c…" }
 }
 ```
 
-**Check status:**
+**Check status** — the same shape, with per-channel `status`, `error`, `timestamps` and `timeline`:
 
 ```sh
 curl http://localhost:8080/v1/messages/6f1c… -H "Authorization: Bearer rb_vms_..."
 ```
 
-Delivery statuses: `pending → sent → delivered → read`, or `failed`, `skipped`, `cancelled`.
-Message status: `queued`, `sending`, `delivered`, `partial`, `failed`.
+Statuses are the same for every provider: `queued → sending → sent → delivered → read`, or `failed`,
+`fallback_scheduled`, `skipped`, `cancelled`. A failed channel says why in provider-neutral terms:
+
+```json
+"error": { "code": "recipient_invalid", "reason": "The operator reported the number as invalid.", "retryable": false,
+           "provider_code": "delivery_status=6 sms_status=6", "provider_message": null }
+```
+
+The provider's raw answer stays available, apart, in `provider_response`.
+
+**Errors** are `application/problem+json` with a stable `code`, a `hint` and the `request_id` (also in the
+`X-Request-Id` header; send your own to trace a call). Validation errors list every field:
+
+```json
+{ "type": "https://github.com/alee-ibrahim/relayboss/blob/main/docs/errors.md#validation_failed",
+  "title": "Request validation failed", "status": 400, "code": "validation_failed",
+  "detail": "body.to.phone: Must be at least 3 characters long.",
+  "hint": "Fix the fields listed in `errors` and send the request again.", "request_id": "req_…",
+  "errors": [{ "field": "body.to.phone", "code": "too_small", "message": "Must be at least 3 characters long." }] }
+```
+
+Every request and delivery error code, the status model, the plan reasons and how each provider's responses are
+mapped are in [docs/errors.md](docs/errors.md). Responses carry `RateLimit-Limit/Remaining/Reset/Policy`;
+`429` and `503` add `Retry-After`.
+
+**TypeScript client** — [`packages/client`](packages/client/src/index.ts) (`@relayboss/client`, no dependencies)
+wraps the API with typed results and errors:
+
+```ts
+import { RelayBoss, RelayBossError } from "@relayboss/client";
+
+const rb = new RelayBoss({ baseUrl: "https://relay.example.com", apiKey: process.env.RELAYBOSS_KEY! });
+try {
+  const { message, replayed } = await rb.sendMessage(
+    { to: { phone: "+960 7xx xxxx" }, template: "vms.visitor_arrived", lang: "dv", vars: { visitor: "Aisha" } },
+    { idempotencyKey: "visit-4711-arrived" },
+  );
+  console.log(message.status, message.plan.map((p) => `${p.channel}: ${p.decision} (${p.reason})`));
+} catch (err) {
+  if (err instanceof RelayBossError) console.error(err.code, err.problem.detail, err.hint, err.requestId);
+}
+```
 
 **Attachments** — upload a file (or let RelayBoss fetch a URL), then pass its id in `attachments`:
 
@@ -311,15 +366,22 @@ when the sending app has it). Order: request `from`, template pin, app default, 
 <details>
 <summary><b>Status webhooks to your app</b></summary>
 
-Give an app a status webhook URL and RelayBoss POSTs every status change (`delivered`, `read`, `failed`, ...):
+Give an app a status webhook URL and RelayBoss POSTs an event for every channel change: `message.sent`,
+`message.delivered`, `message.read`, `message.failed`, `message.fallback`. Every event has the same shape, and
+`data.message` is exactly what `GET /v1/messages/{id}` returns:
 
 ```json
-{ "type": "message.status", "message": { "id": "…", "status": "delivered", "deliveries": [] },
-  "delivery": { "id": "…", "channel": "whatsapp", "status": "delivered" } }
+{ "id": "evt_…", "object": "event", "type": "message.delivered", "created_at": "…",
+  "data": { "channel": { "id": "…", "channel": "whatsapp", "status": "delivered", "…": "…" },
+            "message": { "id": "…", "status": "delivered", "plan": [], "channels": [] } } }
 ```
 
-Verify the `RelayBoss-Signature: t=<unix>,v1=<hex>` header: `v1` is HMAC-SHA256 of `"<t>.<raw body>"` with the
-app's webhook secret (shown once when the app is created). Failed deliveries are retried with backoff.
+Headers: `RelayBoss-Event-Id`, `RelayBoss-Event-Type`, `RelayBoss-Timestamp` and
+`RelayBoss-Signature: t=<unix>,v1=<hex>`, where `v1` is HMAC-SHA256 of `"<t>.<raw body>"` with the app's webhook
+secret (shown once when the app is created). Check it in constant time, reject timestamps more than 5 minutes off,
+and deduplicate on the event `id` — or use `verifyWebhook(secret, rawBody, signatureHeader)` from
+`@relayboss/client`. Non-2xx answers are retried with backoff (up to 8 times, same event id). Details in
+[docs/errors.md](docs/errors.md#status-webhooks).
 
 </details>
 
@@ -355,6 +417,8 @@ All settings are environment variables; [`.env.example`](.env.example) is a comp
 | `WHATSAPP_PROVIDER` | `none` | `evolution`, `meta`, `none` — see [Providers](#providers). |
 | `SMS_PROVIDER` | `none` | `msgowl`, `none`. |
 | `EMAIL_PROVIDER` | `none` | `cloudflare`, `none`. |
+| `SMS_BALANCE_ALERT_BELOW` | `0` | Alert operators when the SMS balance drops below this (hourly check). `0` = off. |
+| `ALERT_WEBHOOK_URL` | empty | Receives operator alerts as JSON (balance low, credentials rejected, account restricted). |
 | **Admin** | | |
 | `OIDC_ISSUER`, `OIDC_CLIENT_ID` | — | OIDC provider with discovery; a public SPA client with redirect URI `https://<host>/`. |
 | `OIDC_AUDIENCE` | `OIDC_CLIENT_ID` | Expected token audience. |
