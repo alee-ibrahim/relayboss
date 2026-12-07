@@ -21,9 +21,13 @@ export class RequestError extends Error {
   }
 }
 
+type JsonResponse = { ok: boolean; status: number; json(): Promise<unknown> };
+/** Body type of the non-error members of a hono/client response union (validator 400s are dropped). */
+type SuccessBody<R extends JsonResponse> = Awaited<ReturnType<Exclude<R, { ok: false }>["json"]>>;
+
 /** Unwrap a hono/client response: JSON on success, RequestError otherwise. */
-export async function unwrap<T>(res: { ok: boolean; status: number; json(): Promise<T> }): Promise<T> {
-  if (res.ok) return res.json();
+export async function unwrap<R extends JsonResponse>(res: R): Promise<SuccessBody<R>> {
+  if (res.ok) return (await res.json()) as SuccessBody<R>;
   let message = `HTTP ${res.status}`;
   try {
     const body = (await res.json()) as { error?: { message?: string } };

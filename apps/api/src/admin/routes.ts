@@ -195,7 +195,7 @@ export function adminRoutes(deps: Deps) {
           items: vs.map((v) => {
             try {
               const r = renderVariant(toVariant(v), vars);
-              return { channel: v.channel, ok: true as const, ...r, sms: v.channel === "sms" ? smsInfo(r.text) : null };
+              return { ...r, ok: true as const, sms: v.channel === "sms" ? smsInfo(r.text) : null };
             } catch (err) {
               if (err instanceof TemplateError) return { channel: v.channel, ok: false as const, missing: err.missing };
               throw err;
