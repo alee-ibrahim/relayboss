@@ -1,3 +1,4 @@
+import * as Sentry from "@sentry/node";
 import { PgBoss, type Job } from "pg-boss";
 import type { Deps } from "../deps";
 import { cleanupAttachments } from "../services/attachments";
@@ -7,7 +8,10 @@ import { notifyApp } from "./notify";
 
 export function createBoss(databaseUrl: string): PgBoss {
   const boss = new PgBoss({ connectionString: databaseUrl, schema: "pgboss" });
-  boss.on("error", (err) => console.error("pg-boss:", err));
+  boss.on("error", (err) => {
+    console.error("pg-boss:", err);
+    Sentry.captureException(err, { tags: { component: "pg-boss" } });
+  });
   return boss;
 }
 
@@ -27,7 +31,15 @@ export async function createQueues(boss: PgBoss) {
 
 function each<T>(fn: (job: Job<T>) => Promise<void>) {
   return async (jobs: Job<T>[]) => {
-    for (const job of jobs) await fn(job);
+    for (const job of jobs) {
+      try {
+        await fn(job);
+      } catch (err) {
+        // Reported, then rethrown so pg-boss retries the job.
+        Sentry.captureException(err, { tags: { queue: job.name } });
+        throw err;
+      }
+    }
   };
 }
 

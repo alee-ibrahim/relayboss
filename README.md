@@ -189,6 +189,25 @@ kept for `ATTACHMENT_RETENTION_DAYS` (30); the audit log keeps name, hash and si
 `OIDC_CLIENT_ID` (a public SPA client with redirect URI `https://<host>/`), `OIDC_SCOPES`, `OIDC_AUDIENCE`.
 Restrict admins with `OIDC_ADMIN_CLAIM` / `OIDC_ADMIN_VALUE` (e.g. a group id in the `groups` claim).
 
+**Error tracking (optional):** `SENTRY_DSN` of any Sentry-compatible server (Sentry, GlitchTip), plus
+`SENTRY_ENVIRONMENT` and `SENTRY_TRACES_SAMPLE_RATE` (default 0). Unset = off. Reports never include request bodies,
+headers, cookies or user identity, and e-mail addresses, phone numbers, tokens and keys are redacted.
+
+## Running in production
+
+The container image is published on each release tag as `ghcr.io/alee-ibrahim/relayboss:<version>` (linux/amd64,
+scanned, signed with cosign, SBOM and provenance attestations). Things to know:
+
+- **Migrations** run at startup by default. To run them as a separate step (an init container or a job), use
+  `node dist/cli.mjs migrate` and set `MIGRATE_ON_START=false` on the API. Either way, migrations hold a Postgres
+  advisory lock, so several replicas can start at the same time.
+- **Replicas:** the API is stateless; pg-boss coordinates the workers through Postgres, so every replica can run
+  them (`RELAYBOSS_WORKERS=false` turns them off in a replica).
+- **Attachment storage:** the daily cleanup job deletes expired blobs. A bucket lifecycle rule that expires objects
+  after `ATTACHMENT_RETENTION_DAYS` is a safe backstop: every upload rewrites its blob, so a blob shared by a newer
+  attachment is never older than that attachment.
+- **Health:** `GET /healthz`.
+
 ## AI agents: admin tokens and MCP
 
 A signed-in admin can create **admin tokens** (`rba_…`, page *Agents & audit*) for AI agents and scripts. Tokens

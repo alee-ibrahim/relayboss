@@ -1,4 +1,5 @@
 import { swaggerUI } from "@hono/swagger-ui";
+import * as Sentry from "@sentry/node";
 import { OpenAPIHono } from "@hono/zod-openapi";
 import { serveStatic } from "@hono/node-server/serve-static";
 import { HTTPException } from "hono/http-exception";
@@ -21,6 +22,7 @@ export function createApp(deps: Deps) {
     }
     if (err instanceof HTTPException) return err.getResponse();
     console.error(err);
+    Sentry.captureException(err, { tags: { route: c.req.routePath } });
     return c.json({ error: { code: "internal", message: "internal error" } }, 500);
   });
   app.notFound((c) => c.json({ error: { code: "not_found", message: "not found" } }, 404));

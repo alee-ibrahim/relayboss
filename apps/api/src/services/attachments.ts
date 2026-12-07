@@ -25,7 +25,9 @@ export async function storeAttachment(
   }
   const sha256 = sha256Hex(input.data);
   const storageKey = `blobs/${sha256.slice(0, 2)}/${sha256}`;
-  if (!(await store.exists(storageKey))) await store.put(storageKey, input.data, input.contentType);
+  // Written again even when the blob exists: this resets the object's age, so a bucket lifecycle rule that expires
+  // objects after ATTACHMENT_RETENTION_DAYS (a backstop for the cleanup job) never removes a blob a newer row uses.
+  await store.put(storageKey, input.data, input.contentType);
   const expiresAt = new Date(Date.now() + config.ATTACHMENT_RETENTION_DAYS * 86_400_000);
   const [row] = await db
     .insert(attachments)

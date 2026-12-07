@@ -10,7 +10,11 @@ import { S3BlobStore } from "./lib/storage";
 
 const config = loadConfig();
 const { db, pool } = createDb(config.DATABASE_URL);
-await runMigrations(db, process.env.MIGRATIONS_DIR ?? path.resolve(import.meta.dirname, "../drizzle"));
+// MIGRATE_ON_START=false when a separate step (`node dist/cli.mjs migrate`, e.g. a Kubernetes init container or
+// Job) applies them. Either way runs are serialised with an advisory lock, so replicas starting together are safe.
+if (process.env.MIGRATE_ON_START !== "false") {
+  await runMigrations(config.DATABASE_URL, process.env.MIGRATIONS_DIR ?? path.resolve(import.meta.dirname, "../drizzle"));
+}
 
 const boss = createBoss(config.DATABASE_URL);
 await boss.start();
