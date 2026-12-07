@@ -124,7 +124,16 @@ describe("HTTP app", () => {
     const res = await app.request("/v1/messages", { method: "POST", body: "{}", headers: { "content-type": "application/json" } });
     expect(res.status).toBe(401);
     expect(res.headers.get("x-request-id")).toMatch(/^req_/);
-    expect(await res.json()).toMatchObject({ code: "unauthorized", status: 401, type: expect.stringContaining("docs/errors.md#unauthorized") });
+    expect(await res.json()).toMatchObject({ code: "unauthorized", status: 401, type: "https://alee-ibrahim.github.io/relayboss/errors.html#unauthorized" });
+  });
+
+  it("serves the Scalar API reference at /docs", async () => {
+    const res = await createApp(testDeps()).request("/docs");
+    expect(res.status).toBe(200);
+    expect(res.headers.get("content-type")).toContain("text/html");
+    const html = await res.text();
+    expect(html).toContain("@scalar/api-reference");
+    expect(html).toContain("/openapi.json");
   });
 
   it("rejects bad download tokens", async () => {

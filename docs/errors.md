@@ -18,7 +18,7 @@ Every error is `application/problem+json` ([RFC 9457](https://www.rfc-editor.org
 
 ```json
 {
-  "type": "https://github.com/alee-ibrahim/relayboss/blob/main/docs/errors.md#validation_failed",
+  "type": "https://alee-ibrahim.github.io/relayboss/errors.html#validation_failed",
   "title": "Request validation failed",
   "status": 400,
   "code": "validation_failed",
