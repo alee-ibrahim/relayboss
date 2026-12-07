@@ -1,0 +1,14 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 320 64" width="320" height="64" role="img" aria-label="RelayBoss">
+  <rect width="64" height="64" rx="14" fill="#1E293B"/>
+  <g fill="none" stroke-linecap="round" stroke-linejoin="round" stroke-width="4.5">
+    <path d="M17 32h10" stroke="#F8FAFC"/>
+    <path d="M27 32c6 0 8-12 16-12h4" stroke="#22C55E"/>
+    <path d="M27 32h20" stroke="#38BDF8"/>
+    <path d="M27 32c6 0 8 12 16 12h4" stroke="#F59E0B"/>
+  </g>
+  <circle cx="15" cy="32" r="5.5" fill="#F8FAFC"/>
+  <circle cx="48" cy="20" r="3.5" fill="#22C55E"/>
+  <circle cx="48" cy="32" r="3.5" fill="#38BDF8"/>
+  <circle cx="48" cy="44" r="3.5" fill="#F59E0B"/>
+  <text x="80" y="45" font-family="Inter, 'Segoe UI', system-ui, -apple-system, Helvetica, Arial, sans-serif" font-size="38" font-weight="700" letter-spacing="-1" fill="#F8FAFC">Relay<tspan fill="#4ADE80">Boss</tspan></text>
+</svg>

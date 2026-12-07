@@ -1,4 +1,5 @@
 import { NavLink, Navigate, Route, Routes } from "react-router";
+import logoUrl from "@/assets/icon.svg";
 import { buttonVariants } from "@/components/ui/button";
 import { Separator } from "@/components/ui/separator";
 import { AgentsPage } from "@/pages/Agents";
@@ -21,7 +22,10 @@ export function App() {
   return (
     <div className="flex min-h-svh flex-col">
       <header className="flex flex-wrap items-center gap-1 px-4 py-2">
-        <span className="mr-4 font-semibold">RelayBoss</span>
+        <span className="mr-4 flex items-center gap-2 font-semibold">
+          <img src={logoUrl} alt="" className="size-6" />
+          RelayBoss
+        </span>
         {NAV.map((n) => (
           <NavLink
             key={n.to}
