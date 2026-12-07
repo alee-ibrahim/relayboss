@@ -1,0 +1,36 @@
+# syntax=docker/dockerfile:1
+# One image: the API (with workers) serves the built admin UI from ./public.
+
+FROM node:26.14.0-alpine3.25 AS base
+# Bootstrap the package manager only; all project dependencies are installed with pnpm.
+RUN npm install --global pnpm@12.26.0 && pnpm --version
+WORKDIR /src
+COPY pnpm-lock.yaml pnpm-workspace.yaml package.json ./
+COPY apps/api/package.json apps/api/
+COPY apps/admin/package.json apps/admin/
+COPY packages/shared/package.json packages/shared/
+COPY packages/providers/package.json packages/providers/
+
+FROM base AS build
+RUN pnpm install --frozen-lockfile
+COPY . .
+RUN pnpm build
+
+FROM base AS prod-deps
+RUN pnpm install --frozen-lockfile --prod --filter @relayboss/api
+
+FROM node:26.14.0-alpine3.25
+ENV NODE_ENV=production \
+    ADMIN_STATIC_DIR=/app/apps/api/public
+WORKDIR /app
+COPY --from=prod-deps /src/node_modules ./node_modules
+COPY --from=prod-deps /src/apps/api/node_modules ./apps/api/node_modules
+COPY --from=build /src/apps/api/package.json ./apps/api/package.json
+COPY --from=build /src/apps/api/dist ./apps/api/dist
+COPY --from=build /src/apps/api/drizzle ./apps/api/drizzle
+COPY --from=build /src/apps/admin/dist ./apps/api/public
+WORKDIR /app/apps/api
+USER node
+EXPOSE 8080
+HEALTHCHECK --interval=30s --timeout=5s CMD wget -qO- http://127.0.0.1:8080/healthz || exit 1
+CMD ["node", "--enable-source-maps", "dist/index.mjs"]

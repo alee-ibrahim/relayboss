@@ -1,0 +1,174 @@
+import { META_UNDELIVERABLE_CODES, ProviderError, type SendResult } from "@relayboss/providers";
+import { renderVariant, needsSmsFallback } from "@relayboss/shared";
+import { and, eq, gt, lt } from "drizzle-orm";
+import { deliveries, messages } from "../db/schema";
+import type { Deps } from "../deps";
+import { downloadUrl, loadMedia } from "../services/attachments";
+import {
+  applyDeliveryStatus,
+  cacheLookup,
+  getVariant,
+  QUEUES,
+  toVariant,
+  triggerSmsFallback,
+  type DeliveryRow,
+} from "../services/messages";
+
+export const DELIVER_RETRY_LIMIT = 5;
+
+async function loadDelivery(deps: Pick<Deps, "db">, id: string) {
+  const [row] = await deps.db
+    .select({ d: deliveries, m: messages })
+    .from(deliveries)
+    .innerJoin(messages, eq(messages.id, deliveries.messageId))
+    .where(eq(deliveries.id, id));
+  return row ?? null;
+}
+
+async function fail(deps: Deps, d: DeliveryRow, error: string, provider?: string) {
+  await applyDeliveryStatus(deps, d, "failed", { error, provider });
+}
+
+/**
+ * Send one delivery through its channel's provider.
+ * Retryable provider errors are rethrown so pg-boss retries with backoff;
+ * the last attempt marks the delivery failed instead.
+ */
+export async function runDelivery(deps: Deps, deliveryId: string, retryCount: number): Promise<void> {
+  const row = await loadDelivery(deps, deliveryId);
+  if (!row || row.d.status !== "pending") return;
+  const { d, m } = row;
+  await deps.db.update(deliveries).set({ attempts: d.attempts + 1 }).where(eq(deliveries.id, d.id));
+
+  const variant = await getVariant(deps, m.templateKey, d.channel, m.lang);
+  if (!variant) return fail(deps, d, "template variant no longer exists");
+  const vars = m.vars as Record<string, string>;
+  const rendered = renderVariant(toVariant(variant), vars);
+  const attachmentIds = m.attachments.map((a) => a.id);
+
+  let providerName: string | undefined;
+  try {
+    let result: SendResult;
+    if (d.channel === "whatsapp") {
+      const wa = deps.providers.whatsapp;
+      if (!wa) return fail(deps, d, "no WhatsApp provider configured");
+      providerName = wa.name;
+      const phone = m.toPhone!;
+      if (m.requestedChannels === "auto") {
+        const lookup = (await wa.checkNumbers([phone]))[phone] ?? null;
+        if (lookup !== null) await cacheLookup(deps, phone, lookup, wa.name);
+        if (lookup === false) {
+          // Hand over to SMS first so the message status never flips to "failed" in between.
+          await triggerSmsFallback(deps, d);
+          await deps.db.update(deliveries).set({ reason: "not_on_whatsapp" }).where(eq(deliveries.id, d.id));
+          await applyDeliveryStatus(deps, d, "skipped", { provider: wa.name, detail: { reason: "not_on_whatsapp" } });
+          return;
+        }
+      }
+      const template =
+        wa.name === "meta" && variant.metaTemplateName
+          ? {
+              name: variant.metaTemplateName,
+              language: variant.metaLanguage ?? m.lang,
+              params: (variant.metaParams ?? []).map((k) => String(vars[k] ?? "")),
+            }
+          : undefined;
+      result = await wa.send({ to: phone, text: rendered.text, template, media: await loadMedia(deps, attachmentIds) });
+    } else if (d.channel === "sms") {
+      const sms = deps.providers.sms;
+      if (!sms) return fail(deps, d, "no SMS provider configured");
+      providerName = sms.name;
+      const wait = deps.smsLimiter.hit(sms.name, deps.config.MSGOWL_SENDS_PER_MINUTE);
+      if (wait > 0) {
+        await deps.queue.send(QUEUES.deliver, { deliveryId: d.id }, { startAfter: wait });
+        return;
+      }
+      // SMS cannot carry files: append short-lived signed download links.
+      const links = m.attachments.map((a) => `${a.filename}: ${downloadUrl(deps, a.id)}`);
+      const body = links.length ? `${rendered.text}\n${links.join("\n")}` : rendered.text;
+      result = await sms.send({ to: m.toPhone!, body });
+    } else {
+      const email = deps.providers.email;
+      if (!email) return fail(deps, d, "no email provider configured");
+      providerName = email.name;
+      result = await email.send({
+        to: m.toEmail!,
+        from: deps.config.EMAIL_FROM!,
+        replyTo: deps.config.EMAIL_REPLY_TO,
+        subject: rendered.subject ?? "",
+        text: rendered.text,
+        html: rendered.html,
+        attachments: await loadMedia(deps, attachmentIds),
+      });
+    }
+
+    const updated = await applyDeliveryStatus(deps, d, result.status, {
+      provider: providerName,
+      providerMessageId: result.providerMessageId,
+      error: result.error,
+    });
+    if (d.channel === "whatsapp" && m.smsFallback && updated.status === "sent") {
+      await deps.queue.send(
+        QUEUES.smsFallback,
+        { deliveryId: d.id },
+        { startAfter: deps.config.SMS_FALLBACK_MINUTES * 60, singletonKey: `fallback:${d.id}` },
+      );
+    }
+  } catch (err) {
+    if (err instanceof ProviderError) {
+      if (err.status === 429 && err.retryAfterSeconds) {
+        await deps.queue.send(QUEUES.deliver, { deliveryId: d.id }, { startAfter: err.retryAfterSeconds });
+        return;
+      }
+      if (err.retryable && retryCount < DELIVER_RETRY_LIMIT) throw err;
+      const undeliverable = typeof err.code === "number" && META_UNDELIVERABLE_CODES.has(err.code);
+      if (undeliverable && m.toPhone) await cacheLookup(deps, m.toPhone, false, providerName ?? "unknown");
+      return fail(deps, d, err.message, providerName);
+    }
+    if (retryCount < DELIVER_RETRY_LIMIT) throw err;
+    return fail(deps, d, (err as Error).message, providerName);
+  }
+}
+
+/** Fallback timer: WhatsApp not delivered in time -> SMS. */
+export async function runSmsFallback(deps: Deps, deliveryId: string): Promise<void> {
+  const row = await loadDelivery(deps, deliveryId);
+  if (!row || row.d.supersededBy) return;
+  if (!needsSmsFallback(row.d.status)) return;
+  await triggerSmsFallback(deps, row.d);
+}
+
+/** MsgOwl has no webhooks: poll recent SMS deliveries still marked "sent". */
+export async function pollSmsStatuses(deps: Deps, now = new Date()): Promise<number> {
+  const sms = deps.providers.sms;
+  if (!sms) return 0;
+  const rows = await deps.db
+    .select()
+    .from(deliveries)
+    .where(
+      and(
+        eq(deliveries.channel, "sms"),
+        eq(deliveries.status, "sent"),
+        eq(deliveries.provider, sms.name),
+        gt(deliveries.createdAt, new Date(now.getTime() - 3 * 86_400_000)),
+        lt(deliveries.updatedAt, new Date(now.getTime() - 45_000)),
+      ),
+    )
+    .limit(200);
+  let updated = 0;
+  for (const d of rows) {
+    if (!d.providerMessageId) continue;
+    try {
+      const s = await sms.getStatus(d.providerMessageId);
+      if (s.status !== "sent") {
+        await applyDeliveryStatus(deps, d, s.status, { error: s.error });
+        updated += 1;
+      } else {
+        await deps.db.update(deliveries).set({ updatedAt: new Date() }).where(eq(deliveries.id, d.id));
+      }
+    } catch (err) {
+      console.warn(`poll ${sms.name} ${d.providerMessageId}: ${(err as Error).message}`);
+    }
+  }
+  return updated;
+}

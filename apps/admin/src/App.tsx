@@ -1,0 +1,47 @@
+import { NavLink, Navigate, Route, Routes } from "react-router";
+import { buttonVariants } from "@/components/ui/button";
+import { Separator } from "@/components/ui/separator";
+import { AppsPage } from "@/pages/Apps";
+import { MessagesPage } from "@/pages/Messages";
+import { OptOutsPage } from "@/pages/OptOuts";
+import { TemplatesPage } from "@/pages/Templates";
+import { WhatsAppPage } from "@/pages/WhatsApp";
+
+const NAV = [
+  { to: "/messages", label: "Message log" },
+  { to: "/templates", label: "Templates" },
+  { to: "/apps", label: "Apps & keys" },
+  { to: "/opt-outs", label: "Opt-outs" },
+  { to: "/whatsapp", label: "WhatsApp" },
+];
+
+export function App() {
+  return (
+    <div className="flex min-h-svh flex-col">
+      <header className="flex flex-wrap items-center gap-1 px-4 py-2">
+        <span className="mr-4 font-semibold">RelayBoss</span>
+        {NAV.map((n) => (
+          <NavLink
+            key={n.to}
+            to={n.to}
+            className={({ isActive }) => buttonVariants({ variant: isActive ? "secondary" : "ghost", size: "sm" })}
+          >
+            {n.label}
+          </NavLink>
+        ))}
+      </header>
+      <Separator />
+      <main className="flex-1 p-4">
+        <Routes>
+          <Route path="/" element={<Navigate to="/messages" replace />} />
+          <Route path="/messages" element={<MessagesPage />} />
+          <Route path="/templates" element={<TemplatesPage />} />
+          <Route path="/apps" element={<AppsPage />} />
+          <Route path="/opt-outs" element={<OptOutsPage />} />
+          <Route path="/whatsapp" element={<WhatsAppPage />} />
+          <Route path="*" element={<Navigate to="/messages" replace />} />
+        </Routes>
+      </main>
+    </div>
+  );
+}

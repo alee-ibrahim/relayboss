@@ -1,0 +1,75 @@
+# Local development stack.
+#   docker compose up -d                          Postgres + S3 (RustFS); run the API with `pnpm dev:api`
+#   docker compose --profile whatsapp up -d       ... plus Evolution API for WhatsApp
+#   docker compose --profile app up -d --build    ... plus RelayBoss itself, built from this repo
+name: relayboss
+
+services:
+  postgres:
+    image: postgres:19.0-alpine3.24
+    environment:
+      POSTGRES_USER: relayboss
+      POSTGRES_PASSWORD: relayboss
+      POSTGRES_DB: relayboss
+    ports: ["5432:5432"]
+    volumes:
+      - postgres:/var/lib/postgresql
+      - ./docker/postgres-init.sql:/docker-entrypoint-initdb.d/10-init.sql:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U relayboss"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  # Any S3-compatible store works (Ceph RGW, MinIO, Garage, AWS S3...). RustFS is used here for local dev.
+  s3:
+    image: rustfs/rustfs:1.0.7
+    environment:
+      RUSTFS_ACCESS_KEY: relayboss
+      RUSTFS_SECRET_KEY: relayboss-secret
+    ports: ["9000:9000", "9001:9001"]
+    volumes:
+      - s3:/data
+
+  evolution:
+    profiles: [whatsapp, app]
+    image: evoapicloud/evolution-api:v2.3.8
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      SERVER_URL: http://localhost:8081
+      AUTHENTICATION_API_KEY: ${EVOLUTION_API_KEY:-change-me-evolution-key}
+      DATABASE_ENABLED: "true"
+      DATABASE_PROVIDER: postgresql
+      DATABASE_CONNECTION_URI: postgresql://relayboss:relayboss@postgres:5432/evolution?schema=public
+      CACHE_REDIS_ENABLED: "false"
+      CACHE_LOCAL_ENABLED: "true"
+      WEBHOOK_GLOBAL_ENABLED: "true"
+      # host.docker.internal reaches `pnpm dev:api` on the host; use http://relayboss:8080 with the app profile.
+      WEBHOOK_GLOBAL_URL: ${EVOLUTION_WEBHOOK_URL:-http://host.docker.internal:8080/webhooks/evolution?token=change-me-webhook-token}
+      WEBHOOK_EVENTS_MESSAGES_UPDATE: "true"
+    extra_hosts: ["host.docker.internal:host-gateway"]
+    ports: ["8081:8080"]
+    volumes:
+      - evolution:/evolution/instances
+
+  relayboss:
+    profiles: [app]
+    build: .
+    depends_on:
+      postgres:
+        condition: service_healthy
+      s3:
+        condition: service_started
+    env_file: .env
+    environment:
+      DATABASE_URL: postgres://relayboss:relayboss@postgres:5432/relayboss
+      S3_ENDPOINT: http://s3:9000
+      EVOLUTION_BASE_URL: http://evolution:8080
+    ports: ["8080:8080"]
+
+volumes:
+  postgres:
+  s3:
+  evolution:

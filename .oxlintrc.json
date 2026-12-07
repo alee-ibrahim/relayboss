@@ -1,0 +1,14 @@
+{
+  "$schema": "./node_modules/oxlint/configuration_schema.json",
+  "plugins": ["typescript", "unicorn", "react", "import", "vitest"],
+  "categories": {
+    "correctness": "error",
+    "suspicious": "off"
+  },
+  "rules": {
+    "no-console": "off",
+    "react/react-in-jsx-scope": "off",
+    "unicorn/no-array-sort": "off"
+  },
+  "ignorePatterns": ["**/dist/**", "**/node_modules/**", "apps/api/drizzle/**", "apps/admin/src/components/ui/**"]
+}
