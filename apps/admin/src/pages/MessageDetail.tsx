@@ -1,0 +1,362 @@
+import { useMutation, useQuery } from "@tanstack/react-query";
+import { ChevronDown, Download } from "lucide-react";
+import type { ReactNode } from "react";
+import { Link, useParams } from "react-router";
+import { CHANNEL_LABEL, StatusBadge } from "@/components/status-badge";
+import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
+import { Badge } from "@/components/ui/badge";
+import { Button, buttonVariants } from "@/components/ui/button";
+import { Card, CardAction, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
+import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible";
+import { Separator } from "@/components/ui/separator";
+import { Skeleton } from "@/components/ui/skeleton";
+import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
+import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import { api, downloadAttachment, unwrap, type DeliveryDetail, type MessageDetail } from "@/lib/api";
+import { fmtBytes, fmtDuration, fmtTime, secondsBetween } from "@/lib/format";
+
+type Event = MessageDetail["events"][number];
+
+/** One line describing a status-history event. */
+function describeEvent(e: Event): string {
+  const d = (e.detail ?? {}) as Record<string, unknown>;
+  if (d.fallback_for) return "SMS fallback triggered";
+  if (d.fallback === "sms") return "Handed over to SMS";
+  const parts = [
+    typeof d.reason === "string" ? d.reason.replaceAll("_", " ") : null,
+    typeof d.error === "string" ? d.error : null,
+    d.source === "webhook" ? "provider callback" : null,
+  ].filter(Boolean);
+  return parts.join(" · ");
+}
+
+function Field({ label, children }: { label: string; children: ReactNode }) {
+  return (
+    <div className="flex flex-col gap-0.5">
+      <span className="text-xs text-muted-foreground">{label}</span>
+      <span className="break-all">{children ?? "-"}</span>
+    </div>
+  );
+}
+
+function Json({ value }: { value: unknown }) {
+  return <pre className="max-h-96 overflow-auto rounded-lg bg-muted p-3 text-xs">{JSON.stringify(value, null, 2)}</pre>;
+}
+
+function JsonPanel({ title, value }: { title: string; value: unknown }) {
+  return (
+    <Collapsible>
+      <CollapsibleTrigger render={<Button variant="ghost" size="sm" />}>
+        <ChevronDown />
+        {title}
+      </CollapsibleTrigger>
+      <CollapsibleContent>
+        <Json value={value} />
+      </CollapsibleContent>
+    </Collapsible>
+  );
+}
+
+/** The body as sent. Thaana runs right to left and is set a little larger, like the email template does. */
+function Body({ text, lang }: { text: string; lang: string }) {
+  const dv = lang === "dv";
+  return (
+    <div
+      dir={dv ? "rtl" : "auto"}
+      lang={lang}
+      className={`rounded-lg bg-muted p-4 leading-relaxed whitespace-pre-wrap ${dv ? "text-lg" : "text-sm"}`}
+    >
+      {text}
+    </div>
+  );
+}
+
+function SentContentView({ d, lang }: { d: DeliveryDetail; lang: string }) {
+  const c = d.content;
+  if (!c) {
+    return (
+      <p className="text-sm text-muted-foreground">
+        {d.status === "pending" || d.status === "skipped" || d.status === "cancelled"
+          ? "Nothing was sent on this channel."
+          : "No copy of the content was recorded (sent before content capture was added)."}
+      </p>
+    );
+  }
+  return (
+    <div className="flex flex-col gap-3">
+      <div className="grid gap-3 text-sm sm:grid-cols-2 lg:grid-cols-4">
+        <Field label="From">{c.from_name ? `${c.from_name} <${c.from}>` : (c.from ?? "default")}</Field>
+        <Field label="To">{c.to}</Field>
+        {d.channel === "email" && <Field label="Reply-To">{c.reply_to}</Field>}
+        {d.channel === "email" && <Field label="Subject">{c.subject}</Field>}
+      </div>
+      {c.redacted ? (
+        <Alert>
+          <AlertTitle>Content not kept</AlertTitle>
+          <AlertDescription>
+            The body was redacted (MESSAGE_CONTENT_REDACT or past MESSAGE_CONTENT_RETENTION_DAYS). Recipients, senders and
+            statuses are kept.
+          </AlertDescription>
+        </Alert>
+      ) : d.channel === "email" && c.html ? (
+        <Tabs defaultValue="html">
+          <TabsList>
+            <TabsTrigger value="html">HTML</TabsTrigger>
+            <TabsTrigger value="text">Plain text</TabsTrigger>
+          </TabsList>
+          <TabsContent value="html">
+            {/* Empty sandbox: no scripts, forms, plugins or same-origin access for the email's HTML. */}
+            <iframe
+              title={`Email to ${c.to}`}
+              sandbox=""
+              referrerPolicy="no-referrer"
+              srcDoc={c.html}
+              className="h-[32rem] w-full rounded-lg border bg-white"
+            />
+          </TabsContent>
+          <TabsContent value="text">{c.text && <Body text={c.text} lang={lang} />}</TabsContent>
+        </Tabs>
+      ) : (
+        <>
+          {c.text && <Body text={c.text} lang={lang} />}
+          {c.whatsapp_template && (
+            <div className="text-sm text-muted-foreground">
+              Sent as approved template <code>{c.whatsapp_template.name}</code> ({c.whatsapp_template.language}) with
+              parameters: {c.whatsapp_template.params.map((p) => JSON.stringify(p)).join(", ") || "none"}
+            </div>
+          )}
+        </>
+      )}
+    </div>
+  );
+}
+
+function DeliveryCard({ d, all }: { d: DeliveryDetail; all: DeliveryDetail[] }) {
+  const replaced = d.superseded_by ? all.find((x) => x.id === d.superseded_by) : null;
+  return (
+    <Card size="sm">
+      <CardHeader>
+        <CardTitle>{CHANNEL_LABEL[d.channel] ?? d.channel}</CardTitle>
+        <CardDescription>{d.provider ?? "no provider yet"}</CardDescription>
+        <CardAction>
+          <StatusBadge status={d.display_status} />
+        </CardAction>
+      </CardHeader>
+      <CardContent className="grid grid-cols-2 gap-3 text-sm">
+        <Field label="Sent">{fmtTime(d.sent_at)}</Field>
+        <Field label="Delivered">{fmtTime(d.delivered_at)}</Field>
+        <Field label="Time to deliver">{fmtDuration(secondsBetween(d.created_at, d.delivered_at))}</Field>
+        <Field label="Attempts">{d.attempts}</Field>
+        <div className="col-span-2">
+          <Field label="Provider message id">
+            <code>{d.provider_message_id ?? "-"}</code>
+          </Field>
+        </div>
+        {(d.reason || d.error) && (
+          <div className="col-span-2">
+            <Field label={d.error ? "Error" : "Reason"}>{d.error ?? d.reason?.replaceAll("_", " ")}</Field>
+          </div>
+        )}
+        {replaced && (
+          <div className="col-span-2 text-muted-foreground">
+            SMS fallback took over ({replaced.display_status}).
+          </div>
+        )}
+        {d.fallback_for && <div className="col-span-2 text-muted-foreground">Fallback for the WhatsApp delivery.</div>}
+      </CardContent>
+    </Card>
+  );
+}
+
+/** Everything about one message: deliveries, the content as sent, the status timeline and request metadata. */
+export function MessageDetailPage() {
+  const { id = "" } = useParams();
+  const detail = useQuery({
+    queryKey: ["message", id],
+    queryFn: async () => unwrap(await api.messages[":id"].$get({ param: { id } })),
+    refetchInterval: (q) => (q.state.data && ["queued", "sending"].includes(q.state.data.status) ? 10_000 : false),
+  });
+  const download = useMutation({
+    mutationFn: async (a: { id: string; filename: string }) => downloadAttachment(id, a),
+  });
+  const m = detail.data;
+
+  if (detail.error) {
+    return (
+      <Alert variant="destructive">
+        <AlertDescription>{detail.error.message}</AlertDescription>
+      </Alert>
+    );
+  }
+  if (!m) return <Skeleton className="h-64 w-full" />;
+
+  const sent = m.deliveries.filter((d) => d.status !== "skipped" && d.status !== "cancelled");
+
+  return (
+    <div className="flex flex-col gap-6">
+      <div className="flex flex-wrap items-start justify-between gap-4">
+        <div className="flex flex-col gap-1">
+          <Link to="/messages" className="text-sm text-muted-foreground">
+            ← Messages
+          </Link>
+          <h1 className="flex items-center gap-2 text-xl font-semibold">
+            {m.template}
+            <Badge variant="outline">{m.lang}</Badge>
+            <StatusBadge status={m.status} />
+          </h1>
+          <p className="text-sm text-muted-foreground">
+            <code>{m.id}</code> · {fmtTime(m.created_at)}
+          </p>
+        </div>
+      </div>
+
+      <Card>
+        <CardContent className="grid gap-4 text-sm sm:grid-cols-2 lg:grid-cols-4">
+          <Field label="To (email)">{m.to_email}</Field>
+          <Field label="To (phone)">{m.to_phone}</Field>
+          <Field label="App">{m.app}</Field>
+          <Field label="Channels requested">
+            {m.requested_channels === "auto" ? `auto${m.sms_fallback ? " (SMS fallback on)" : ""}` : m.requested_channels.join(", ")}
+          </Field>
+          <Field label="Idempotency key">{m.idempotency_key}</Field>
+          <Field label="Sent with">
+            {m.api_key
+              ? `API key ${m.api_key.name} (${m.api_key.prefix}…)`
+              : m.admin_token
+                ? `MCP, admin token ${m.admin_token.name} (${m.admin_token.prefix}…)`
+                : "not recorded"}
+          </Field>
+          <Field label="Senders">
+            {[m.senders.email?.address, m.senders.sms, m.senders.whatsapp].filter(Boolean).join(", ") || "global defaults"}
+          </Field>
+          <Field label="Last update">{fmtTime(m.updated_at)}</Field>
+        </CardContent>
+      </Card>
+
+      <section className="flex flex-col gap-3">
+        <h2 className="font-medium">Deliveries</h2>
+        <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-3">
+          {m.deliveries.map((d) => (
+            <DeliveryCard key={d.id} d={d} all={m.deliveries} />
+          ))}
+        </div>
+      </section>
+
+      {sent.length > 0 && (
+        <section className="flex flex-col gap-3">
+          <h2 className="font-medium">Content as sent</h2>
+          <Tabs defaultValue={sent[0]!.id}>
+            <TabsList>
+              {sent.map((d) => (
+                <TabsTrigger key={d.id} value={d.id}>
+                  {CHANNEL_LABEL[d.channel] ?? d.channel}
+                  {d.fallback_for ? " (fallback)" : ""}
+                </TabsTrigger>
+              ))}
+            </TabsList>
+            {sent.map((d) => (
+              <TabsContent key={d.id} value={d.id}>
+                <SentContentView d={d} lang={m.lang} />
+              </TabsContent>
+            ))}
+          </Tabs>
+        </section>
+      )}
+
+      <section className="flex flex-col gap-3">
+        <h2 className="font-medium">Timeline</h2>
+        <Table>
+          <TableHeader>
+            <TableRow>
+              <TableHead>Time</TableHead>
+              <TableHead>Channel</TableHead>
+              <TableHead>Status</TableHead>
+              <TableHead>Detail</TableHead>
+            </TableRow>
+          </TableHeader>
+          <TableBody>
+            {m.events.map((e) => (
+              <TableRow key={e.id}>
+                <TableCell>{fmtTime(e.at)}</TableCell>
+                <TableCell>{e.channel ? (CHANNEL_LABEL[e.channel] ?? e.channel) : "-"}</TableCell>
+                <TableCell>
+                  <StatusBadge status={e.status === "pending" ? "queued" : e.status} />
+                </TableCell>
+                <TableCell className="whitespace-normal">{describeEvent(e) || "-"}</TableCell>
+              </TableRow>
+            ))}
+          </TableBody>
+        </Table>
+      </section>
+
+      {m.attachments.length > 0 && (
+        <section className="flex flex-col gap-3">
+          <h2 className="font-medium">Attachments</h2>
+          <Table>
+            <TableHeader>
+              <TableRow>
+                <TableHead>File</TableHead>
+                <TableHead>Type</TableHead>
+                <TableHead>Size</TableHead>
+                <TableHead>SHA-256</TableHead>
+                <TableHead />
+              </TableRow>
+            </TableHeader>
+            <TableBody>
+              {m.attachments.map((a) => (
+                <TableRow key={a.id}>
+                  <TableCell>{a.filename}</TableCell>
+                  <TableCell>{a.content_type}</TableCell>
+                  <TableCell>{fmtBytes(a.size)}</TableCell>
+                  <TableCell className="font-mono">{a.sha256.slice(0, 16)}…</TableCell>
+                  <TableCell className="text-right">
+                    {a.available ? (
+                      <Button variant="outline" size="sm" disabled={download.isPending} onClick={() => download.mutate(a)}>
+                        <Download />
+                        Download
+                      </Button>
+                    ) : (
+                      <span className="text-muted-foreground">Deleted (retention)</span>
+                    )}
+                  </TableCell>
+                </TableRow>
+              ))}
+            </TableBody>
+          </Table>
+          {download.error && (
+            <Alert variant="destructive">
+              <AlertDescription>{download.error.message}</AlertDescription>
+            </Alert>
+          )}
+        </section>
+      )}
+
+      <Separator />
+
+      <section className="flex flex-col gap-1">
+        <h2 className="font-medium">Raw data</h2>
+        {m.redacted ? (
+          <p className="text-sm text-muted-foreground">Vars were redacted.</p>
+        ) : (
+          <JsonPanel title="Vars" value={m.vars} />
+        )}
+        <JsonPanel
+          title="Provider ids and responses"
+          value={m.deliveries.map((d) => ({
+            delivery: d.id,
+            channel: d.channel,
+            provider: d.provider,
+            provider_message_id: d.provider_message_id,
+            response: d.provider_response,
+          }))}
+        />
+        <JsonPanel title="Status history" value={m.events} />
+        <JsonPanel title="Senders" value={m.senders} />
+      </section>
+
+      <Link to={`/messages?q=${encodeURIComponent(m.to_email ?? m.to_phone ?? "")}`} className={buttonVariants({ variant: "outline", size: "sm" }) + " self-start"}>
+        Other messages to this recipient
+      </Link>
+    </div>
+  );
+}

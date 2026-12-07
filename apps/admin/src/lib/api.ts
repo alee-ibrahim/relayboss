@@ -41,6 +41,22 @@ export async function unwrap<R extends JsonResponse>(res: R): Promise<SuccessBod
 export type MessageList = InferResponseType<typeof api.messages.$get, 200>;
 export type MessageItem = MessageList["items"][number];
 export type MessageDetail = InferResponseType<(typeof api.messages)[":id"]["$get"], 200>;
+export type DeliveryDetail = MessageDetail["deliveries"][number];
+export type Volume = InferResponseType<typeof api.analytics.volume.$get, 200>;
+export type ChannelStats = InferResponseType<typeof api.analytics.channels.$get, 200>;
+export type Breakdown = InferResponseType<typeof api.analytics.breakdown.$get, 200>;
+
+/** Download an attachment of a logged message with the admin's credentials. */
+export async function downloadAttachment(messageId: string, attachment: { id: string; filename: string }) {
+  const res = await api.messages[":id"].attachments[":attachmentId"].$get({ param: { id: messageId, attachmentId: attachment.id } });
+  if (!res.ok) await unwrap(res);
+  const url = URL.createObjectURL(await res.blob());
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = attachment.filename;
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(url), 10_000);
+}
 export type TemplateList = InferResponseType<typeof api.templates.$get, 200>;
 export type TemplateItem = TemplateList["items"][number];
 export type AppList = InferResponseType<typeof api.apps.$get, 200>;

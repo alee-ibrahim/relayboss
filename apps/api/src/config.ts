@@ -21,6 +21,10 @@ const schema = z.object({
   SMS_MAX_SEGMENTS: z.coerce.number().int().positive().default(3),
   DOWNLOAD_LINK_DAYS: z.coerce.number().int().positive().default(7),
   ATTACHMENT_RETENTION_DAYS: z.coerce.number().int().positive().default(30),
+  /** Days the admin message log keeps vars and sent bodies (email HTML, SMS/WhatsApp text); metadata stays. */
+  MESSAGE_CONTENT_RETENTION_DAYS: z.coerce.number().int().positive().default(90),
+  /** Never store sent bodies, and hide vars in the admin views (recipients, senders and statuses are still logged). */
+  MESSAGE_CONTENT_REDACT: bool.default(false),
   ATTACHMENT_MAX_BYTES: z.coerce.number().int().positive().default(25 * 1024 * 1024),
   /** Comma-separated hostnames attachments may be fetched from by URL. Empty = URL fetch disabled. */
   ATTACHMENT_URL_ALLOWED_HOSTS: z.string().default(""),
