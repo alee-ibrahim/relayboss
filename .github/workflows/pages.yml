@@ -1,0 +1,66 @@
+# API docs on GitHub Pages: the OpenAPI document, a static Scalar API reference and the rendered error catalogue
+# (docs/errors.md), whose anchors are what every problem+json `type` URL points at.
+# Pull requests only build the site; main deploys it.
+name: Pages
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "apps/api/**"
+      - "packages/**"
+      - "docs/**"
+      - "pnpm-lock.yaml"
+      - ".github/workflows/pages.yml"
+  pull_request:
+    paths:
+      - "apps/api/**"
+      - "packages/**"
+      - "docs/**"
+      - "pnpm-lock.yaml"
+      - ".github/workflows/pages.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: pages-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  build:
+    # Public personal repository: self-hosted runner pools are not available, so GitHub-hosted runners are used.
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: jdx/mise-action@v5
+      - run: pnpm install --frozen-lockfile
+      - name: Build the docs site
+        run: pnpm --filter @relayboss/api docs:site "$GITHUB_WORKSPACE/site"
+      - name: Check the site
+        run: |
+          test -s site/index.html && test -s site/errors.html
+          node -e "const d = JSON.parse(require('node:fs').readFileSync('site/openapi.json', 'utf8')); if (!Object.keys(d.paths).length) process.exit(1)"
+          grep -q 'id="validation_failed"' site/errors.html
+      - uses: actions/upload-pages-artifact@v5
+        with:
+          path: site
+
+  deploy:
+    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@v5

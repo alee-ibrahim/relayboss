@@ -7,7 +7,7 @@ import { createApp, toApiError } from "../src/app";
 import type { Db } from "../src/db/client";
 import { buildWebhookEvent, webhookHeaders } from "../src/jobs/notify";
 import { alertOperators, resetAlerts } from "../src/lib/alerts";
-import { API_ERRORS, ApiError, validationError } from "../src/lib/errors";
+import { API_ERRORS, ApiError, ERROR_DOCS_URL, validationError } from "../src/lib/errors";
 import { RateLimiter } from "../src/lib/rate-limit";
 import { pickRequestId } from "../src/lib/request-id";
 import { buildMessageView } from "../src/services/message-view";
@@ -110,7 +110,7 @@ describe("problem details", () => {
   it("serializes an ApiError as RFC 9457 with code, hint and request id", () => {
     const p = new ApiError(422, "missing_variables", "The sms template needs: gate.", { missing: ["gate"] }).toProblem("req_1");
     expect(p).toEqual({
-      type: "https://github.com/alee-ibrahim/relayboss/blob/main/docs/errors.md#missing_variables",
+      type: `${ERROR_DOCS_URL}#missing_variables`,
       title: "Template variables missing",
       status: 422,
       code: "missing_variables",

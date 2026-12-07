@@ -3,7 +3,7 @@ import { describe, expect, it } from "vitest";
 import { RelayBoss, RelayBossError, verifyWebhook, WebhookVerificationError } from "../src/index";
 
 const problem = {
-  type: "https://github.com/alee-ibrahim/relayboss/blob/main/docs/errors.md#rate_limited",
+  type: "https://alee-ibrahim.github.io/relayboss/errors.html#rate_limited",
   title: "Rate limit exceeded",
   status: 429,
   code: "rate_limited",
