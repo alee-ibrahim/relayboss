@@ -1,5 +1,5 @@
 import { deliveryError, type DeliveryError } from "./errors";
-import { ProviderError, requestJson, trimSlash, type ErrorDescription } from "./http";
+import { malformedResponse, ProviderError, requestJson, trimSlash, type ErrorDescription } from "./http";
 import type { FetchLike, ProviderStatus, SendResult, SmsMessage, SmsProvider, SmsSenderId, StatusUpdate } from "./types";
 
 export interface MsgOwlConfig {
@@ -132,14 +132,12 @@ export class MsgOwlProvider implements SmsProvider {
       },
       describeMsgOwlError,
     );
-    // A 2xx without an id has been seen with only a `message`: treat its text like an error body.
+    // A 2xx without an id has been seen with only a `message`: treat its text like an error body. Either way it is
+    // a malformed response, not an outage, and never retryable (the SMS may have gone out; a retry could double-send).
     if (res?.id === undefined || res?.id === null || res.id === "") {
       const info = describeMsgOwlError(res ?? null, 422);
-      throw new ProviderError(this.name, info.message ?? "response has no message id", {
-        kind: info.message ? info.kind : "unknown_provider_error",
-        reason: info.reason,
-        body: res,
-      });
+      if (!info.message) throw malformedResponse(this.name, "response has no message id", res);
+      throw new ProviderError(this.name, info.message, { kind: info.kind, reason: info.reason, retryable: false, body: res });
     }
     return { providerMessageId: String(res.id), status: "sent" };
   }

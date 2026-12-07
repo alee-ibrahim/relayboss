@@ -1,5 +1,5 @@
 import { deliveryError } from "./errors";
-import { ProviderError, requestJson, toBase64, trimSlash, type ErrorDescription } from "./http";
+import { malformedResponse, requestJson, toBase64, trimSlash, type ErrorDescription } from "./http";
 import type {
   ConnectionStatus,
   FetchLike,
@@ -119,7 +119,7 @@ export class EvolutionProvider implements WhatsAppProvider {
       last = await this.post<EvolutionSendResponse>("/message/sendText", { number: message.to, text: message.text }, instance);
     }
     const id = last?.key?.id;
-    if (!id) throw new ProviderError(this.name, "response has no message id", { body: last });
+    if (!id) throw malformedResponse(this.name, "response has no message id", last);
     return { providerMessageId: id, status: "sent" };
   }
 

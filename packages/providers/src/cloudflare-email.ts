@@ -1,5 +1,5 @@
 import { deliveryError, type DeliveryErrorCode } from "./errors";
-import { ProviderError, requestJson, toBase64, type ErrorDescription } from "./http";
+import { malformedResponse, ProviderError, requestJson, toBase64, type ErrorDescription } from "./http";
 import type { EmailMessage, EmailProvider, FetchLike, SendResult } from "./types";
 
 export interface CloudflareEmailConfig {
@@ -114,6 +114,8 @@ export class CloudflareEmailProvider implements EmailProvider {
       describeCloudflareError,
     );
     const r = res.result;
+    // success without a message id is a malformed response: the email may have gone out, so never retry it.
+    if (res.success && !r?.message_id) throw malformedResponse(this.name, "response has no message id", res);
     if (!res.success || !r?.message_id) {
       const info = describeCloudflareError(res, 200);
       throw new ProviderError(this.name, info.message ?? "send failed", {

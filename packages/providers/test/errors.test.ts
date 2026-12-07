@@ -63,9 +63,22 @@ describe("MsgOwl error mapping", () => {
     const m = mockFetch({ status: 200, body: { message: "Insufficient balance" } });
     const p = new MsgOwlProvider({ accessKey: "k", senderId: "Example", baseUrl: "https://msgowl.test", fetch: m.fetch });
     const err = await sendFailure(() => p.send({ to: "9607111111", body: "x" }));
-    expect(err.error.code).toBe("provider_balance_low");
-    const empty = new MsgOwlProvider({ accessKey: "k", senderId: "Example", baseUrl: "https://msgowl.test", fetch: mockFetch({ status: 204 }).fetch });
-    expect((await sendFailure(() => empty.send({ to: "1", body: "x" }))).error.code).toBe("unknown_provider_error");
+    expect(err.error).toMatchObject({ code: "provider_balance_low", retryable: false });
+    // Malformed 2xx: not an outage, and never retryable (a retry could send the SMS twice).
+    for (const reply of [{ status: 204 }, { status: 200, body: {} }, { status: 200, body: { id: "" } }]) {
+      const empty = new MsgOwlProvider({ accessKey: "k", senderId: "Example", baseUrl: "https://msgowl.test", fetch: mockFetch(reply).fetch });
+      expect((await sendFailure(() => empty.send({ to: "1", body: "x" }))).error).toMatchObject({
+        code: "unknown_provider_error",
+        retryable: false,
+      });
+    }
+  });
+
+  it("other providers treat a 2xx without an id as a non-retryable error", async () => {
+    const meta = new MetaProvider({ accessToken: "t", phoneNumberId: "1", apiVersion: "v25.0", graphUrl: "https://graph.test", fetch: mockFetch({ body: { messages: [] } }).fetch });
+    expect((await sendFailure(() => meta.send({ to: "9607111111", text: "x" }))).error).toMatchObject({ code: "unknown_provider_error", retryable: false });
+    const evo = new EvolutionProvider({ baseUrl: "http://evolution.test", apiKey: "k", instance: "main", fetch: mockFetch({ body: { key: {} } }).fetch });
+    expect((await sendFailure(() => evo.send({ to: "9607111111", text: "x" }))).error).toMatchObject({ code: "unknown_provider_error", retryable: false });
   });
 
   it("network errors are retryable", async () => {

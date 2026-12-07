@@ -1,6 +1,6 @@
 import { createHmac, timingSafeEqual } from "node:crypto";
 import { classifyHttpStatus, deliveryError, type DeliveryError, type DeliveryErrorCode } from "./errors";
-import { ProviderError, requestJson, type ErrorDescription } from "./http";
+import { malformedResponse, requestJson, type ErrorDescription } from "./http";
 import type {
   ConnectionStatus,
   FetchLike,
@@ -122,7 +122,7 @@ export class MetaProvider implements WhatsAppProvider {
       describeMetaError,
     );
     const id = res.messages?.[0]?.id;
-    if (!id) throw new ProviderError(this.name, "response has no message id", { body: res });
+    if (!id) throw malformedResponse(this.name, "response has no message id", res);
     return id;
   }
 
@@ -139,7 +139,7 @@ export class MetaProvider implements WhatsAppProvider {
       { method: "POST", headers: this.auth, body: form },
       describeMetaError,
     );
-    if (!res.id) throw new ProviderError(this.name, "media upload returned no id", { body: res });
+    if (!res.id) throw malformedResponse(this.name, "media upload returned no id", res, "Meta accepted the media upload but returned no media id.");
     return res.id;
   }
 

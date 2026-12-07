@@ -48,6 +48,19 @@ export class ProviderError extends Error {
   }
 }
 
+/**
+ * A 2xx response that lacks what it should carry (usually the message id). The request reached the provider and
+ * may have been sent, so this is never an outage and never retryable: a retry could deliver the message twice.
+ */
+export function malformedResponse(provider: string, message: string, body: unknown, reason?: string): ProviderError {
+  return new ProviderError(provider, message, {
+    kind: "unknown_provider_error",
+    retryable: false,
+    reason: reason ?? "The provider accepted the request but its response had no message id; RelayBoss does not retry, to avoid sending twice.",
+    body,
+  });
+}
+
 export function parseRetryAfter(header: string | null, bodyValue?: unknown): number | undefined {
   if (typeof bodyValue === "number" && Number.isFinite(bodyValue)) return bodyValue;
   if (!header) return undefined;
