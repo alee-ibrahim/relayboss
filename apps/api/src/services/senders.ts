@@ -19,6 +19,12 @@ export function emailAddressOf(value: string | undefined | null): string | null 
   return /^[^\s@<>]+@[^\s@<>]+\.[^\s@<>]+$/.test(address) ? address : null;
 }
 
+/** Display name of "Name <addr@example.com>" (quotes removed), or undefined. */
+export function emailNameOf(value: string | undefined | null): string | undefined {
+  const m = value?.match(/^\s*"?([^"<]*?)"?\s*<[^>]+>\s*$/);
+  return m?.[1]?.trim() || undefined;
+}
+
 export function domainOf(address: string): string {
   return address.slice(address.lastIndexOf("@") + 1).toLowerCase();
 }

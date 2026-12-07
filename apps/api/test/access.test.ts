@@ -5,7 +5,7 @@ import { generateAdminToken, sha256Hex } from "../src/lib/crypto";
 import { ApiError } from "../src/lib/errors";
 import { adminScopeFor, assertScope, hasScope } from "../src/lib/scopes";
 import { callTool, mcpTools, toolsFor } from "../src/mcp/server";
-import { allowedEmailDomains, emailAddressOf, normaliseSender, resolveSenders, type ResolveSendersInput } from "../src/services/senders";
+import { allowedEmailDomains, emailAddressOf, emailNameOf, normaliseSender, resolveSenders, type ResolveSendersInput } from "../src/services/senders";
 import { testDeps } from "../src/test-deps";
 
 /** A chainable stand-in for Drizzle: every select resolves to the next queued result. */
@@ -119,6 +119,9 @@ describe("sender resolution", () => {
     expect(allowedEmailDomains({ EMAIL_ALLOWED_DOMAINS: "", EMAIL_FROM: "RelayBoss <noreply@mail.example.com>" })).toEqual(["mail.example.com"]);
     expect(allowedEmailDomains({ EMAIL_ALLOWED_DOMAINS: "", EMAIL_FROM: undefined })).toEqual([]);
     expect(emailAddressOf("Name <a@example.com>")).toBe("a@example.com");
+    expect(emailNameOf("Majlis <noreply@example.com>")).toBe("Majlis");
+    expect(emailNameOf('"Example HR" <hr@example.com>')).toBe("Example HR");
+    expect(emailNameOf("noreply@example.com")).toBeUndefined();
   });
 });
 
