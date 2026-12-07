@@ -1,7 +1,13 @@
 import type { z } from "zod";
 
-/** Where the error catalogue lives; every problem `type` links to its section. */
-export const ERROR_DOCS_URL = "https://github.com/alee-ibrahim/relayboss/blob/main/docs/errors.md";
+/** The published error catalogue (docs/errors.md rendered on GitHub Pages). */
+export const DEFAULT_ERROR_DOCS_URL = "https://alee-ibrahim.github.io/relayboss/errors.html";
+
+/**
+ * Where the error catalogue lives; every problem `type` links to its section (`<url>#<code>`).
+ * Set ERROR_DOCS_URL to point at your own copy (e.g. an internal docs site or a fork's Pages).
+ */
+export const ERROR_DOCS_URL = (process.env.ERROR_DOCS_URL?.trim() || DEFAULT_ERROR_DOCS_URL).replace(/#.*$/, "");
 
 export type ApiErrorStatus = 400 | 401 | 403 | 404 | 409 | 410 | 413 | 415 | 422 | 429 | 500 | 502 | 503;
 

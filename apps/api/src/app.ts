@@ -1,4 +1,4 @@
-import { swaggerUI } from "@hono/swagger-ui";
+import { Scalar } from "@scalar/hono-api-reference";
 import * as Sentry from "@sentry/node";
 import { OpenAPIHono } from "@hono/zod-openapi";
 import { serveStatic } from "@hono/node-server/serve-static";
@@ -7,6 +7,7 @@ import { secureHeaders } from "hono/secure-headers";
 import { existsSync } from "node:fs";
 import { adminRoutes } from "./admin/routes";
 import type { Deps } from "./deps";
+import { API_REFERENCE_CONFIG } from "./lib/api-reference";
 import { ApiError, problemResponse, type ApiErrorCode } from "./lib/errors";
 import { requestId } from "./lib/request-id";
 import { mcpHandler } from "./mcp/server";
@@ -83,7 +84,8 @@ export function createApp(deps: Deps) {
   app.route("/", publicRoutes(deps));
 
   app.doc31("/openapi.json", OPENAPI_INFO);
-  app.get("/docs", swaggerUI({ url: "/openapi.json" }));
+  // API reference (Scalar) with code samples for every operation.
+  app.get("/docs", Scalar({ ...API_REFERENCE_CONFIG, url: "/openapi.json" }));
 
   // Public settings the admin UI needs before sign-in.
   app.get("/admin/config", (c) =>

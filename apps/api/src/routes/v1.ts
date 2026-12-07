@@ -5,7 +5,7 @@ import type { MiddlewareHandler } from "hono";
 import { bodyLimit } from "hono/body-limit";
 import type { Deps } from "../deps";
 import { appAuth, requireApiScope, type AppEnv } from "../lib/auth";
-import { ApiError, validationError } from "../lib/errors";
+import { ApiError, ERROR_DOCS_URL, validationError } from "../lib/errors";
 import { fetchAttachment, parseAllowedHosts, UrlFetchError } from "../lib/fetch-url";
 import { problemResponse } from "../lib/problem-schema";
 import { zodHook } from "../lib/validate";
@@ -600,7 +600,7 @@ export const OPENAPI_INFO = {
     description:
       "Send WhatsApp, SMS and email notifications through one API.\n\n" +
       "Every error is `application/problem+json` (RFC 9457) with a stable `code`, a `hint` and the `request_id`; " +
-      "the catalogue is in [docs/errors.md](https://github.com/alee-ibrahim/relayboss/blob/main/docs/errors.md). " +
+      `see the [error catalogue](${ERROR_DOCS_URL}). ` +
       "Every response carries `X-Request-Id`; authenticated responses carry `RateLimit-*` headers.",
     license: { name: "Apache-2.0", identifier: "Apache-2.0" },
   },

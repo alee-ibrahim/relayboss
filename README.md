@@ -8,14 +8,16 @@
 **One API for WhatsApp, SMS and email notifications — self-hosted, with automatic fallback.**
 
 [![CI](https://img.shields.io/github/actions/workflow/status/alee-ibrahim/relayboss/ci.yml?branch=main&label=CI&logo=github)](https://github.com/alee-ibrahim/relayboss/actions/workflows/ci.yml)
+[![API docs](https://img.shields.io/badge/API_docs-Scalar-1A1A1A?logo=readthedocs&logoColor=white)](https://alee-ibrahim.github.io/relayboss/)
 [![Release](https://img.shields.io/github/v/release/alee-ibrahim/relayboss?sort=semver)](https://github.com/alee-ibrahim/relayboss/releases/latest)
 [![Container](https://img.shields.io/badge/ghcr.io-alee--ibrahim%2Frelayboss-2496ED?logo=docker&logoColor=white)](https://github.com/alee-ibrahim/relayboss/pkgs/container/relayboss)
 [![License](https://img.shields.io/badge/license-Apache--2.0-blue)](LICENSE)
 [![TypeScript](https://img.shields.io/badge/TypeScript-strict-3178C6?logo=typescript&logoColor=white)](tsconfig.base.json)
 [![PRs welcome](https://img.shields.io/badge/PRs-welcome-brightgreen)](CONTRIBUTING.md)
 
-[Quick start](#quick-start) · [API](#api-examples) · [Configuration](#configuration) · [Providers](#providers) ·
-[AI agents](#ai-agents-admin-tokens-and-mcp) · [Security](#security-model) · [Roadmap](ROADMAP.md)
+[Quick start](#quick-start) · [API docs](https://alee-ibrahim.github.io/relayboss/) · [API](#api-examples) ·
+[Configuration](#configuration) · [Providers](#providers) · [AI agents](#ai-agents-admin-tokens-and-mcp) ·
+[Security](#security-model) · [Roadmap](ROADMAP.md)
 
 </div>
 
@@ -191,7 +193,7 @@ docker compose --profile app up -d --build
 ```
 
 This starts Postgres, an S3-compatible store (RustFS), Evolution API and RelayBoss on
-[http://localhost:8080](http://localhost:8080) (admin UI at `/`, Swagger UI at `/docs`, OpenAPI at `/openapi.json`).
+[http://localhost:8080](http://localhost:8080) (admin UI at `/`, API reference at `/docs`, OpenAPI at `/openapi.json`).
 Without `--profile app` you get only Postgres and S3, for running RelayBoss from source.
 
 ### Published image
@@ -232,7 +234,9 @@ In the container image the same commands are `node dist/cli.mjs ...`. The key is
 
 ## API examples
 
-Full reference: `GET /openapi.json`, Swagger UI at `/docs`.
+Full reference: **[alee-ibrahim.github.io/relayboss](https://alee-ibrahim.github.io/relayboss/)** (published from `main`),
+or on your own instance `GET /openapi.json` and an interactive [Scalar](https://scalar.com) reference at `/docs`, with code samples for
+every operation (curl, JavaScript, Python, Go, PHP, C#, ...).
 
 **Send a message** (the app's key is a bearer token):
 
@@ -301,7 +305,7 @@ The provider's raw answer stays available, apart, in `provider_response`.
 `X-Request-Id` header; send your own to trace a call). Validation errors list every field:
 
 ```json
-{ "type": "https://github.com/alee-ibrahim/relayboss/blob/main/docs/errors.md#validation_failed",
+{ "type": "https://alee-ibrahim.github.io/relayboss/errors.html#validation_failed",
   "title": "Request validation failed", "status": 400, "code": "validation_failed",
   "detail": "body.to.phone: Must be at least 3 characters long.",
   "hint": "Fix the fields listed in `errors` and send the request again.", "request_id": "req_…",
@@ -309,7 +313,9 @@ The provider's raw answer stays available, apart, in `provider_response`.
 ```
 
 Every request and delivery error code, the status model, the plan reasons and how each provider's responses are
-mapped are in [docs/errors.md](docs/errors.md). Responses carry `RateLimit-Limit/Remaining/Reset/Policy`;
+mapped are in [docs/errors.md](docs/errors.md), published as the
+[error catalogue](https://alee-ibrahim.github.io/relayboss/errors.html) that every `type` URL points at (`ERROR_DOCS_URL` changes it).
+Responses carry `RateLimit-Limit/Remaining/Reset/Policy`;
 `429` and `503` add `Retry-After`.
 
 **TypeScript client** — [`packages/client`](packages/client/src/index.ts) (`@relayboss/client`, no dependencies)
@@ -394,6 +400,7 @@ All settings are environment variables; [`.env.example`](.env.example) is a comp
 | **Core** | | |
 | `PORT` | `8080` | HTTP port. |
 | `PUBLIC_BASE_URL` | `http://localhost:8080` | Public URL of this service, used in SMS download links. |
+| `ERROR_DOCS_URL` | `https://alee-ibrahim.github.io/relayboss/errors.html` | Error catalogue that problem `type` URLs point at (`<url>#<code>`). |
 | `DATABASE_URL` | — | Postgres connection string (required). |
 | `SIGNING_SECRET` | — | 32+ random characters; signs download links (required). |
 | `MIGRATE_ON_START` | `true` | `false` = run `node dist/cli.mjs migrate` as a separate step. |
