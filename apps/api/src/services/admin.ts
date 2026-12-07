@@ -1,72 +1,12 @@
-import {
-  extractVariables,
-  normalizeEmail,
-  normalizePhone,
-  smsInfo,
-  type Channel,
-  type Lang,
-  type MessageStatus,
-} from "@relayboss/shared";
-import { and, asc, desc, eq, ilike, inArray, lt, or, type SQL } from "drizzle-orm";
-import { apiKeys, apps, deliveryEvents, messages, optOuts, templates, templateVariants } from "../db/schema";
+import { extractVariables, normalizeEmail, normalizePhone, smsInfo, type Channel, type Lang } from "@relayboss/shared";
+import { and, asc, desc, eq, inArray, type SQL } from "drizzle-orm";
+import { apiKeys, apps, optOuts, templates, templateVariants } from "../db/schema";
 import type { Deps } from "../deps";
 import { ApiError } from "../lib/errors";
-import { getMessage, listDeliveriesFor, messageView, toVariant } from "./messages";
+import { toVariant } from "./messages";
 import { emailAddressOf, listSenders, senderView } from "./senders";
 
 /** Logic shared by the admin API and the MCP endpoint. */
-
-export interface MessageSearch {
-  app?: string;
-  status?: MessageStatus;
-  q?: string;
-  before?: string;
-  limit: number;
-}
-
-export async function searchMessages(deps: Pick<Deps, "db">, q: MessageSearch) {
-  const conds: SQL[] = [];
-  if (q.app) conds.push(eq(messages.appId, q.app));
-  if (q.status) conds.push(eq(messages.status, q.status));
-  if (q.before) conds.push(lt(messages.createdAt, new Date(q.before)));
-  if (q.q) {
-    const like = `%${q.q.replace(/[%_\\]/g, "\\$&")}%`;
-    conds.push(
-      or(ilike(messages.templateKey, like), ilike(messages.toPhone, like), ilike(messages.toEmail, like), eq(messages.idempotencyKey, q.q))!,
-    );
-  }
-  const rows = await deps.db
-    .select()
-    .from(messages)
-    .where(conds.length ? and(...conds) : undefined)
-    .orderBy(desc(messages.createdAt))
-    .limit(q.limit);
-  const ds = await listDeliveriesFor(deps, rows.map((r) => r.id));
-  return rows.map((m) => ({
-    ...messageView(m, ds.filter((d) => d.messageId === m.id)),
-    to_phone: m.toPhone,
-    to_email: m.toEmail,
-  }));
-}
-
-export async function getMessageDetail(deps: Pick<Deps, "db">, id: string) {
-  const full = await getMessage(deps, id);
-  if (!full) return null;
-  const ids = full.deliveries.map((d) => d.id);
-  const events = ids.length
-    ? await deps.db.select().from(deliveryEvents).where(inArray(deliveryEvents.deliveryId, ids)).orderBy(asc(deliveryEvents.at))
-    : [];
-  return {
-    ...messageView(full.message, full.deliveries),
-    to_phone: full.message.toPhone,
-    to_email: full.message.toEmail,
-    vars: full.message.vars,
-    channels: full.message.requestedChannels,
-    senders: full.message.senders,
-    attachments: full.message.attachments,
-    events: events.map((e) => ({ delivery_id: e.deliveryId, status: e.status, detail: e.detail, at: e.at.toISOString() })),
-  };
-}
 
 export async function listTemplates(deps: Pick<Deps, "db">, filter: { app?: string; ids?: string[] } = {}) {
   const conds: SQL[] = [];

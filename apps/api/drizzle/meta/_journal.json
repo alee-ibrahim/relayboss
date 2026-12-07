@@ -15,6 +15,13 @@
       "when": 1796654258194,
       "tag": "0001_senders_scopes_admin_tokens",
       "breakpoints": true
+    },
+    {
+      "idx": 2,
+      "version": "7",
+      "when": 1796664862388,
+      "tag": "0002_message_log_content",
+      "breakpoints": true
     }
   ]
 }

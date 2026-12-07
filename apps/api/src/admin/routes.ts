@@ -1,7 +1,7 @@
+import { OpenAPIHono } from "@hono/zod-openapi";
 import { zValidator } from "@hono/zod-validator";
-import { CHANNELS, LANGS, MESSAGE_STATUSES, renderVariant, smsInfo, TemplateError } from "@relayboss/shared";
+import { CHANNELS, LANGS, renderVariant, smsInfo, TemplateError } from "@relayboss/shared";
 import { and, desc, eq, isNull, lt } from "drizzle-orm";
-import { Hono } from "hono";
 import { randomBytes } from "node:crypto";
 import { z } from "zod";
 import { adminAudit, adminTokens, apiKeys, apps, optOuts, templates, templateVariants } from "../db/schema";
@@ -10,18 +10,11 @@ import { adminAuth, userOnly, type AdminEnv } from "../lib/auth";
 import { generateAdminToken, generateApiKey } from "../lib/crypto";
 import { ApiError } from "../lib/errors";
 import { ADMIN_SCOPES, API_KEY_SCOPES } from "../lib/scopes";
-import {
-  addOptOut,
-  getMessageDetail,
-  listAppsWithSenders,
-  listTemplates,
-  removeOptOut,
-  searchMessages,
-  updateTemplate,
-  upsertVariant,
-} from "../services/admin";
+import { addOptOut, listAppsWithSenders, listTemplates, removeOptOut, updateTemplate, upsertVariant } from "../services/admin";
+import { messageAttachment } from "../services/message-log";
 import { toVariant } from "../services/messages";
 import { addSender, allowedEmailDomains, removeSender, senderView, setDefaultSender } from "../services/senders";
+import { adminReadRoutes } from "./reads";
 
 const appIdSchema = z.string().regex(/^[a-z0-9][a-z0-9_-]{1,31}$/, "lowercase letters, digits, _ and -");
 const templateKeySchema = z.string().regex(/^[a-z0-9_-]+\.[a-z0-9_.-]+$/, "use <app>.<name>");
@@ -56,34 +49,36 @@ export const senderSchema = z.object({
 /**
  * Admin API, mounted at /admin/api and called by the admin UI through hono/client.
  * Every route needs an OIDC access token or an admin token (see lib/auth.ts).
+ * An OpenAPIHono, so the documented read routes (adminReadRoutes) reach /openapi.json.
  */
 export function adminRoutes(deps: Deps) {
   const { db } = deps;
 
-  return new Hono<AdminEnv>()
+  return new OpenAPIHono<AdminEnv>()
     .use(adminAuth(deps))
     .get("/me", (c) => c.json(c.var.admin))
 
-    .get(
-      "/messages",
-      zValidator(
-        "query",
-        z.object({
-          app: z.string().optional(),
-          status: z.enum(MESSAGE_STATUSES).optional(),
-          q: z.string().max(200).optional(),
-          before: z.iso.datetime().optional(),
-          limit: z.coerce.number().int().min(1).max(200).default(50),
-        }),
-      ),
-      async (c) => c.json({ items: await searchMessages(deps, c.req.valid("query")) }),
-    )
+    // Message log and analytics (typed, documented).
+    .route("/", adminReadRoutes(deps))
 
-    .get("/messages/:id", zValidator("param", z.object({ id: z.uuid() })), async (c) => {
-      const detail = await getMessageDetail(deps, c.req.valid("param").id);
-      if (!detail) throw new ApiError(404, "not_found", "message not found");
-      return c.json(detail);
-    })
+    // Attachment of a logged message, while it is within ATTACHMENT_RETENTION_DAYS.
+    .get(
+      "/messages/:id/attachments/:attachmentId",
+      zValidator("param", z.object({ id: z.uuid(), attachmentId: z.uuid() })),
+      async (c) => {
+        const { id, attachmentId } = c.req.valid("param");
+        const row = await messageAttachment(deps, id, attachmentId);
+        if (!row) throw new ApiError(410, "gone", "the file is past its retention and was deleted");
+        const data = await deps.store.get(row.storageKey);
+        return c.body(data.slice().buffer, 200, {
+          "content-type": row.contentType,
+          "content-length": String(row.size),
+          "content-disposition": `attachment; filename*=UTF-8''${encodeURIComponent(row.filename)}`,
+          "cache-control": "private, no-store",
+          "x-content-type-options": "nosniff",
+        });
+      },
+    )
 
     .get("/templates", async (c) => c.json({ items: await listTemplates(deps) }))
 

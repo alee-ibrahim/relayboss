@@ -21,7 +21,6 @@ provider adapters, attachment storage and an admin UI. Deferred:
 - [ ] Run workers and API as separate deployments (`RELAYBOSS_WORKERS=false` already disables workers).
 - [ ] Prometheus metrics and structured (JSON) logs.
 - [ ] Integration tests against Postgres + S3 in CI.
-- [ ] Message log retention policy and redaction of `vars` after N days.
 - [ ] Helm chart and signed release images.
 - [ ] Encrypt provider secrets at rest when stored in the database (today all provider settings are env vars).
 
@@ -29,7 +28,7 @@ provider adapters, attachment storage and an admin UI. Deferred:
 
 - [ ] Edit app settings (rate limit, allowed templates, webhook URL) in the UI (API exists).
 - [ ] Evolution QR pairing from the WhatsApp page.
-- [ ] Message log paging and CSV export.
+- [ ] Message log CSV export.
 
 ## Done
 
@@ -37,6 +36,10 @@ provider adapters, attachment storage and an admin UI. Deferred:
 - [x] Scoped API keys (`messages:send`, `messages:read`, `attachments:write`) with optional channel limits.
 - [x] Admin tokens for AI agents (hashed, expiring, scoped) and an audit log of admin actions.
 - [x] MCP endpoint (`/mcp`) for agents.
+- [x] Message log with cursor paging and filters, message detail with the content as sent, status timeline and
+      attachment download; analytics (volume, delivery/failure/fallback rates, time to deliver, top apps and
+      templates, failure reasons) in the admin UI, admin API (OpenAPI) and MCP.
+- [x] Message content retention (`MESSAGE_CONTENT_RETENTION_DAYS`) and redaction (`MESSAGE_CONTENT_REDACT`).
 
 ## Access and agents
 

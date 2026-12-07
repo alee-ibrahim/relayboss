@@ -19,6 +19,23 @@ export interface MessageSenders {
   whatsapp?: string;
 }
 
+/**
+ * What a delivery actually sent, captured when it was handed to the provider. Bodies are null when
+ * MESSAGE_CONTENT_REDACT is on or after MESSAGE_CONTENT_RETENTION_DAYS (then `redacted` is true).
+ */
+export interface SentContent {
+  to: string;
+  from: string | null;
+  from_name: string | null;
+  reply_to: string | null;
+  subject: string | null;
+  text: string | null;
+  html: string | null;
+  /** Approved WhatsApp template (Meta), when the message went out as one. */
+  whatsapp_template: { name: string; language: string; params: string[] } | null;
+  redacted: boolean;
+}
+
 const createdAt = () => timestamp("created_at", { withTimezone: true }).notNull().defaultNow();
 const updatedAt = () => timestamp("updated_at", { withTimezone: true }).notNull().defaultNow();
 
@@ -191,13 +208,25 @@ export const messages = pgTable(
     status: text("status", { enum: ["queued", "sending", "delivered", "partial", "failed"] })
       .notNull()
       .default("queued"),
+    /** API key the message was sent with (null for MCP test sends and rows from before this was recorded). */
+    apiKeyId: uuid("api_key_id").references(() => apiKeys.id, { onDelete: "set null" }),
+    /** Admin token that sent it through MCP (send_test_message). */
+    adminTokenId: uuid("admin_token_id").references(() => adminTokens.id, { onDelete: "set null" }),
+    /** Set when vars and sent bodies were removed by the retention job. */
+    redactedAt: timestamp("redacted_at", { withTimezone: true }),
     createdAt: createdAt(),
     updatedAt: updatedAt(),
   },
   (t) => [
     uniqueIndex("messages_idempotency_idx").on(t.appId, t.idempotencyKey),
-    index("messages_created_idx").on(t.createdAt),
+    // (created_at, id) is the cursor of the admin message list.
+    index("messages_created_id_idx").on(t.createdAt, t.id),
     index("messages_app_created_idx").on(t.appId, t.createdAt),
+    index("messages_template_created_idx").on(t.templateKey, t.createdAt),
+    index("messages_status_created_idx").on(t.status, t.createdAt),
+    index("messages_phone_created_idx").on(t.toPhone, t.createdAt),
+    index("messages_email_created_idx").on(t.toEmail, t.createdAt),
+    index("messages_idempotency_key_idx").on(t.idempotencyKey),
   ],
 );
 
@@ -221,6 +250,13 @@ export const deliveries = pgTable(
     attempts: integer("attempts").notNull().default(0),
     /** Set on a WhatsApp delivery when an SMS fallback took over. */
     supersededBy: uuid("superseded_by"),
+    /** The content as handed to the provider. */
+    content: jsonb("content").$type<SentContent>(),
+    /** Raw provider result of the last send attempt (ids, status, error body). */
+    providerResponse: jsonb("provider_response").$type<Record<string, unknown>>(),
+    sentAt: timestamp("sent_at", { withTimezone: true }),
+    /** First time the delivery reached delivered or read. */
+    deliveredAt: timestamp("delivered_at", { withTimezone: true }),
     createdAt: createdAt(),
     updatedAt: updatedAt(),
   },

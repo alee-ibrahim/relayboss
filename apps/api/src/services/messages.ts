@@ -15,7 +15,7 @@ import {
   type TemplateVariant,
   type TemplateVars,
 } from "@relayboss/shared";
-import { and, asc, eq, inArray, isNull, or } from "drizzle-orm";
+import { and, asc, eq, isNull, or } from "drizzle-orm";
 import { apps, deliveries, deliveryEvents, messages, optOuts, templates, templateVariants, whatsappContacts } from "../db/schema";
 import type { Deps } from "../deps";
 import { ApiError } from "../lib/errors";
@@ -33,6 +33,7 @@ export const QUEUES = {
   notifyApp: "notify-app",
   pollSms: "poll-sms",
   cleanup: "cleanup-attachments",
+  redact: "redact-message-content",
 } as const;
 
 export interface SendInput {
@@ -50,6 +51,9 @@ export interface SendInput {
 export interface SendOptions {
   /** Channels the API key may send on. Null/undefined = all. */
   allowedChannels?: readonly Channel[] | null;
+  /** Recorded on the message for the admin log. */
+  apiKeyId?: string | null;
+  adminTokenId?: string | null;
 }
 
 export function canUseTemplate(app: AppRow, key: string): boolean {
@@ -246,6 +250,8 @@ export async function createMessage(deps: Deps, app: AppRow, input: SendInput, o
         senders,
         attachments: atts.map((a) => ({ id: a.id, filename: a.filename, sha256: a.sha256, size: a.size, contentType: a.contentType })),
         status: pending.length ? "queued" : "failed",
+        apiKeyId: options.apiKeyId ?? null,
+        adminTokenId: options.adminTokenId ?? null,
       })
       .onConflictDoNothing()
       .returning();
@@ -303,16 +309,29 @@ export async function applyDeliveryStatus(
   deps: Deps,
   delivery: DeliveryRow,
   incoming: DeliveryStatus,
-  extra: { provider?: string; providerMessageId?: string; error?: string; detail?: Record<string, unknown> } = {},
+  extra: {
+    provider?: string;
+    providerMessageId?: string;
+    error?: string;
+    detail?: Record<string, unknown>;
+    /** Raw provider result of a send attempt, kept for the admin message view. */
+    response?: Record<string, unknown>;
+  } = {},
 ) {
   const status = nextDeliveryStatus(delivery.status, incoming);
   const changed = status !== delivery.status;
-  const patch: Partial<DeliveryRow> = { updatedAt: new Date() };
-  if (changed) patch.status = status;
+  const now = new Date();
+  const patch: Partial<DeliveryRow> = { updatedAt: now };
+  if (changed) {
+    patch.status = status;
+    if ((status === "sent" || status === "delivered" || status === "read") && !delivery.sentAt) patch.sentAt = now;
+    if ((status === "delivered" || status === "read") && !delivery.deliveredAt) patch.deliveredAt = now;
+  }
   if (extra.provider) patch.provider = extra.provider;
   if (extra.providerMessageId) patch.providerMessageId = extra.providerMessageId;
   if (extra.error && status === "failed") patch.error = extra.error.slice(0, 1000);
-  if (!changed && !extra.providerMessageId) return delivery;
+  if (extra.response) patch.providerResponse = extra.response;
+  if (!changed && !extra.providerMessageId && !extra.response) return delivery;
 
   const [updated] = await deps.db.update(deliveries).set(patch).where(eq(deliveries.id, delivery.id)).returning();
   if (changed) {
@@ -360,9 +379,4 @@ export async function findDeliveryByProviderId(deps: Pick<Deps, "db">, provider:
     .from(deliveries)
     .where(and(eq(deliveries.provider, provider), eq(deliveries.providerMessageId, providerMessageId)));
   return d ?? null;
-}
-
-export async function listDeliveriesFor(deps: Pick<Deps, "db">, messageIds: string[]) {
-  if (messageIds.length === 0) return [];
-  return deps.db.select().from(deliveries).where(inArray(deliveries.messageId, messageIds)).orderBy(asc(deliveries.createdAt));
 }

@@ -183,7 +183,7 @@ export function v1Routes(deps: Deps) {
       deps,
       c.var.app,
       { ...body, idempotencyKey: headers["idempotency-key"] },
-      { allowedChannels: c.var.apiKey.allowedChannels },
+      { allowedChannels: c.var.apiKey.allowedChannels, apiKeyId: c.var.apiKey.id },
     );
     return created ? c.json(view, 202) : c.json(view, 200);
   });

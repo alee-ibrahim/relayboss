@@ -1,7 +1,7 @@
 import { META_UNDELIVERABLE_CODES, ProviderError, type SendResult } from "@relayboss/providers";
 import { renderVariant, needsSmsFallback } from "@relayboss/shared";
 import { and, eq, gt, lt } from "drizzle-orm";
-import { deliveries, messages } from "../db/schema";
+import { deliveries, messages, type SentContent } from "../db/schema";
 import type { Deps } from "../deps";
 import { downloadUrl, loadMedia } from "../services/attachments";
 import { emailAddressOf, emailNameOf } from "../services/senders";
@@ -26,8 +26,36 @@ async function loadDelivery(deps: Pick<Deps, "db">, id: string) {
   return row ?? null;
 }
 
-async function fail(deps: Deps, d: DeliveryRow, error: string, provider?: string) {
-  await applyDeliveryStatus(deps, d, "failed", { error, provider });
+async function fail(deps: Deps, d: DeliveryRow, error: string, provider?: string, response?: Record<string, unknown>) {
+  await applyDeliveryStatus(deps, d, "failed", { error, provider, response });
+}
+
+/** Content as handed to the provider; bodies are left out when MESSAGE_CONTENT_REDACT is on. */
+export function sentContent(
+  config: Pick<Deps["config"], "MESSAGE_CONTENT_REDACT">,
+  c: Partial<Omit<SentContent, "redacted">> & { to: string },
+): SentContent {
+  const redact = config.MESSAGE_CONTENT_REDACT;
+  return {
+    to: c.to,
+    from: c.from ?? null,
+    from_name: c.from_name ?? null,
+    reply_to: c.reply_to ?? null,
+    subject: redact ? null : (c.subject ?? null),
+    text: redact ? null : (c.text ?? null),
+    html: redact ? null : (c.html ?? null),
+    whatsapp_template: redact || !c.whatsapp_template ? null : c.whatsapp_template,
+    redacted: redact,
+  };
+}
+
+async function saveContent(deps: Deps, deliveryId: string, content: SentContent) {
+  await deps.db.update(deliveries).set({ content }).where(eq(deliveries.id, deliveryId));
+}
+
+/** What a provider error said, for the admin message view. */
+function errorResponse(err: ProviderError): Record<string, unknown> {
+  return { error: err.message, status: err.status ?? null, code: err.code ?? null, retryable: err.retryable, body: err.body ?? null };
 }
 
 /**
@@ -74,6 +102,11 @@ export async function runDelivery(deps: Deps, deliveryId: string, retryCount: nu
               params: (variant.metaParams ?? []).map((k) => String(vars[k] ?? "")),
             }
           : undefined;
+      await saveContent(
+        deps,
+        d.id,
+        sentContent(deps.config, { to: phone, from: m.senders.whatsapp ?? null, text: rendered.text, whatsapp_template: template ?? null }),
+      );
       result = await wa.send({
         to: phone,
         text: rendered.text,
@@ -93,22 +126,37 @@ export async function runDelivery(deps: Deps, deliveryId: string, retryCount: nu
       // SMS cannot carry files: append short-lived signed download links.
       const links = m.attachments.map((a) => `${a.filename}: ${downloadUrl(deps, a.id)}`);
       const body = links.length ? `${rendered.text}\n${links.join("\n")}` : rendered.text;
+      await saveContent(deps, d.id, sentContent(deps.config, { to: m.toPhone!, from: m.senders.sms ?? null, text: body }));
       result = await sms.send({ to: m.toPhone!, body, senderId: m.senders.sms });
     } else {
       const email = deps.providers.email;
       if (!email) return fail(deps, d, "no email provider configured");
       providerName = email.name;
       const sender = m.senders.email;
+      const from = sender
+        ? { from: sender.address, fromName: sender.name ?? undefined, replyTo: sender.replyTo ?? undefined }
+        : {
+            // EMAIL_FROM may be "Name <address>": the provider gets the address and the name separately.
+            from: emailAddressOf(deps.config.EMAIL_FROM) ?? deps.config.EMAIL_FROM!,
+            fromName: emailNameOf(deps.config.EMAIL_FROM),
+            replyTo: deps.config.EMAIL_REPLY_TO,
+          };
+      await saveContent(
+        deps,
+        d.id,
+        sentContent(deps.config, {
+          to: m.toEmail!,
+          from: from.from,
+          from_name: from.fromName ?? null,
+          reply_to: from.replyTo || null,
+          subject: rendered.subject ?? "",
+          text: rendered.text,
+          html: rendered.html ?? null,
+        }),
+      );
       result = await email.send({
         to: m.toEmail!,
-        ...(sender
-          ? { from: sender.address, fromName: sender.name ?? undefined, replyTo: sender.replyTo ?? undefined }
-          : {
-              // EMAIL_FROM may be "Name <address>": the provider gets the address and the name separately.
-              from: emailAddressOf(deps.config.EMAIL_FROM) ?? deps.config.EMAIL_FROM!,
-              fromName: emailNameOf(deps.config.EMAIL_FROM),
-              replyTo: deps.config.EMAIL_REPLY_TO,
-            }),
+        ...from,
         subject: rendered.subject ?? "",
         text: rendered.text,
         html: rendered.html,
@@ -120,6 +168,7 @@ export async function runDelivery(deps: Deps, deliveryId: string, retryCount: nu
       provider: providerName,
       providerMessageId: result.providerMessageId,
       error: result.error,
+      response: { ...result },
     });
     if (d.channel === "whatsapp" && m.smsFallback && updated.status === "sent") {
       await deps.queue.send(
@@ -137,7 +186,7 @@ export async function runDelivery(deps: Deps, deliveryId: string, retryCount: nu
       if (err.retryable && retryCount < DELIVER_RETRY_LIMIT) throw err;
       const undeliverable = typeof err.code === "number" && META_UNDELIVERABLE_CODES.has(err.code);
       if (undeliverable && m.toPhone) await cacheLookup(deps, m.toPhone, false, providerName ?? "unknown");
-      return fail(deps, d, err.message, providerName);
+      return fail(deps, d, err.message, providerName, errorResponse(err));
     }
     if (retryCount < DELIVER_RETRY_LIMIT) throw err;
     return fail(deps, d, (err as Error).message, providerName);

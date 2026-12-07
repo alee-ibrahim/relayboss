@@ -19,6 +19,8 @@ export function testDeps(overrides: Partial<Deps> = {}): Deps {
     SMS_MAX_SEGMENTS: 3,
     DOWNLOAD_LINK_DAYS: 7,
     ATTACHMENT_RETENTION_DAYS: 30,
+    MESSAGE_CONTENT_RETENTION_DAYS: 90,
+    MESSAGE_CONTENT_REDACT: false,
     ATTACHMENT_MAX_BYTES: 25 * 1024 * 1024,
     ATTACHMENT_URL_ALLOWED_HOSTS: "",
     S3_REGION: "us-east-1",

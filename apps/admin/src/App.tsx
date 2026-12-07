@@ -3,14 +3,17 @@ import logoUrl from "@/assets/icon.svg";
 import { buttonVariants } from "@/components/ui/button";
 import { Separator } from "@/components/ui/separator";
 import { AgentsPage } from "@/pages/Agents";
+import { AnalyticsPage } from "@/pages/Analytics";
 import { AppsPage } from "@/pages/Apps";
+import { MessageDetailPage } from "@/pages/MessageDetail";
 import { MessagesPage } from "@/pages/Messages";
 import { OptOutsPage } from "@/pages/OptOuts";
 import { TemplatesPage } from "@/pages/Templates";
 import { WhatsAppPage } from "@/pages/WhatsApp";
 
 const NAV = [
-  { to: "/messages", label: "Message log" },
+  { to: "/messages", label: "Messages" },
+  { to: "/analytics", label: "Analytics" },
   { to: "/templates", label: "Templates" },
   { to: "/apps", label: "Apps & keys" },
   { to: "/opt-outs", label: "Opt-outs" },
@@ -41,6 +44,8 @@ export function App() {
         <Routes>
           <Route path="/" element={<Navigate to="/messages" replace />} />
           <Route path="/messages" element={<MessagesPage />} />
+          <Route path="/messages/:id" element={<MessageDetailPage />} />
+          <Route path="/analytics" element={<AnalyticsPage />} />
           <Route path="/templates" element={<TemplatesPage />} />
           <Route path="/apps" element={<AppsPage />} />
           <Route path="/opt-outs" element={<OptOutsPage />} />

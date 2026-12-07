@@ -243,7 +243,7 @@ describe("MCP endpoint", () => {
   it("offers tools by scope and never key creation", () => {
     const tools = mcpTools(testDeps());
     const read = toolsFor(tools, ["admin:read"]).map((t) => t.name);
-    expect(read).toEqual(["search_messages", "get_message", "list_templates", "get_template", "list_apps"]);
+    expect(read).toEqual(["search_messages", "get_message", "analytics_summary", "list_templates", "get_template", "list_apps"]);
     const all = toolsFor(tools, ["admin:read", "admin:write"]).map((t) => t.name);
     expect(all).toEqual(expect.arrayContaining(["update_template", "add_opt_out", "remove_opt_out", "send_test_message"]));
     expect(all.some((n) => /key|token/.test(n))).toBe(false);
