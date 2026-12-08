@@ -181,7 +181,8 @@ describe("recording cost", () => {
     const sms = { name: "msgowl", getBalance: async () => 15_000 } as unknown as SmsProvider;
     const deps = testDeps({ providers: { sms } });
     deps.config.SMS_BALANCE_ALERT_BELOW = 20_000;
-    expect(await checkSmsBalance({ ...deps, db }, Date.now() + 30 * 3_600_000)).toBe(15_000);
+    // The hourly throttle is module state: run later than the previous test's 50 h.
+    expect(await checkSmsBalance({ ...deps, db }, Date.now() + 90 * 3_600_000)).toBe(15_000);
     expect(errors).toHaveBeenCalledWith(expect.stringContaining("15000 SMS credits left, below the alert threshold of 20000 credits"));
     errors.mockRestore();
   });
