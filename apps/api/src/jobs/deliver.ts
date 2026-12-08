@@ -1,17 +1,16 @@
 import { deliveryError, ProviderError, type DeliveryError, type SendResult } from "@relayboss/providers";
-import { renderVariant, needsSmsFallback } from "@relayboss/shared";
+import { needsSmsFallback, phoneText } from "@relayboss/shared";
 import { and, eq, gt, lt } from "drizzle-orm";
 import { deliveries, messages, type SentContent } from "../db/schema";
 import type { Deps } from "../deps";
 import { alertOperators } from "../lib/alerts";
 import { downloadUrl, loadMedia } from "../services/attachments";
+import { renderEmailContent } from "../services/email-render";
 import { emailAddressOf, emailNameOf } from "../services/senders";
 import {
   applyDeliveryStatus,
   cacheLookup,
-  getVariant,
   QUEUES,
-  toVariant,
   triggerSmsFallback,
   type DeliveryRow,
 } from "../services/messages";
@@ -74,10 +73,10 @@ export async function runDelivery(deps: Deps, deliveryId: string, retryCount: nu
   const { d, m } = row;
   await deps.db.update(deliveries).set({ attempts: d.attempts + 1 }).where(eq(deliveries.id, d.id));
 
-  const variant = await getVariant(deps, m.templateKey, d.channel, m.lang);
-  if (!variant) return fail(deps, d, deliveryError("template_missing"));
-  const vars = m.vars as Record<string, string>;
-  const rendered = renderVariant(toVariant(variant), vars);
+  const content = m.content;
+  if (!content) {
+    return fail(deps, d, deliveryError("template_missing", { reason: "The message has no content (it was redacted, or accepted before content-only sending)." }));
+  }
   const attachmentIds = m.attachments.map((a) => a.id);
 
   let providerName: string | undefined;
@@ -112,23 +111,11 @@ export async function runDelivery(deps: Deps, deliveryId: string, retryCount: nu
           return;
         }
       }
-      const template =
-        wa.name === "meta" && variant.metaTemplateName
-          ? {
-              name: variant.metaTemplateName,
-              language: variant.metaLanguage ?? m.lang,
-              params: (variant.metaParams ?? []).map((k) => String(vars[k] ?? "")),
-            }
-          : undefined;
-      await saveContent(
-        deps,
-        d.id,
-        sentContent(deps.config, { to: phone, from: m.senders.whatsapp ?? null, text: rendered.text, whatsapp_template: template ?? null }),
-      );
+      const text = phoneText(content, "whatsapp");
+      await saveContent(deps, d.id, sentContent(deps.config, { to: phone, from: m.senders.whatsapp ?? null, text }));
       result = await wa.send({
         to: phone,
-        text: rendered.text,
-        template,
+        text,
         media: await loadMedia(deps, attachmentIds),
         from: m.senders.whatsapp,
       });
@@ -143,7 +130,8 @@ export async function runDelivery(deps: Deps, deliveryId: string, retryCount: nu
       }
       // SMS cannot carry files: append short-lived signed download links.
       const links = m.attachments.map((a) => `${a.filename}: ${downloadUrl(deps, a.id)}`);
-      const body = links.length ? `${rendered.text}\n${links.join("\n")}` : rendered.text;
+      const smsText = phoneText(content, "sms");
+      const body = links.length ? `${smsText}\n${links.join("\n")}` : smsText;
       await saveContent(deps, d.id, sentContent(deps.config, { to: m.toPhone!, from: m.senders.sms ?? null, text: body }));
       result = await sms.send({ to: m.toPhone!, body, senderId: m.senders.sms });
     } else {
@@ -159,6 +147,7 @@ export async function runDelivery(deps: Deps, deliveryId: string, retryCount: nu
             fromName: emailNameOf(deps.config.EMAIL_FROM),
             replyTo: deps.config.EMAIL_REPLY_TO,
           };
+      const rendered = await renderEmailContent(deps.config, content);
       await saveContent(
         deps,
         d.id,
@@ -167,15 +156,15 @@ export async function runDelivery(deps: Deps, deliveryId: string, retryCount: nu
           from: from.from,
           from_name: from.fromName ?? null,
           reply_to: from.replyTo || null,
-          subject: rendered.subject ?? "",
+          subject: rendered.subject,
           text: rendered.text,
-          html: rendered.html ?? null,
+          html: rendered.html,
         }),
       );
       result = await email.send({
         to: m.toEmail!,
         ...from,
-        subject: rendered.subject ?? "",
+        subject: rendered.subject,
         text: rendered.text,
         html: rendered.html,
         attachments: await loadMedia(deps, attachmentIds),

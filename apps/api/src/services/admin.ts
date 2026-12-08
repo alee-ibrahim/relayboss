@@ -1,121 +1,11 @@
-import { extractVariables, normalizeEmail, normalizePhone, smsInfo, type Channel, type Lang } from "@relayboss/shared";
-import { and, asc, desc, eq, inArray, type SQL } from "drizzle-orm";
-import { apiKeys, apps, optOuts, templates, templateVariants } from "../db/schema";
+import { normalizeEmail, normalizePhone } from "@relayboss/shared";
+import { and, asc, desc, eq, inArray } from "drizzle-orm";
+import { apiKeys, apps, optOuts } from "../db/schema";
 import type { Deps } from "../deps";
 import { ApiError } from "../lib/errors";
-import { toVariant } from "./messages";
-import { emailAddressOf, listSenders, senderView } from "./senders";
+import { listSenders, senderView } from "./senders";
 
 /** Logic shared by the admin API and the MCP endpoint. */
-
-export async function listTemplates(deps: Pick<Deps, "db">, filter: { app?: string; ids?: string[] } = {}) {
-  const conds: SQL[] = [];
-  if (filter.app) conds.push(eq(templates.appId, filter.app));
-  if (filter.ids) conds.push(inArray(templates.id, filter.ids.length ? filter.ids : ["00000000-0000-0000-0000-000000000000"]));
-  const ts = await deps.db
-    .select()
-    .from(templates)
-    .where(conds.length ? and(...conds) : undefined)
-    .orderBy(asc(templates.key));
-  const vs = ts.length
-    ? await deps.db.select().from(templateVariants).where(inArray(templateVariants.templateId, ts.map((t) => t.id)))
-    : [];
-  return ts.map((t) => ({
-    id: t.id,
-    key: t.key,
-    appId: t.appId,
-    description: t.description,
-    emailSender: t.emailSender,
-    smsSender: t.smsSender,
-    updatedAt: t.updatedAt.toISOString(),
-    variants: vs
-      .filter((v) => v.templateId === t.id)
-      .map((v) => ({
-        ...toVariant(v),
-        id: v.id,
-        variables: extractVariables(`${v.subject ?? ""} ${v.body} ${v.html ?? ""}`),
-        sms: v.channel === "sms" ? smsInfo(v.body) : null,
-      })),
-  }));
-}
-
-/** Find a template by id or key. */
-export async function findTemplate(deps: Pick<Deps, "db">, idOrKey: string) {
-  const isUuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(idOrKey);
-  const [t] = await deps.db
-    .select()
-    .from(templates)
-    .where(isUuid ? eq(templates.id, idOrKey) : eq(templates.key, idOrKey));
-  if (!t) return null;
-  return (await listTemplates(deps, { ids: [t.id] }))[0] ?? null;
-}
-
-export interface VariantInput {
-  channel: Channel;
-  lang: Lang;
-  subject?: string | null;
-  body: string;
-  html?: string | null;
-  metaTemplateName?: string | null;
-  metaLanguage?: string | null;
-  metaParams?: string[] | null;
-}
-
-export async function upsertVariant(deps: Pick<Deps, "db">, templateId: string, v: VariantInput) {
-  const [tpl] = await deps.db.select({ id: templates.id }).from(templates).where(eq(templates.id, templateId));
-  if (!tpl) throw new ApiError(404, "not_found", "template not found");
-  const values = {
-    templateId,
-    channel: v.channel,
-    lang: v.lang,
-    subject: v.subject ?? null,
-    body: v.body,
-    html: v.html ?? null,
-    metaTemplateName: v.metaTemplateName ?? null,
-    metaLanguage: v.metaLanguage ?? null,
-    metaParams: v.metaParams ?? null,
-    updatedAt: new Date(),
-  };
-  const [row] = await deps.db
-    .insert(templateVariants)
-    .values(values)
-    .onConflictDoUpdate({ target: [templateVariants.templateId, templateVariants.channel, templateVariants.lang], set: values })
-    .returning();
-  await deps.db.update(templates).set({ updatedAt: new Date() }).where(eq(templates.id, templateId));
-  return { id: row!.id, sms: v.channel === "sms" ? smsInfo(v.body) : null };
-}
-
-export interface TemplatePatch {
-  description?: string;
-  emailSender?: string | null;
-  smsSender?: string | null;
-}
-
-/** Update a template's description and pinned senders. A pinned sender must be one of the owning app's senders. */
-export async function updateTemplate(deps: Pick<Deps, "db">, templateId: string, patch: TemplatePatch) {
-  const [tpl] = await deps.db.select().from(templates).where(eq(templates.id, templateId));
-  if (!tpl) throw new ApiError(404, "not_found", "template not found");
-  const set: Partial<typeof templates.$inferInsert> = { updatedAt: new Date() };
-  if (patch.description !== undefined) set.description = patch.description;
-  if (patch.emailSender !== undefined || patch.smsSender !== undefined) {
-    const senders = await listSenders(deps, tpl.appId);
-    if (patch.emailSender !== undefined) {
-      const address = patch.emailSender ? emailAddressOf(patch.emailSender) : null;
-      if (patch.emailSender && !senders.some((s) => s.channel === "email" && s.value === address)) {
-        throw new ApiError(422, "unknown_sender", `${patch.emailSender} is not an email sender of app ${tpl.appId}`);
-      }
-      set.emailSender = address;
-    }
-    if (patch.smsSender !== undefined) {
-      if (patch.smsSender && !senders.some((s) => s.channel === "sms" && s.value === patch.smsSender)) {
-        throw new ApiError(422, "unknown_sender", `${patch.smsSender} is not an SMS sender of app ${tpl.appId}`);
-      }
-      set.smsSender = patch.smsSender || null;
-    }
-  }
-  await deps.db.update(templates).set(set).where(eq(templates.id, templateId));
-  return { id: templateId };
-}
 
 export async function listAppsWithSenders(deps: Pick<Deps, "db">) {
   const as = await deps.db.select().from(apps).orderBy(asc(apps.id));
@@ -126,7 +16,6 @@ export async function listAppsWithSenders(deps: Pick<Deps, "db">) {
     name: a.name,
     statusWebhookUrl: a.statusWebhookUrl,
     rateLimitPerMinute: a.rateLimitPerMinute,
-    allowedTemplates: a.allowedTemplates,
     whatsappSender: a.whatsappSender,
     disabled: a.disabled,
     senders: ss.filter((s) => s.appId === a.id).map(senderView),

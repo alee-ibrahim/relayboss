@@ -4,7 +4,6 @@ import {
   publicStatus,
   skipReasonText,
   type Channel,
-  type Lang,
   type PlanEntry,
   type PublicStatus,
   type SkipReason,
@@ -61,8 +60,8 @@ export interface MessageView {
   id: string;
   object: "message";
   app: string;
-  template: string;
-  lang: Lang;
+  /** The email subject, when there was one (null once redacted). */
+  subject: string | null;
   status: PublicStatus;
   to: { phone: string | null; email: string | null };
   /** Routing decision per channel with its reason; `sender` on channels that send. */
@@ -136,7 +135,6 @@ function channelView(
   events: EventRow[],
   links: { fallbackFor: string | null },
   config: Partial<SenderConfig>,
-  template: string,
 ): ChannelView {
   const timeline = timelineFor(d, events);
   const timestamps: ChannelView["timestamps"] = {};
@@ -156,7 +154,7 @@ function channelView(
     attempts: d.attempts,
     skip_reason:
       d.status === "skipped" && d.reason
-        ? { code: d.reason, reason: skipReasonText(d.channel, d.reason as SkipReason, { template, lang: m.lang }) }
+        ? { code: d.reason, reason: skipReasonText(d.channel, d.reason as SkipReason) }
         : null,
     error: channelError(d),
     fallback_for: links.fallbackFor,
@@ -226,7 +224,7 @@ export function buildMessageView(
     byDelivery.set(e.deliveryId, list);
   }
   const channels = ds.map((d) =>
-    channelView(d, m, byDelivery.get(d.id) ?? [], { fallbackFor: fallbackFor.get(d.id) ?? null }, config, m.templateKey),
+    channelView(d, m, byDelivery.get(d.id) ?? [], { fallbackFor: fallbackFor.get(d.id) ?? null }, config),
   );
 
   const wa = ds.find((d) => d.channel === "whatsapp" && !d.supersededBy);
@@ -248,8 +246,7 @@ export function buildMessageView(
     id: m.id,
     object: "message",
     app: m.appId,
-    template: m.templateKey,
-    lang: m.lang,
+    subject: m.content?.subject ?? null,
     status: overallStatus(liveStatuses),
     to: { phone: m.toPhone, email: m.toEmail },
     plan,

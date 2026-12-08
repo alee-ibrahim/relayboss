@@ -23,9 +23,10 @@ describe("RelayBoss client", () => {
       });
     }) as unknown as typeof fetch;
     const rb = new RelayBoss({ baseUrl: "https://relay.example.com/", apiKey: "rb_helpdesk_x", fetch: fetchFn });
-    const res = await rb.sendMessage({ to: { phone: "+9607771234" }, template: "helpdesk.ticket" }, { idempotencyKey: "k1", requestId: "trace" });
+    const res = await rb.sendMessage({ to: { phone: "+9607771234" }, content: { text: "Alex replied to #1042." } }, { idempotencyKey: "k1", requestId: "trace" });
     expect(res).toMatchObject({ replayed: true, requestId: "req_9", message: { id: "m1" } });
     expect(calls[0]?.url).toBe("https://relay.example.com/v1/messages");
+    expect(JSON.parse(String(calls[0]?.init.body))).toEqual({ to: { phone: "+9607771234" }, content: { text: "Alex replied to #1042." } });
     const h = new Headers(calls[0]?.init.headers);
     expect(h.get("authorization")).toBe("Bearer rb_helpdesk_x");
     expect(h.get("idempotency-key")).toBe("k1");

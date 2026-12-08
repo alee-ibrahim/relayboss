@@ -1,5 +1,5 @@
 import { z } from "@hono/zod-openapi";
-import { CHANNELS, DELIVERY_STATUSES, LANGS, MESSAGE_STATUSES } from "@relayboss/shared";
+import { CHANNELS, DELIVERY_STATUSES, MESSAGE_STATUSES } from "@relayboss/shared";
 
 /** Schemas of the admin read API (message log and analytics). Shared by the routes, services and MCP tools. */
 
@@ -20,7 +20,7 @@ export const MessageListQuery = z.object({
     .enum(DISPLAY_STATUSES)
     .optional()
     .openapi({ description: "Only messages with a delivery in this state (combined with channel when both are given)" }),
-  template: z.string().max(200).optional().openapi({ description: "Exact template key" }),
+  search: z.string().trim().min(2).max(200).optional().openapi({ description: "Words in the subject or text (case-insensitive substring)" }),
   from: isoDate.optional().openapi({ description: "Created at or after" }),
   to: isoDate.optional().openapi({ description: "Created before" }),
   q: z
@@ -55,8 +55,7 @@ export const MessageListItemSchema = z
     id: z.string(),
     created_at: z.string(),
     app: z.string(),
-    template: z.string(),
-    lang: z.enum(LANGS),
+    subject: z.string().nullable().openapi({ description: "Email subject, else the start of the text (null once redacted)" }),
     status: z.enum(MESSAGE_STATUSES),
     to_phone: z.string().nullable(),
     to_email: z.string().nullable(),
@@ -109,8 +108,17 @@ export const MessageDetailSchema = z
   .object({
     id: z.string(),
     app: z.string(),
-    template: z.string(),
-    lang: z.enum(LANGS),
+    content: z
+      .object({
+        subject: z.string().nullable().optional(),
+        text: z.string(),
+        html: z.string().nullable().optional(),
+        markdown: z.string().nullable().optional(),
+        sms: z.string().nullable().optional(),
+        whatsapp: z.string().nullable().optional(),
+      })
+      .nullable()
+      .openapi({ description: "The content the app sent (HTML sanitized); null when redacted" }),
     status: z.enum(MESSAGE_STATUSES),
     created_at: z.string(),
     updated_at: z.string(),
@@ -119,7 +127,6 @@ export const MessageDetailSchema = z
     requested_channels: z.union([z.literal("auto"), z.array(z.string())]),
     sms_fallback: z.boolean(),
     senders: SendersSchema,
-    vars: z.record(z.string(), z.unknown()).nullable().openapi({ description: "Null when redacted" }),
     redacted: z.boolean(),
     redacted_at: z.string().nullable(),
     idempotency_key: z.string().nullable(),
@@ -206,8 +213,7 @@ export const BreakdownSchema = z
     to: z.string(),
     totals: z.object({ ...countsSchema, in_flight: z.number() }),
     apps: z.array(z.object({ app: z.string(), ...countsSchema })),
-    templates: z.array(z.object({ template: z.string(), ...countsSchema })),
     failures: z.array(z.object({ channel: z.enum(CHANNELS), reason: z.string(), count: z.number() })),
   })
-  .openapi("AnalyticsBreakdown", { description: "Message totals, top apps and templates, and failures by reason" });
+  .openapi("AnalyticsBreakdown", { description: "Message totals, top apps, and failures by reason" });
 export type Breakdown = z.output<typeof BreakdownSchema>;

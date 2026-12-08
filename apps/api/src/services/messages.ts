@@ -2,28 +2,28 @@ import { DELIVERY_ERRORS, type DeliveryError } from "@relayboss/providers";
 import {
   aggregateMessageStatus,
   checkSmsLength,
+  contentChannels,
   explainPlan,
   isLookupFresh,
   nextDeliveryStatus,
   normalizeEmail,
   normalizePhone,
+  phoneText,
   planDeliveries,
-  renderVariant,
-  TemplateError,
   type Channel,
   type DeliveryStatus,
-  type Lang,
+  type MessageContent,
+  type PlanInput,
   type RequestedChannels,
-  type TemplateVariant,
-  type TemplateVars,
 } from "@relayboss/shared";
 import { randomUUID } from "node:crypto";
 import { and, asc, eq, inArray, isNull, or } from "drizzle-orm";
-import { apps, deliveries, deliveryEvents, messages, optOuts, templates, templateVariants, whatsappContacts } from "../db/schema";
+import { apps, deliveries, deliveryEvents, messages, optOuts, whatsappContacts } from "../db/schema";
 import type { Deps } from "../deps";
 import { alertOperators } from "../lib/alerts";
 import { sha256Hex } from "../lib/crypto";
 import { ApiError } from "../lib/errors";
+import { sanitizeEmailHtml } from "../lib/sanitize";
 import { getAppAttachments } from "./attachments";
 import { buildMessageView, type MessageView } from "./message-view";
 import { listSenders, resolveSenders } from "./senders";
@@ -32,7 +32,6 @@ import { whatsappDownSince, whatsappInstanceFor } from "./whatsapp-connection";
 export type AppRow = typeof apps.$inferSelect;
 export type MessageRow = typeof messages.$inferSelect;
 export type DeliveryRow = typeof deliveries.$inferSelect;
-export type VariantRow = typeof templateVariants.$inferSelect;
 export type EventRow = typeof deliveryEvents.$inferSelect;
 export type { MessageView };
 
@@ -60,9 +59,8 @@ export interface NotifyJob {
 
 export interface SendInput {
   to: { phone?: string; email?: string };
-  template: string;
-  lang: Lang;
-  vars: TemplateVars;
+  /** What to send; `text` is the fallback for every channel. */
+  content: MessageContent;
   channels: RequestedChannels;
   attachments: string[];
   idempotencyKey?: string;
@@ -78,34 +76,32 @@ export interface SendOptions {
   adminTokenId?: string | null;
 }
 
-export function canUseTemplate(app: AppRow, key: string): boolean {
-  if (app.allowedTemplates && app.allowedTemplates.length > 0) return app.allowedTemplates.includes(key);
-  return key.startsWith(`${app.id}.`);
+/** Content as stored: empty optional fields dropped, HTML sanitized. */
+export function cleanContent(c: MessageContent): MessageContent {
+  const out: MessageContent = { text: c.text };
+  for (const k of ["subject", "markdown", "sms", "whatsapp"] as const) {
+    const v = c[k];
+    if (typeof v === "string" && v.trim()) out[k] = v;
+  }
+  if (c.html?.trim()) {
+    const html = sanitizeEmailHtml(c.html);
+    if (html.trim()) out.html = html;
+  }
+  return out;
 }
 
-export function toVariant(v: VariantRow): TemplateVariant {
-  return {
-    channel: v.channel,
-    lang: v.lang,
-    subject: v.subject,
-    body: v.body,
-    html: v.html,
-    metaTemplateName: v.metaTemplateName,
-    metaLanguage: v.metaLanguage,
-    metaParams: v.metaParams,
-  };
-}
-
-async function loadTemplate(deps: Pick<Deps, "db">, key: string) {
-  const [tpl] = await deps.db.select().from(templates).where(eq(templates.key, key));
-  if (!tpl) return null;
-  const variants = await deps.db.select().from(templateVariants).where(eq(templateVariants.templateId, tpl.id));
-  return { tpl, variants };
-}
-
-export async function getVariant(deps: Pick<Deps, "db">, key: string, channel: Channel, lang: Lang) {
-  const t = await loadTemplate(deps, key);
-  return t?.variants.find((v) => v.channel === channel && v.lang === lang) ?? null;
+/** 422 invalid_content when email would be sent (asked for, or an address given in auto mode) without a subject. */
+export function checkContent(
+  content: MessageContent,
+  plan: ReadonlyArray<{ channel: Channel; status: string; reason?: string }>,
+  opts: { auto: boolean; email: boolean },
+): void {
+  const emailWanted = plan.some((d) => d.channel === "email" && d.reason === "no_content") || (opts.auto && opts.email);
+  if (emailWanted && !contentChannels(content).has("email")) {
+    throw new ApiError(422, "invalid_content", "Email needs a subject: give content.subject, or leave to.email out.", {
+      errors: [{ field: "body.content.subject", code: "required", message: "Required to send email." }],
+    });
+  }
 }
 
 async function readCachedLookup(deps: Pick<Deps, "db" | "config">, phone: string): Promise<{ onWhatsapp: boolean | null; checkedAt: Date | null }> {
@@ -205,11 +201,7 @@ export async function createMessage(deps: Deps, app: AppRow, input: SendInput, o
     if (existing) return replay(deps, existing, hash);
   }
 
-  if (!canUseTemplate(app, input.template)) {
-    throw new ApiError(403, "template_not_allowed", `App "${app.id}" may not use template "${input.template}".`);
-  }
-  const loaded = await loadTemplate(deps, input.template);
-  if (!loaded) throw new ApiError(404, "unknown_template", `Template "${input.template}" does not exist.`);
+  const content = cleanContent(input.content);
 
   const allowed = options.allowedChannels?.length ? new Set<Channel>(options.allowedChannels) : null;
   if (allowed && input.channels !== "auto") {
@@ -221,7 +213,6 @@ export async function createMessage(deps: Deps, app: AppRow, input: SendInput, o
   const senders = resolveSenders({
     app,
     senders: await listSenders(deps, app.id),
-    template: loaded.tpl,
     from: input.from,
     config,
   });
@@ -237,17 +228,19 @@ export async function createMessage(deps: Deps, app: AppRow, input: SendInput, o
   const email = input.to.email ? normalizeEmail(input.to.email) : null;
   if (!phone && !email) throw new ApiError(422, "no_recipient", "Give to.phone, to.email or both.");
 
-  const variants = loaded.variants.filter((v) => v.lang === input.lang);
   const optedOut = await isOptedOut(deps, phone, email);
   const lookup = phone ? await readCachedLookup(deps, phone) : { onWhatsapp: null, checkedAt: null };
   // Auto mode routes around a disconnected WhatsApp instance.
   const whatsappDown =
     phone && input.channels === "auto" ? await whatsappDownSince(deps, whatsappInstanceFor(deps, senders)) : null;
-  const planInput = {
+  const planInput: PlanInput = {
     requested: input.channels,
     phone,
     email,
-    variants: new Set(variants.map((v) => v.channel)),
+    withContent: contentChannels(content),
+    // Business-initiated WhatsApp through Meta needs a Meta-approved template, and RelayBoss relays the app's own
+    // content. RelayBoss does not track the 24-hour customer service window, so this never goes to Meta WhatsApp.
+    blocked: deps.providers.whatsapp?.name === "meta" ? { whatsapp: "meta_template_required" } : undefined,
     optedOut,
     onWhatsapp: lookup.onWhatsapp,
     allowed,
@@ -255,40 +248,17 @@ export async function createMessage(deps: Deps, app: AppRow, input: SendInput, o
     whatsappDownSince: whatsappDown,
   };
   const plan = planDeliveries(planInput);
-  const planEntries = explainPlan(planInput, plan, {
-    lookupCheckedAt: lookup.checkedAt,
-    fallbackMinutes: config.SMS_FALLBACK_MINUTES,
-    template: input.template,
-    lang: input.lang,
-  });
+  const planEntries = explainPlan(planInput, plan, { lookupCheckedAt: lookup.checkedAt, fallbackMinutes: config.SMS_FALLBACK_MINUTES });
+  checkContent(content, plan.deliveries, { auto: input.channels === "auto", email: Boolean(email) });
 
-  // Render now so bad variables fail the request instead of the job.
-  const toRender = new Set<Channel>(plan.deliveries.filter((d) => d.status === "pending").map((d) => d.channel));
-  if (plan.smsFallback) toRender.add("sms");
-  for (const channel of toRender) {
-    const v = variants.find((x) => x.channel === channel);
-    if (!v) continue;
-    try {
-      const rendered = renderVariant(toVariant(v), input.vars);
-      if (channel === "sms") {
-        const { ok, info } = checkSmsLength(rendered.text, config.SMS_MAX_SEGMENTS);
-        if (!ok) {
-          throw new ApiError(
-            422,
-            "sms_too_long",
-            `The SMS needs ${info.segments} parts; the limit is ${config.SMS_MAX_SEGMENTS}.`,
-            { sms: { ...info, max_segments: config.SMS_MAX_SEGMENTS } },
-          );
-        }
-      }
-    } catch (err) {
-      if (err instanceof TemplateError) {
-        throw new ApiError(422, "missing_variables", `The ${channel} template needs: ${err.missing.join(", ")}.`, {
-          missing: err.missing,
-          errors: err.missing.map((name) => ({ field: `body.vars.${name}`, code: "required", message: "Required by the template." })),
-        });
-      }
-      throw err;
+  // Check the SMS length now so the request fails instead of the job.
+  if (plan.smsFallback || plan.deliveries.some((d) => d.channel === "sms" && d.status === "pending")) {
+    const { ok, info } = checkSmsLength(phoneText(content, "sms"), config.SMS_MAX_SEGMENTS);
+    if (!ok) {
+      throw new ApiError(422, "sms_too_long", `The SMS needs ${info.segments} parts; the limit is ${config.SMS_MAX_SEGMENTS}.`, {
+        sms: { ...info, max_segments: config.SMS_MAX_SEGMENTS },
+        errors: [{ field: "body.content.sms", code: "too_long", message: `Needs ${info.segments} SMS parts; the limit is ${config.SMS_MAX_SEGMENTS}.` }],
+      });
     }
   }
 
@@ -303,11 +273,9 @@ export async function createMessage(deps: Deps, app: AppRow, input: SendInput, o
         idempotencyKey: input.idempotencyKey ?? null,
         requestHash: hash,
         plan: planEntries,
-        templateKey: input.template,
-        lang: input.lang,
+        content,
         toPhone: phone,
         toEmail: email,
-        vars: input.vars,
         requestedChannels: input.channels,
         smsFallback: plan.smsFallback,
         senders,

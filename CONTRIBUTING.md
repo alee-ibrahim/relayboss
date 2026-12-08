@@ -31,7 +31,8 @@ Use **pnpm** only; do not commit `package-lock.json` or `yarn.lock`.
 apps/api            Hono + zod-openapi API, pg-boss workers, Drizzle schema + migrations, MCP endpoint
 apps/admin          React + Vite + shadcn/ui admin UI
 packages/providers  WhatsApp / SMS / email provider adapters
-packages/shared     Routing, templates, SMS length, phone numbers
+packages/shared     Routing, message content, SMS length, phone numbers
+packages/email      React Email layout for text/Markdown email
 ```
 
 ## Making a change

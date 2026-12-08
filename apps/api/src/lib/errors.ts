@@ -43,11 +43,6 @@ export const API_ERRORS = {
 
   insufficient_scope: { status: 403, title: "Missing scope", hint: "Use a key that has the scope named in `detail`, or ask an admin to add it." },
   forbidden: { status: 403, title: "Forbidden", hint: "This action needs a different role or a signed-in administrator." },
-  template_not_allowed: {
-    status: 403,
-    title: "Template not allowed for this app",
-    hint: "Use a template in your app's namespace (<app>.<name>) or ask an admin to allow it for the app.",
-  },
   channel_not_allowed: {
     status: 403,
     title: "Channel not allowed for this API key",
@@ -60,11 +55,6 @@ export const API_ERRORS = {
   },
 
   not_found: { status: 404, title: "Not found", hint: "Check the id and that it belongs to your app." },
-  unknown_template: {
-    status: 404,
-    title: "Unknown template",
-    hint: "Create the template in the admin UI first, or fix the `template` key.",
-  },
 
   idempotency_conflict: {
     status: 409,
@@ -91,15 +81,15 @@ export const API_ERRORS = {
     hint: "Give the number in international format (+960 7xx xxxx) or as a local number of the configured length.",
   },
   no_recipient: { status: 422, title: "No recipient", hint: "Give to.phone, to.email or both." },
-  missing_variables: {
-    status: 422,
-    title: "Template variables missing",
-    hint: "Add the variables listed in `missing` to `vars`.",
-  },
   sms_too_long: {
     status: 422,
     title: "SMS too long",
-    hint: "Shorten the variables, or ask an admin to shorten the SMS variant or raise SMS_MAX_SEGMENTS.",
+    hint: "Shorten content.sms (or content.text), or ask the operator to raise SMS_MAX_SEGMENTS.",
+  },
+  invalid_content: {
+    status: 422,
+    title: "Content cannot be sent",
+    hint: "Email needs content.subject; fix the fields listed in `errors`.",
   },
   unknown_attachment: {
     status: 422,

@@ -11,6 +11,7 @@ COPY apps/admin/package.json apps/admin/
 COPY packages/shared/package.json packages/shared/
 COPY packages/providers/package.json packages/providers/
 COPY packages/client/package.json packages/client/
+COPY packages/email/package.json packages/email/
 
 FROM base AS build
 RUN pnpm install --frozen-lockfile
