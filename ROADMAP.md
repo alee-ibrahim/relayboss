@@ -19,6 +19,8 @@ provider adapters, attachment storage and an admin UI. Deferred:
 ## Responses and errors
 
 - [ ] Publish `@relayboss/client` and `@relayboss/email` to npm (today it is a workspace package; copy `packages/client/src/index.ts`).
+- [ ] Confirm with MsgOwl that one credit = one segment and that Thaana (UCS-2) segments cost one credit each
+      (`MSGOWL_BALANCE_UNIT=credits` assumes both; the docs do not say).
 - [ ] Confirm MsgOwl's exact 422 messages (balance, sender ID, recipient) against a live account; the docs only
       show `{ "message": ... }`, so RelayBoss matches the text loosely.
 - [ ] Share the alert throttle (once an hour per provider and code) across replicas.

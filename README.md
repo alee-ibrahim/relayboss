@@ -486,7 +486,8 @@ All settings are environment variables; [`.env.example`](.env.example) is a comp
 | `WHATSAPP_PROVIDER` | `none` | `evolution`, `meta`, `none` — see [Providers](#providers). |
 | `SMS_PROVIDER` | `none` | `msgowl`, `none`. |
 | `EMAIL_PROVIDER` | `none` | `cloudflare`, `none`. |
-| `SMS_BALANCE_ALERT_BELOW` | `0` | Alert operators when the SMS balance drops below this (hourly check, which also feeds the balance burn on *Costs*). `0` = no alert. |
+| `MSGOWL_BALANCE_UNIT` | `credits` | What MsgOwl's balance is: `credits` (SMS credits left, one per segment sent) or `currency` (money in `COST_SMS_CURRENCY`). See [SMS credits](#sms-credits). |
+| `SMS_BALANCE_ALERT_BELOW` | `0` | Alert operators when the SMS balance drops below this, in `MSGOWL_BALANCE_UNIT` (e.g. `20000` credits; hourly check, which also feeds days left on *Costs*). `0` = no alert. |
 | **Cost** | | Defaults of the rate table; an admin can change them on the *Cost rates* page. See [Cost tracking](#cost-tracking). |
 | `COST_DISPLAY_CURRENCY` | `MVR` | Currency analytics and the CSV export add costs up in. |
 | `COST_FX_RATES` | `USD=15.42` | Display-currency units per 1 unit of each other currency, comma-separated (`USD=15.42,EUR=16.6`). |
@@ -555,7 +556,7 @@ Authentik, ...):
 | --- | --- |
 | Message log | Search messages and follow each delivery, its provider id, fallback, errors and cost. |
 | Analytics | Volume, delivery/failure/fallback rates, time to deliver, top apps, failures by reason. |
-| Costs | Cost over time by channel, by app and sender, per (delivered) message, month to date with projection, SMS balance and days left, monthly CSV per app. |
+| Costs | Cost over time by channel, by app and sender, per (delivered) message, month to date with projection, SMS credits left, credits used per day and days left, monthly CSV per app. |
 | Cost rates | The rate table, display currency and exchange rates; recalculate estimates. |
 | Apps & keys | Apps, their senders, status webhooks and scoped API keys. |
 | Opt-outs | Phone numbers and email addresses that must not be contacted. |
@@ -580,6 +581,29 @@ MVR, USD→MVR 15.42). Changing rates (env or the *Cost rates* page) applies to 
 estimates** re-prices estimated costs with the current rates (whole calendar months) and gives older deliveries a
 cost, keeping provider-reported ones. The *Costs* page also shows the last MsgOwl balance (read hourly) and how
 many days it lasts at the last 7 days' pace.
+
+### SMS credits
+
+MsgOwl's `GET /balance` returns a bare number (`{"balance": "188799"}`) with no unit. On current MsgOwl accounts it
+is **SMS credits left**, so RelayBoss treats it as credits by default (`MSGOWL_BALANCE_UNIT=credits`):
+
+- *SMS credits left* is the balance as a count, not money.
+- *SMS credits used per day* (last 7 days, all apps) sums the segments recorded on each sent SMS; one credit per
+  segment.
+- *Days left* = credits left ÷ average credits a day over the last 7 days.
+- The money value is shown only as credits × `COST_SMS_PER_SEGMENT`, labelled *estimated*.
+- `SMS_BALANCE_ALERT_BELOW` is in credits (e.g. `20000`).
+
+Set `MSGOWL_BALANCE_UNIT=currency` for an account whose balance is money in `COST_SMS_CURRENCY`: days left then
+come from the last 7 days' SMS cost, as before.
+
+What MsgOwl documents (checked 2026-12): the [API docs](https://msgowl.com/docs) give no unit for the balance and say
+nothing about credits, segments or Unicode; the [pricing page](https://msgowl.com/pricing) prices "per SMS"
+(MVR 0.20). RelayBoss assumes the usual SMS-gateway rule: **one credit = one segment (part)**, and Thaana/emoji texts
+are sent as UCS-2, so they fill a segment at 70 characters (67 per part when split) instead of 160/153. A Thaana
+message therefore uses more credits for the same length — through more segments, not a higher per-segment charge.
+This is not confirmed by MsgOwl; compare *credits used per day* with the drop in the balance and tell us if they
+differ.
 
 Admin API: `GET /admin/api/analytics/cost`, `GET /admin/api/analytics/cost/export.csv?month=YYYY-MM` (cost per app
 for billing), `GET|PUT|DELETE /admin/api/settings/cost-rates`, `POST /admin/api/costs/recalculate`; the message

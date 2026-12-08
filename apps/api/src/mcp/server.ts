@@ -79,7 +79,7 @@ export function mcpTools(deps: Deps): McpTool[] {
         "Totals, deliveries over time by channel, delivery/failure rates and median time to deliver per channel, " +
         "WhatsApp-to-SMS fallback rate, top apps, and failures by reason, for a date range (default: last 30 days). " +
         "`cost` (display currency): cost over time by channel, by app and sender, cost per message and per delivered " +
-        "message, month to date / previous month / projection to month end, and the SMS balance with days left.",
+        "message, month to date / previous month / projection to month end, and the SMS balance (credits left) with credits a day and days left.",
       scope: "admin:read",
       readOnly: true,
       inputSchema: z.object({

@@ -61,7 +61,12 @@ const schema = z.object({
   MSGOWL_BASE_URL: z.string().default("https://rest.msgowl.com"),
   /** MsgOwl allows 50 POST/min per account; stay a little under. */
   MSGOWL_SENDS_PER_MINUTE: z.coerce.number().int().positive().default(45),
-  /** Alert operators (hourly check) when the SMS account balance drops below this. 0 = off. */
+  /**
+   * What MsgOwl's GET /balance number is: SMS credits left (default; one credit per segment sent) or money in
+   * COST_SMS_CURRENCY (older prepaid accounts).
+   */
+  MSGOWL_BALANCE_UNIT: z.enum(["credits", "currency"]).default("credits"),
+  /** Alert operators (hourly check) when the SMS balance drops below this, in MSGOWL_BALANCE_UNIT (credits by default). 0 = off. */
   SMS_BALANCE_ALERT_BELOW: z.coerce.number().nonnegative().default(0),
 
   /**

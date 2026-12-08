@@ -33,6 +33,7 @@ export function testDeps(overrides: Partial<Deps> = {}): Deps {
     SMS_PROVIDER: "none",
     MSGOWL_BASE_URL: "https://rest.msgowl.com",
     MSGOWL_SENDS_PER_MINUTE: 45,
+    MSGOWL_BALANCE_UNIT: "credits",
     SMS_BALANCE_ALERT_BELOW: 0,
     COST_DISPLAY_CURRENCY: "MVR",
     COST_FX_RATES: "USD=15.42",
