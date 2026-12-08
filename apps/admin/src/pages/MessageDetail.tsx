@@ -1,7 +1,9 @@
 import { useMutation, useQuery } from "@tanstack/react-query";
-import { ChevronDown, Download } from "lucide-react";
+import { ArrowLeftIcon, ChevronDown, Download } from "lucide-react";
 import type { ReactNode } from "react";
 import { Link, useParams } from "react-router";
+import { messageTitle } from "@/components/message-table";
+import { PageHeader } from "@/components/page-header";
 import { CHANNEL_LABEL, StatusBadge } from "@/components/status-badge";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
@@ -198,21 +200,28 @@ export function MessageDetailPage() {
 
   return (
     <div className="flex flex-col gap-6">
-      <div className="flex flex-wrap items-start justify-between gap-4">
-        <div className="flex flex-col gap-1">
-          <Link to="/messages" className="-my-2 self-start py-2 text-sm text-muted-foreground">
-            ← Messages
-          </Link>
-          <h1 className="flex flex-wrap items-center gap-2 text-xl font-semibold wrap-anywhere">
-            {m.template}
-            <Badge variant="outline">{m.lang}</Badge>
+      <PageHeader
+        title={
+          <span className="flex flex-wrap items-center gap-2">
+            {messageTitle(m)}
+            <Badge variant="outline" className="uppercase">
+              {m.lang}
+            </Badge>
             <StatusBadge status={m.status} />
-          </h1>
-          <p className="text-sm break-all text-muted-foreground">
+          </span>
+        }
+        description={
+          <span className="break-all">
             <code>{m.id}</code> · {fmtTime(m.created_at)}
-          </p>
-        </div>
-      </div>
+          </span>
+        }
+        actions={
+          <Button variant="outline" size="sm" nativeButton={false} render={<Link to="/messages" />}>
+            <ArrowLeftIcon />
+            All messages
+          </Button>
+        }
+      />
 
       <Card>
         <CardContent className="grid gap-4 text-sm sm:grid-cols-2 lg:grid-cols-4">

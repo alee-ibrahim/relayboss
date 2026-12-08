@@ -2,6 +2,7 @@ import { useQuery } from "@tanstack/react-query";
 import { useState } from "react";
 import { Link } from "react-router";
 import { Bar, BarChart, CartesianGrid, XAxis, YAxis } from "recharts";
+import { PageHeader } from "@/components/page-header";
 import { CHANNEL_LABEL } from "@/components/status-badge";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
@@ -14,7 +15,6 @@ import {
   type ChartConfig,
 } from "@/components/ui/chart";
 import { Input } from "@/components/ui/input";
-import { Label } from "@/components/ui/label";
 import { NativeSelect, NativeSelectOption } from "@/components/ui/native-select";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
@@ -49,7 +49,7 @@ function Kpi({ title, value, note }: { title: string; value: string; note?: stri
     <Card size="sm">
       <CardHeader>
         <CardDescription>{title}</CardDescription>
-        <CardTitle className="text-xl tabular-nums sm:text-2xl">{value}</CardTitle>
+        <CardTitle className="text-2xl font-semibold tabular-nums">{value}</CardTitle>
       </CardHeader>
       {note && <CardContent className="text-xs text-muted-foreground">{note}</CardContent>}
     </Card>
@@ -66,7 +66,7 @@ function Counts({ total, delivered, failed }: { total: number; delivered: number
   );
 }
 
-/** Volume, delivery and failure rates, fallback, timing, top apps and templates, and failure reasons. */
+/** Volume, delivery and failure rates, fallback, timing, top apps and failure reasons. */
 export function AnalyticsPage() {
   const [preset, setPreset] = useState<Preset>("30");
   const [fromDay, setFromDay] = useState("");
@@ -112,50 +112,45 @@ export function AnalyticsPage() {
   const hourly = volume.data?.bucket === "hour";
 
   return (
-    <div className="flex flex-col gap-6">
-      <div className="flex flex-wrap items-end gap-3">
-        <div className="flex flex-col gap-1">
-          <Label htmlFor="range">Range</Label>
-          <NativeSelect
-            id="range"
-            value={preset}
-            onChange={(e) => {
-              setPreset(e.target.value as Preset);
-              setNow(Date.now());
-            }}
-          >
-            {Object.entries(PRESETS).map(([k, label]) => (
-              <NativeSelectOption key={k} value={k}>
-                {label}
-              </NativeSelectOption>
-            ))}
-          </NativeSelect>
-        </div>
-        {preset === "custom" && (
+    <>
+      <PageHeader
+        title="Analytics"
+        description={`Volume, delivery and failure rates, fallback and timing. Times in ${TZ}.`}
+        actions={
           <>
-            <div className="flex flex-col gap-1">
-              <Label htmlFor="from">From</Label>
-              <Input id="from" type="date" value={fromDay} onChange={(e) => setFromDay(e.target.value)} />
-            </div>
-            <div className="flex flex-col gap-1">
-              <Label htmlFor="to">To</Label>
-              <Input id="to" type="date" value={toDay} onChange={(e) => setToDay(e.target.value)} />
-            </div>
+            <NativeSelect
+              id="range"
+              aria-label="Range"
+              size="sm"
+              value={preset}
+              onChange={(e) => {
+                setPreset(e.target.value as Preset);
+                setNow(Date.now());
+              }}
+            >
+              {Object.entries(PRESETS).map(([k, label]) => (
+                <NativeSelectOption key={k} value={k}>
+                  {label}
+                </NativeSelectOption>
+              ))}
+            </NativeSelect>
+            {preset === "custom" && (
+              <>
+                <Input id="from" aria-label="From" type="date" className="h-7 w-auto" value={fromDay} onChange={(e) => setFromDay(e.target.value)} />
+                <Input id="to" aria-label="To" type="date" className="h-7 w-auto" value={toDay} onChange={(e) => setToDay(e.target.value)} />
+              </>
+            )}
+            <NativeSelect id="app" aria-label="App" size="sm" value={app} onChange={(e) => setApp(e.target.value)}>
+              <NativeSelectOption value="">All apps</NativeSelectOption>
+              {apps.data?.items.map((a) => (
+                <NativeSelectOption key={a.id} value={a.id}>
+                  {a.name}
+                </NativeSelectOption>
+              ))}
+            </NativeSelect>
           </>
-        )}
-        <div className="flex flex-col gap-1">
-          <Label htmlFor="app">App</Label>
-          <NativeSelect id="app" value={app} onChange={(e) => setApp(e.target.value)}>
-            <NativeSelectOption value="">All apps</NativeSelectOption>
-            {apps.data?.items.map((a) => (
-              <NativeSelectOption key={a.id} value={a.id}>
-                {a.name}
-              </NativeSelectOption>
-            ))}
-          </NativeSelect>
-        </div>
-        <span className="text-xs text-muted-foreground sm:pb-2">Times in {TZ}</span>
-      </div>
+        }
+      />
 
       {error && (
         <Alert variant="destructive">
@@ -349,66 +344,38 @@ export function AnalyticsPage() {
 
         <Card>
           <CardHeader>
-            <CardTitle>Top templates</CardTitle>
+            <CardTitle>Failures by reason</CardTitle>
+            <CardDescription>Failed and skipped deliveries</CardDescription>
           </CardHeader>
           <CardContent>
             <Table>
               <TableHeader>
                 <TableRow>
-                  <TableHead className={stickyCol}>Template</TableHead>
-                  <TableHead className="text-right">Messages</TableHead>
-                  <TableHead className="text-right">Delivered</TableHead>
-                  <TableHead className="text-right">Failed</TableHead>
+                  <TableHead>Channel</TableHead>
+                  <TableHead>Reason</TableHead>
+                  <TableHead className="text-right">Deliveries</TableHead>
                 </TableRow>
               </TableHeader>
               <TableBody>
-                {breakdown.data?.templates.map((t) => (
-                  <TableRow key={t.template}>
-                    <TableCell className={stickyCol}>
-                      <Link to={`/messages?template=${encodeURIComponent(t.template)}`}>{t.template}</Link>
-                    </TableCell>
-                    <Counts {...t} />
+                {breakdown.data?.failures.map((f) => (
+                  <TableRow key={`${f.channel}:${f.reason}`}>
+                    <TableCell>{CHANNEL_LABEL[f.channel]}</TableCell>
+                    <TableCell className="whitespace-normal">{f.reason.replaceAll("_", " ")}</TableCell>
+                    <TableCell className="text-right tabular-nums">{f.count}</TableCell>
                   </TableRow>
                 ))}
+                {breakdown.data?.failures.length === 0 && (
+                  <TableRow>
+                    <TableCell colSpan={3} className="text-muted-foreground">
+                      No failures in this range.
+                    </TableCell>
+                  </TableRow>
+                )}
               </TableBody>
             </Table>
           </CardContent>
         </Card>
       </div>
-
-      <Card>
-        <CardHeader>
-          <CardTitle>Failures by reason</CardTitle>
-          <CardDescription>Failed and skipped deliveries</CardDescription>
-        </CardHeader>
-        <CardContent>
-          <Table>
-            <TableHeader>
-              <TableRow>
-                <TableHead>Channel</TableHead>
-                <TableHead>Reason</TableHead>
-                <TableHead className="text-right">Deliveries</TableHead>
-              </TableRow>
-            </TableHeader>
-            <TableBody>
-              {breakdown.data?.failures.map((f) => (
-                <TableRow key={`${f.channel}:${f.reason}`}>
-                  <TableCell>{CHANNEL_LABEL[f.channel]}</TableCell>
-                  <TableCell className="whitespace-normal">{f.reason.replaceAll("_", " ")}</TableCell>
-                  <TableCell className="text-right tabular-nums">{f.count}</TableCell>
-                </TableRow>
-              ))}
-              {breakdown.data?.failures.length === 0 && (
-                <TableRow>
-                  <TableCell colSpan={3} className="text-muted-foreground">
-                    No failures in this range.
-                  </TableCell>
-                </TableRow>
-              )}
-            </TableBody>
-          </Table>
-        </CardContent>
-      </Card>
-    </div>
+    </>
   );
 }

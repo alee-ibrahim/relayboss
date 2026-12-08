@@ -1,21 +1,24 @@
 import { keepPreviousData, useQuery } from "@tanstack/react-query";
-import { SearchIcon, SlidersHorizontalIcon } from "lucide-react";
-import { useState } from "react";
-import { Link, useNavigate, useSearchParams } from "react-router";
-import { CHANNEL_LABEL, ChannelStatus, StatusBadge } from "@/components/status-badge";
+import { ChevronLeftIcon, ChevronRightIcon, RefreshCwIcon, SearchIcon, SlidersHorizontalIcon, XIcon } from "lucide-react";
+import { useEffect, useState } from "react";
+import { useSearchParams } from "react-router";
+import { DateRangeFilter, fmtDayRange } from "@/components/date-range-filter";
+import { FacetedFilter, type FacetOption } from "@/components/faceted-filter";
+import { MessageCards, MessagesEmpty, MessageTable } from "@/components/message-table";
+import { PageHeader } from "@/components/page-header";
+import { CHANNEL_LABEL, ChannelIcon } from "@/components/status-badge";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import { Card, CardAction, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
+import { Card, CardFooter } from "@/components/ui/card";
 import { Drawer, DrawerContent, DrawerFooter, DrawerHeader, DrawerTitle, DrawerTrigger } from "@/components/ui/drawer";
-import { useIsMobile } from "@/hooks/use-mobile";
 import { Input } from "@/components/ui/input";
+import { InputGroup, InputGroupAddon, InputGroupInput } from "@/components/ui/input-group";
 import { Label } from "@/components/ui/label";
 import { NativeSelect, NativeSelectOption } from "@/components/ui/native-select";
-import { Skeleton } from "@/components/ui/skeleton";
-import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
-import { api, unwrap, type MessageItem } from "@/lib/api";
-import { fmtRelative, fmtTime, localDayIso } from "@/lib/format";
+import { useIsMobile } from "@/hooks/use-mobile";
+import { api, unwrap } from "@/lib/api";
+import { localDayIso } from "@/lib/format";
 
 const CHANNELS = ["whatsapp", "sms", "email"] as const;
 const STATUSES = ["queued", "sending", "delivered", "partial", "failed"] as const;
@@ -26,36 +29,47 @@ type Channel = (typeof CHANNELS)[number];
 type Status = (typeof STATUSES)[number];
 type DeliveryStatus = (typeof DELIVERY_STATUSES)[number];
 
-const FILTER_KEYS = ["app", "channel", "status", "delivery_status", "template", "from", "to", "q"] as const;
+const FILTER_KEYS = ["app", "channel", "status", "delivery_status", "from", "to", "q"] as const;
 type FilterKey = (typeof FILTER_KEYS)[number];
+type FacetKey = "app" | "channel" | "status" | "delivery_status";
 
-function senderOf(m: MessageItem): string {
-  const s = m.senders;
-  return [s.email?.address, s.sms, s.whatsapp].filter(Boolean).join(", ") || "default";
-}
+const FACET_LABEL: Record<FacetKey, string> = {
+  app: "App",
+  channel: "Channel",
+  status: "Status",
+  delivery_status: "Delivery",
+};
 
 /** Every message sent, newest first: filters live in the URL, pages are cursor-based. */
 export function MessagesPage() {
   const [params, setParams] = useSearchParams();
-  const navigate = useNavigate();
   const f = Object.fromEntries(FILTER_KEYS.map((k) => [k, params.get(k) ?? ""])) as Record<FilterKey, string>;
   const [search, setSearch] = useState(f.q);
   // Cursors of the pages before the current one, and the current page's cursor.
   const [stack, setStack] = useState<string[]>([]);
   const [cursor, setCursor] = useState<string | undefined>(undefined);
 
-  const setFilter = (key: FilterKey, value: string) => {
+  const setFilters = (values: Partial<Record<FilterKey, string>>) => {
     const next = new URLSearchParams(params);
-    if (value) next.set(key, value);
-    else next.delete(key);
-    if (key === "app") next.delete("template");
+    for (const [key, value] of Object.entries(values)) {
+      if (value) next.set(key, value);
+      else next.delete(key);
+    }
     setParams(next, { replace: true });
     setStack([]);
     setCursor(undefined);
   };
+  const setFilter = (key: FilterKey, value: string) => setFilters({ [key]: value });
+
+  // The search box applies itself after a short pause in typing.
+  useEffect(() => {
+    const q = search.trim();
+    if (q === (params.get("q") ?? "")) return;
+    const t = setTimeout(() => setFilter("q", q), 400);
+    return () => clearTimeout(t);
+  });
 
   const apps = useQuery({ queryKey: ["apps"], queryFn: async () => unwrap(await api.apps.$get()) });
-  const templates = useQuery({ queryKey: ["templates"], queryFn: async () => unwrap(await api.templates.$get()) });
 
   const list = useQuery({
     queryKey: ["messages", f, cursor],
@@ -70,7 +84,6 @@ export function MessagesPage() {
             ...(f.channel ? { channel: f.channel as Channel } : {}),
             ...(f.status ? { status: f.status as Status } : {}),
             ...(f.delivery_status ? { delivery_status: f.delivery_status as DeliveryStatus } : {}),
-            ...(f.template ? { template: f.template } : {}),
             ...(f.from ? { from: localDayIso(f.from) } : {}),
             ...(f.to ? { to: localDayIso(f.to, 1) } : {}),
             ...(f.q ? { q: f.q } : {}),
@@ -80,14 +93,20 @@ export function MessagesPage() {
       ),
   });
 
-  const templateOptions = (templates.data?.items ?? []).filter((t) => !f.app || t.appId === f.app);
   const filtered = FILTER_KEYS.some((k) => f[k]);
+
+  const facets: Record<FacetKey, FacetOption[]> = {
+    app: (apps.data?.items ?? []).map((a) => ({ value: a.id, label: a.name })),
+    channel: CHANNELS.map((c) => ({ value: c, label: CHANNEL_LABEL[c]!, icon: <ChannelIcon channel={c} className="size-4 text-muted-foreground" /> })),
+    status: STATUSES.map((s) => ({ value: s, label: s })),
+    delivery_status: DELIVERY_STATUSES.map((s) => ({ value: s, label: s })),
+  };
+  const facetLabel = (key: FacetKey) => facets[key].find((o) => o.value === f[key])?.label ?? f[key];
 
   const isMobile = useIsMobile();
   const [filtersOpen, setFiltersOpen] = useState(false);
   // Filters other than the free-text search, counted on the phone's "Filters" button.
   const activeFilters = FILTER_KEYS.filter((k) => k !== "q" && f[k]).length;
-  const selectClass = isMobile ? "w-full" : undefined;
   const clearAll = () => {
     setSearch("");
     setParams(new URLSearchParams(), { replace: true });
@@ -95,68 +114,62 @@ export function MessagesPage() {
     setCursor(undefined);
   };
 
-  const filterFields = (
+  const items = list.data?.items;
+  const first = stack.length * PAGE_SIZE + 1;
+  const canPrev = stack.length > 0 || !!cursor;
+  const canNext = !!list.data?.next_cursor && !list.isPlaceholderData;
+  const prevPage = () => {
+    const prev = [...stack];
+    const c = prev.pop();
+    setStack(prev);
+    setCursor(c || undefined);
+  };
+  const nextPage = () => {
+    setStack([...stack, cursor ?? ""]);
+    setCursor(list.data?.next_cursor ?? undefined);
+  };
+  const pager = (
     <>
-      <div className="flex flex-col gap-1">
-        <Label htmlFor="app">App</Label>
-        <NativeSelect id="app" className={selectClass} value={f.app} onChange={(e) => setFilter("app", e.target.value)}>
-          <NativeSelectOption value="">All apps</NativeSelectOption>
-          {apps.data?.items.map((a) => (
-            <NativeSelectOption key={a.id} value={a.id}>
-              {a.name}
-            </NativeSelectOption>
-          ))}
-        </NativeSelect>
-      </div>
-      <div className="flex flex-col gap-1">
-        <Label htmlFor="template">Template</Label>
-        <NativeSelect id="template" className={selectClass} value={f.template} onChange={(e) => setFilter("template", e.target.value)}>
-          <NativeSelectOption value="">All templates</NativeSelectOption>
-          {templateOptions.map((t) => (
-            <NativeSelectOption key={t.id} value={t.key}>
-              {t.key}
-            </NativeSelectOption>
-          ))}
-        </NativeSelect>
-      </div>
-      <div className="flex flex-col gap-1">
-        <Label htmlFor="channel">Channel</Label>
-        <NativeSelect id="channel" className={selectClass} value={f.channel} onChange={(e) => setFilter("channel", e.target.value)}>
-          <NativeSelectOption value="">All channels</NativeSelectOption>
-          {CHANNELS.map((c) => (
-            <NativeSelectOption key={c} value={c}>
-              {CHANNEL_LABEL[c]}
-            </NativeSelectOption>
-          ))}
-        </NativeSelect>
-      </div>
-      <div className="flex flex-col gap-1">
-        <Label htmlFor="delivery_status">Delivery</Label>
-        <NativeSelect
-          id="delivery_status"
-          className={selectClass}
-          value={f.delivery_status}
-          onChange={(e) => setFilter("delivery_status", e.target.value)}
-        >
-          <NativeSelectOption value="">Any delivery state</NativeSelectOption>
-          {DELIVERY_STATUSES.map((s) => (
-            <NativeSelectOption key={s} value={s}>
-              {s}
-            </NativeSelectOption>
-          ))}
-        </NativeSelect>
-      </div>
-      <div className="flex flex-col gap-1">
-        <Label htmlFor="status">Message</Label>
-        <NativeSelect id="status" className={selectClass} value={f.status} onChange={(e) => setFilter("status", e.target.value)}>
-          <NativeSelectOption value="">Any status</NativeSelectOption>
-          {STATUSES.map((s) => (
-            <NativeSelectOption key={s} value={s}>
-              {s}
-            </NativeSelectOption>
-          ))}
-        </NativeSelect>
-      </div>
+      <Button variant="outline" size="sm" disabled={!canPrev} onClick={prevPage}>
+        <ChevronLeftIcon />
+        Previous
+      </Button>
+      <Button variant="outline" size="sm" disabled={!canNext} onClick={nextPage}>
+        Next
+        <ChevronRightIcon />
+      </Button>
+    </>
+  );
+
+  const empty = (
+    <MessagesEmpty
+      filtered={filtered}
+      action={
+        filtered && (
+          <Button variant="outline" size="sm" onClick={clearAll}>
+            Clear filters
+          </Button>
+        )
+      }
+    />
+  );
+
+  // Phones: the filters as labelled native selects in a bottom drawer.
+  const mobileFilterFields = (
+    <>
+      {(["app", "channel", "delivery_status", "status"] as const).map((key) => (
+        <div key={key} className="flex flex-col gap-1">
+          <Label htmlFor={key}>{key === "status" ? "Message" : FACET_LABEL[key]}</Label>
+          <NativeSelect id={key} className="w-full" value={f[key]} onChange={(e) => setFilter(key, e.target.value)}>
+            <NativeSelectOption value="">Any</NativeSelectOption>
+            {facets[key].map((o) => (
+              <NativeSelectOption key={o.value} value={o.value}>
+                {o.label}
+              </NativeSelectOption>
+            ))}
+          </NativeSelect>
+        </div>
+      ))}
       <div className="flex flex-col gap-1">
         <Label htmlFor="from">From</Label>
         <Input id="from" type="date" value={f.from} onChange={(e) => setFilter("from", e.target.value)} />
@@ -168,30 +181,53 @@ export function MessagesPage() {
     </>
   );
 
+  const chips = [
+    ...(Object.keys(FACET_LABEL) as FacetKey[])
+      .filter((k) => f[k])
+      .map((k) => ({ key: k, label: `${FACET_LABEL[k]}: ${facetLabel(k)}`, clear: () => setFilter(k, "") })),
+    ...(f.from || f.to ? [{ key: "date", label: `Date: ${fmtDayRange(f.from, f.to)}`, clear: () => setFilters({ from: "", to: "" }) }] : []),
+    ...(f.q
+      ? [
+          {
+            key: "q",
+            label: `Search: ${f.q}`,
+            clear: () => {
+              setSearch("");
+              setFilter("q", "");
+            },
+          },
+        ]
+      : []),
+  ];
+
   return (
-    <div className="flex flex-col gap-4">
+    <>
+      <PageHeader
+        title="Messages"
+        description="Every message sent through RelayBoss, newest first. Open one for its deliveries, content and events."
+        actions={
+          <Button variant="outline" size="sm" onClick={() => void list.refetch()} disabled={list.isFetching}>
+            <RefreshCwIcon className={list.isFetching ? "animate-spin" : undefined} />
+            Refresh
+          </Button>
+        }
+      />
+
       {isMobile ? (
-        // Phones: search on top, the other filters in a bottom drawer.
         <div className="flex flex-col gap-2">
-          <form
-            className="flex gap-2"
-            onSubmit={(e) => {
-              e.preventDefault();
-              setFilter("q", search.trim());
-            }}
-          >
-            <Input
+          <InputGroup className="h-10">
+            <InputGroupAddon>
+              <SearchIcon />
+            </InputGroupAddon>
+            <InputGroupInput
               id="q"
               type="search"
               aria-label="Search"
-              placeholder="Id, phone, email or idempotency key"
+              placeholder="Subject, content, recipient or id"
               value={search}
               onChange={(e) => setSearch(e.target.value)}
             />
-            <Button type="submit" variant="secondary" size="icon" aria-label="Search">
-              <SearchIcon />
-            </Button>
-          </form>
+          </InputGroup>
           <div className="flex gap-2">
             <Drawer open={filtersOpen} onOpenChange={setFiltersOpen} showSwipeHandle>
               <DrawerTrigger render={<Button variant="outline" className="flex-1" />}>
@@ -203,7 +239,7 @@ export function MessagesPage() {
                 <DrawerHeader>
                   <DrawerTitle>Filters</DrawerTitle>
                 </DrawerHeader>
-                <div className="grid min-h-0 gap-3 overflow-y-auto p-4">{filterFields}</div>
+                <div className="grid min-h-0 gap-3 overflow-y-auto p-4">{mobileFilterFields}</div>
                 <DrawerFooter className="flex-row pb-[max(1rem,env(safe-area-inset-bottom))]">
                   {filtered && (
                     <Button variant="outline" className="flex-1" onClick={clearAll}>
@@ -224,33 +260,44 @@ export function MessagesPage() {
           </div>
         </div>
       ) : (
-        <form
-          className="flex flex-wrap items-end gap-3"
-          onSubmit={(e) => {
-            e.preventDefault();
-            setFilter("q", search.trim());
-          }}
-        >
-          <div className="flex flex-col gap-1">
-            <Label htmlFor="q">Search</Label>
-            <Input
-              id="q"
-              className="w-72"
-              placeholder="Message id, phone, email or idempotency key"
-              value={search}
-              onChange={(e) => setSearch(e.target.value)}
-            />
+        <div className="flex flex-col gap-3">
+          <div className="flex flex-wrap items-center gap-2">
+            <InputGroup className="w-72">
+              <InputGroupAddon>
+                <SearchIcon />
+              </InputGroupAddon>
+              <InputGroupInput
+                id="q"
+                aria-label="Search"
+                placeholder="Search subject, content, recipient or id…"
+                value={search}
+                onChange={(e) => setSearch(e.target.value)}
+              />
+            </InputGroup>
+            {(Object.keys(FACET_LABEL) as FacetKey[]).map((k) => (
+              <FacetedFilter key={k} title={FACET_LABEL[k]} options={facets[k]} value={f[k]} onChange={(v) => setFilter(k, v)} />
+            ))}
+            <DateRangeFilter from={f.from} to={f.to} onChange={(from, to) => setFilters({ from, to })} />
+            {filtered && (
+              <Button variant="ghost" size="sm" onClick={clearAll}>
+                Reset
+                <XIcon />
+              </Button>
+            )}
           </div>
-          {filterFields}
-          <Button type="submit" variant="secondary">
-            Search
-          </Button>
-          {filtered && (
-            <Button type="button" variant="ghost" onClick={clearAll}>
-              Clear
-            </Button>
+          {chips.length > 0 && (
+            <div className="flex flex-wrap items-center gap-1.5">
+              {chips.map((c) => (
+                <Badge key={c.key} variant="secondary" className="h-6 gap-1 pr-0.5 font-normal">
+                  <span className="max-w-64 truncate">{c.label}</span>
+                  <Button variant="ghost" size="icon-xs" className="size-5 rounded-full" aria-label={`Remove ${c.label}`} onClick={c.clear}>
+                    <XIcon />
+                  </Button>
+                </Badge>
+              ))}
+            </div>
           )}
-        </form>
+        </div>
       )}
 
       {list.error && (
@@ -259,124 +306,27 @@ export function MessagesPage() {
         </Alert>
       )}
 
-      {/* Phones and portrait tablets: one card per message. */}
-      <div className="flex flex-col gap-2 lg:hidden">
-        {list.isPending && Array.from({ length: 6 }, (_, i) => <Skeleton key={i} className="h-24 w-full rounded-xl" />)}
-        {list.data?.items.map((m) => (
-          <Link key={m.id} to={`/messages/${m.id}`} className="rounded-xl focus-visible:ring-3 focus-visible:ring-ring/50 focus-visible:outline-none">
-            <Card size="sm" className="active:bg-muted/50">
-              <CardHeader>
-                <CardTitle className="truncate">{[m.to_email, m.to_phone].filter(Boolean).join(", ")}</CardTitle>
-                <CardDescription className="truncate">
-                  {m.template} ({m.lang}) · {m.app}
-                </CardDescription>
-                <CardAction>
-                  <StatusBadge status={m.status} />
-                </CardAction>
-              </CardHeader>
-              <CardContent className="flex flex-wrap items-center justify-between gap-2">
-                <div className="flex flex-wrap gap-2">
-                  {m.channels.map((c) => (
-                    <ChannelStatus key={c.delivery_id} channel={c.channel} status={c.status} />
-                  ))}
-                </div>
-                <span className="text-xs text-muted-foreground" title={fmtTime(m.created_at)}>
-                  {fmtRelative(m.created_at)}
-                </span>
-              </CardContent>
-            </Card>
-          </Link>
-        ))}
-        {list.data?.items.length === 0 && (
-          <p className="py-6 text-center text-muted-foreground">No messages{filtered ? " match these filters" : " yet"}.</p>
-        )}
+      <div className="flex flex-col gap-3 lg:hidden">
+        <MessageCards items={items} loading={list.isPending} empty={empty} />
+        <div className="flex items-center justify-end gap-2 text-sm text-muted-foreground">
+          <span>Page {stack.length + 1}</span>
+          {pager}
+        </div>
       </div>
 
-      <div className="hidden lg:block">
-      <Table>
-        <TableHeader>
-          <TableRow>
-            <TableHead>Sent</TableHead>
-            <TableHead>To</TableHead>
-            <TableHead>Template</TableHead>
-            <TableHead>App</TableHead>
-            <TableHead>Channels</TableHead>
-            <TableHead>From</TableHead>
-            <TableHead>Status</TableHead>
-          </TableRow>
-        </TableHeader>
-        <TableBody>
-          {list.isPending &&
-            Array.from({ length: 8 }, (_, i) => (
-              <TableRow key={i}>
-                <TableCell colSpan={7}>
-                  <Skeleton className="h-5 w-full" />
-                </TableCell>
-              </TableRow>
-            ))}
-          {list.data?.items.map((m) => (
-            <TableRow key={m.id} className="cursor-pointer" onClick={() => navigate(`/messages/${m.id}`)}>
-              <TableCell title={fmtTime(m.created_at)}>
-                <Link to={`/messages/${m.id}`} onClick={(e) => e.stopPropagation()}>
-                  {fmtRelative(m.created_at)}
-                </Link>
-              </TableCell>
-              <TableCell>{[m.to_email, m.to_phone].filter(Boolean).join(", ")}</TableCell>
-              <TableCell>
-                {m.template} <span className="text-muted-foreground">({m.lang})</span>
-              </TableCell>
-              <TableCell>{m.app}</TableCell>
-              <TableCell>
-                <div className="flex flex-wrap gap-2">
-                  {m.channels.map((c) => (
-                    <ChannelStatus key={c.delivery_id} channel={c.channel} status={c.status} />
-                  ))}
-                </div>
-              </TableCell>
-              <TableCell className="text-muted-foreground">{senderOf(m)}</TableCell>
-              <TableCell>
-                <StatusBadge status={m.status} />
-              </TableCell>
-            </TableRow>
-          ))}
-          {list.data?.items.length === 0 && (
-            <TableRow>
-              <TableCell colSpan={7} className="text-muted-foreground">
-                No messages{filtered ? " match these filters" : " yet"}.
-              </TableCell>
-            </TableRow>
-          )}
-        </TableBody>
-      </Table>
-      </div>
-
-      <div className="flex items-center justify-end gap-2">
-        <span className="text-sm text-muted-foreground">Page {stack.length + 1}</span>
-        <Button
-          variant="outline"
-          size="sm"
-          disabled={stack.length === 0 && !cursor}
-          onClick={() => {
-            const prev = [...stack];
-            const c = prev.pop();
-            setStack(prev);
-            setCursor(c || undefined);
-          }}
-        >
-          Previous
-        </Button>
-        <Button
-          variant="outline"
-          size="sm"
-          disabled={!list.data?.next_cursor || list.isPlaceholderData}
-          onClick={() => {
-            setStack([...stack, cursor ?? ""]);
-            setCursor(list.data?.next_cursor ?? undefined);
-          }}
-        >
-          Next
-        </Button>
-      </div>
-    </div>
+      <Card className="hidden gap-0 py-0 lg:flex">
+        <MessageTable items={items} loading={list.isPending} rows={10} empty={empty} />
+        <CardFooter className="justify-between border-t py-3 text-sm text-muted-foreground">
+          <span className="tabular-nums">
+            {items && items.length > 0 ? `Showing ${first}–${first + items.length - 1}` : "No results"}
+            {list.data?.next_cursor ? " · more available" : ""}
+          </span>
+          <div className="flex items-center gap-2">
+            <span className="mr-1 tabular-nums">Page {stack.length + 1}</span>
+            {pager}
+          </div>
+        </CardFooter>
+      </Card>
+    </>
   );
 }

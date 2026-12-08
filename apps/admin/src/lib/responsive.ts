@@ -14,6 +14,3 @@ export const cardHeaderStack = "max-sm:flex max-sm:flex-col";
 
 /** The CardAction inside a `cardHeaderStack` header: buttons wrap under the description on phones. */
 export const cardActionStack = "flex flex-wrap gap-2 max-sm:mt-2";
-
-/** A page intro line with a primary button: side by side from `sm`, stacked on phones. */
-export const pageIntro = "flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between";

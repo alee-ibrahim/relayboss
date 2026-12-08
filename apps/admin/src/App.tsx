@@ -1,95 +1,95 @@
-import { MenuIcon } from "lucide-react";
-import { useState } from "react";
-import { NavLink, Navigate, Route, Routes, useLocation } from "react-router";
-import logoUrl from "@/assets/icon.svg";
-import { Button, buttonVariants } from "@/components/ui/button";
-import { Sheet, SheetContent, SheetHeader, SheetTitle, SheetTrigger } from "@/components/ui/sheet";
+import { Fragment } from "react";
+import { Link, Navigate, Route, Routes, useLocation } from "react-router";
+import { AppSidebar, isActivePath, NAV_GROUPS } from "@/components/app-sidebar";
+import { PageHeader } from "@/components/page-header";
+import {
+  Breadcrumb,
+  BreadcrumbItem,
+  BreadcrumbLink,
+  BreadcrumbList,
+  BreadcrumbPage,
+  BreadcrumbSeparator,
+} from "@/components/ui/breadcrumb";
+import { Separator } from "@/components/ui/separator";
+import { SidebarInset, SidebarProvider, SidebarTrigger } from "@/components/ui/sidebar";
+import { TooltipProvider } from "@/components/ui/tooltip";
 import { AgentsPage } from "@/pages/Agents";
 import { AnalyticsPage } from "@/pages/Analytics";
 import { AppsPage } from "@/pages/Apps";
 import { MessageDetailPage } from "@/pages/MessageDetail";
 import { MessagesPage } from "@/pages/Messages";
 import { OptOutsPage } from "@/pages/OptOuts";
-import { TemplatesPage } from "@/pages/Templates";
+import { OverviewPage } from "@/pages/Overview";
+import { SendersPage } from "@/pages/Senders";
 import { WhatsAppPage } from "@/pages/WhatsApp";
 
-const NAV = [
-  { to: "/messages", label: "Messages" },
-  { to: "/analytics", label: "Analytics" },
-  { to: "/templates", label: "Templates" },
-  { to: "/apps", label: "Apps & keys" },
-  { to: "/opt-outs", label: "Opt-outs" },
-  { to: "/agents", label: "Agents & audit" },
-  { to: "/whatsapp", label: "WhatsApp" },
-];
+const NAV = NAV_GROUPS.flatMap((g) => g.items);
 
-export function App() {
-  const [menuOpen, setMenuOpen] = useState(false);
+/** "RelayBoss / Messages / msg_01…" for the header. */
+function Crumbs() {
   const { pathname } = useLocation();
-  const current = NAV.find((n) => pathname.startsWith(n.to));
+  const section = NAV.find((n) => n.to !== "/" && isActivePath(n.to, pathname)) ?? NAV[0]!;
+  const rest = pathname.slice(section.to.length).split("/").filter(Boolean);
+  const trail = [{ label: section.label, to: section.to }, ...rest.map((r) => ({ label: decodeURIComponent(r), to: "" }))];
 
   return (
-    <div className="flex min-h-svh flex-col">
-      <header className="sticky top-0 z-40 flex items-center gap-1 border-b bg-background py-2 pt-[max(0.5rem,env(safe-area-inset-top))] pr-[max(1rem,env(safe-area-inset-right))] pl-[max(1rem,env(safe-area-inset-left))]">
-        {/* Below lg the links do not fit on one line: they move into a sheet behind a menu button. */}
-        <Sheet open={menuOpen} onOpenChange={setMenuOpen}>
-          <SheetTrigger render={<Button variant="ghost" size="icon" className="-ml-2 lg:hidden" aria-label="Open menu" />}>
-            <MenuIcon />
-          </SheetTrigger>
-          <SheetContent side="left" className="pt-[env(safe-area-inset-top)] pb-[env(safe-area-inset-bottom)]">
-            <SheetHeader>
-              <SheetTitle className="flex items-center gap-2">
-                <img src={logoUrl} alt="" className="size-6" />
-                RelayBoss
-              </SheetTitle>
-            </SheetHeader>
-            <nav className="flex flex-col gap-1 px-2">
-              {NAV.map((n) => (
-                <NavLink
-                  key={n.to}
-                  to={n.to}
-                  onClick={() => setMenuOpen(false)}
-                  className={({ isActive }) =>
-                    buttonVariants({ variant: isActive ? "secondary" : "ghost", size: "lg", className: "h-11 justify-start text-base" })
-                  }
-                >
-                  {n.label}
-                </NavLink>
-              ))}
-            </nav>
-          </SheetContent>
-        </Sheet>
-        <span className="mr-4 flex items-center gap-2 font-semibold">
-          <img src={logoUrl} alt="" className="size-6" />
-          RelayBoss
-        </span>
-        {current && <span className="truncate text-muted-foreground lg:hidden">{current.label}</span>}
-        <nav className="hidden flex-wrap items-center gap-1 lg:flex">
-          {NAV.map((n) => (
-            <NavLink
-              key={n.to}
-              to={n.to}
-              className={({ isActive }) => buttonVariants({ variant: isActive ? "secondary" : "ghost", size: "sm" })}
-            >
-              {n.label}
-            </NavLink>
-          ))}
-        </nav>
-      </header>
-      <main className="min-w-0 flex-1 p-4 pr-[max(1rem,env(safe-area-inset-right))] pb-[max(1rem,env(safe-area-inset-bottom))] pl-[max(1rem,env(safe-area-inset-left))]">
-        <Routes>
-          <Route path="/" element={<Navigate to="/messages" replace />} />
-          <Route path="/messages" element={<MessagesPage />} />
-          <Route path="/messages/:id" element={<MessageDetailPage />} />
-          <Route path="/analytics" element={<AnalyticsPage />} />
-          <Route path="/templates" element={<TemplatesPage />} />
-          <Route path="/apps" element={<AppsPage />} />
-          <Route path="/opt-outs" element={<OptOutsPage />} />
-          <Route path="/agents" element={<AgentsPage />} />
-          <Route path="/whatsapp" element={<WhatsAppPage />} />
-          <Route path="*" element={<Navigate to="/messages" replace />} />
-        </Routes>
-      </main>
-    </div>
+    <Breadcrumb className="min-w-0">
+      <BreadcrumbList className="flex-nowrap">
+        <BreadcrumbItem className="hidden md:inline-flex">
+          <BreadcrumbLink render={<Link to="/" />}>RelayBoss</BreadcrumbLink>
+        </BreadcrumbItem>
+        {trail.map((c, i) => (
+          <Fragment key={i}>
+            <BreadcrumbSeparator className={i === 0 ? "hidden md:block" : undefined} />
+            <BreadcrumbItem className="min-w-0">
+              {i === trail.length - 1 ? (
+                <BreadcrumbPage className="truncate">{c.label}</BreadcrumbPage>
+              ) : (
+                <BreadcrumbLink render={<Link to={c.to} />}>{c.label}</BreadcrumbLink>
+              )}
+            </BreadcrumbItem>
+          </Fragment>
+        ))}
+      </BreadcrumbList>
+    </Breadcrumb>
+  );
+}
+
+export function App() {
+  return (
+    <TooltipProvider>
+      <SidebarProvider>
+        <AppSidebar />
+        <SidebarInset className="min-w-0">
+          <header className="sticky top-0 z-30 flex h-14 shrink-0 items-center gap-2 border-b bg-background/95 pt-[env(safe-area-inset-top)] pr-[max(1rem,env(safe-area-inset-right))] pl-[max(1rem,env(safe-area-inset-left))] backdrop-blur supports-[backdrop-filter]:bg-background/80">
+            <SidebarTrigger className="-ml-1" aria-label="Toggle menu" />
+            <Separator orientation="vertical" className="mr-2 data-[orientation=vertical]:h-4" />
+            <Crumbs />
+          </header>
+          <div className="mx-auto flex w-full max-w-[1400px] min-w-0 flex-1 flex-col gap-6 px-4 py-6 pr-[max(1rem,env(safe-area-inset-right))] pb-[max(1.5rem,env(safe-area-inset-bottom))] pl-[max(1rem,env(safe-area-inset-left))] md:px-6 lg:px-8 lg:py-8">
+            <Routes>
+              <Route path="/" element={<OverviewPage />} />
+              <Route path="/messages" element={<MessagesPage />} />
+              <Route path="/messages/:id" element={<MessageDetailPage />} />
+              <Route path="/analytics" element={<AnalyticsPage />} />
+              <Route path="/apps" element={<AppsPage />} />
+              <Route path="/senders" element={<SendersPage />} />
+              <Route path="/opt-outs" element={<OptOutsPage />} />
+              <Route path="/agents" element={<AgentsPage />} />
+              <Route
+                path="/whatsapp"
+                element={
+                  <>
+                    <PageHeader title="WhatsApp" description="Connection to the WhatsApp provider, and what happens while it is down." />
+                    <WhatsAppPage />
+                  </>
+                }
+              />
+              <Route path="*" element={<Navigate to="/" replace />} />
+            </Routes>
+          </div>
+        </SidebarInset>
+      </SidebarProvider>
+    </TooltipProvider>
   );
 }
