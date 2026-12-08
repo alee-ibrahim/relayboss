@@ -60,8 +60,6 @@ export async function downloadAttachment(messageId: string, attachment: { id: st
   a.click();
   setTimeout(() => URL.revokeObjectURL(url), 10_000);
 }
-export type TemplateList = InferResponseType<typeof api.templates.$get, 200>;
-export type TemplateItem = TemplateList["items"][number];
 export type AppList = InferResponseType<typeof api.apps.$get, 200>;
 export type AppItem = AppList["items"][number];
 

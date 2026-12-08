@@ -4,13 +4,15 @@ import { CheckboxList } from "@/components/checkbox-list";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import { Card, CardAction, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
+import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { ResponsiveDialog, ResponsiveDialogFooter } from "@/components/responsive-dialog";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { api, unwrap } from "@/lib/api";
-import { cardActionStack, cardHeaderStack, stickyCol } from "@/lib/responsive";
+import { cardHeaderStack, stickyCol } from "@/lib/responsive";
+import { PageHeader } from "@/components/page-header";
+import { PlusIcon } from "lucide-react";
 
 const ADMIN_SCOPES = ["admin:read", "admin:write"] as const;
 type AdminScope = (typeof ADMIN_SCOPES)[number];
@@ -30,11 +32,20 @@ export function AgentsPage() {
 
   return (
     <div className="flex flex-col gap-4">
-      <p className="text-muted-foreground">
-        Admin tokens let AI agents and scripts use the admin API and the MCP endpoint at <code>/mcp</code>. admin:read sees
-        messages, templates, apps and senders; admin:write also edits templates, senders and opt-outs and can send test
-        messages. Tokens can never create API keys, apps or other tokens.
-      </p>
+      <PageHeader
+        title="Agents & audit"
+        description={
+          <>
+            Tokens for AI agents and scripts on the admin API and <code>/mcp</code>, and a log of every admin change.
+          </>
+        }
+        actions={
+          <Button onClick={() => setCreating(true)}>
+            <PlusIcon />
+            New token
+          </Button>
+        }
+      />
 
       {secret && (
         <Alert>
@@ -46,12 +57,11 @@ export function AgentsPage() {
       <Card>
         <CardHeader className={cardHeaderStack}>
           <CardTitle>Admin tokens</CardTitle>
-          <CardDescription>Send as Authorization: Bearer rba_…</CardDescription>
-          <CardAction className={cardActionStack}>
-            <Button size="sm" onClick={() => setCreating(true)}>
-              New token
-            </Button>
-          </CardAction>
+          <CardDescription>
+            Send as <code>Authorization: Bearer rba_…</code>. admin:read sees messages, apps and senders; admin:write also edits
+            senders and opt-outs and can send test messages. Tokens never create API keys, apps or other
+            tokens.
+          </CardDescription>
         </CardHeader>
         <CardContent>
           {tokens.error && (

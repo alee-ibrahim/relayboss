@@ -1,5 +1,7 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { PlusIcon } from "lucide-react";
 import { useState } from "react";
+import { PageHeader } from "@/components/page-header";
 import { CheckboxList } from "@/components/checkbox-list";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
@@ -11,7 +13,7 @@ import { Label } from "@/components/ui/label";
 import { NativeSelect, NativeSelectOption } from "@/components/ui/native-select";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { api, unwrap, type AppItem } from "@/lib/api";
-import { cardActionStack, cardHeaderStack, pageIntro, stickyCol } from "@/lib/responsive";
+import { cardActionStack, cardHeaderStack, stickyCol } from "@/lib/responsive";
 
 const KEY_SCOPES = ["messages:send", "messages:read", "attachments:write"] as const;
 const CHANNELS = ["whatsapp", "sms", "email"] as const;
@@ -27,12 +29,16 @@ export function AppsPage() {
 
   return (
     <div className="flex flex-col gap-4">
-      <div className={pageIntro}>
-        <p className="text-muted-foreground">
-          Apps call the API with their own keys and send as their own senders. Templates are namespaced by app id.
-        </p>
-        <Button onClick={() => setCreating(true)}>New app</Button>
-      </div>
+      <PageHeader
+        title="Apps & keys"
+        description="Each app calls the API with its own keys and sends as its own senders."
+        actions={
+          <Button onClick={() => setCreating(true)}>
+            <PlusIcon />
+            New app
+          </Button>
+        }
+      />
 
       {secret && (
         <Alert>
@@ -53,8 +59,7 @@ export function AppsPage() {
               {a.name} <Badge variant="outline">{a.id}</Badge> {a.disabled && <Badge variant="destructive">disabled</Badge>}
             </CardTitle>
             <CardDescription className="wrap-anywhere">
-              {a.rateLimitPerMinute}/min · webhook: {a.statusWebhookUrl ?? "none"} · templates:{" "}
-              {a.allowedTemplates?.length ? a.allowedTemplates.join(", ") : `${a.id}.*`}
+              {a.rateLimitPerMinute}/min · webhook: {a.statusWebhookUrl ?? "none"}
             </CardDescription>
             <CardAction className={cardActionStack}>
               <Button variant="outline" size="sm" onClick={() => setSenderFor(a.id)}>
@@ -435,7 +440,7 @@ function NewAppDialog({ open, onClose, onCreated }: { open: boolean; onClose: ()
           }}
         >
           <div className="flex flex-col gap-2">
-            <Label htmlFor="app-id">Id (template namespace)</Label>
+            <Label htmlFor="app-id">Id</Label>
             <Input id="app-id" placeholder="vms" value={id} onChange={(e) => setId(e.target.value)} />
           </div>
           <div className="flex flex-col gap-2">
