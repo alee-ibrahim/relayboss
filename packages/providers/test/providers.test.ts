@@ -37,6 +37,13 @@ describe("EvolutionProvider", () => {
     });
   });
 
+  it("ignores a Meta template and sends the text", async () => {
+    const { p, calls } = make({ body: { key: { id: "T2" } } });
+    await p.send({ to: "9607111111", text: "hello", meta: { template: { name: "x", language: { code: "en" } } } });
+    expect(calls[0]?.url).toBe("http://evolution.test/message/sendText/main");
+    expect(calls[0]?.body).toEqual({ number: "9607111111", text: "hello" });
+  });
+
   it("sends media as base64 before the text", async () => {
     const { p, calls } = make({ body: { key: { id: "M1" } } }, { body: { key: { id: "T1" } } });
     const res = await p.send({ to: "9607111111", text: "see attached", media: [pdf] });
@@ -137,25 +144,47 @@ describe("MetaProvider", () => {
     return { p, calls: m.calls };
   };
 
-  it("sends an approved template with body parameters", async () => {
+  it("relays the app's template to the Cloud API unchanged", async () => {
     const { p, calls } = make({ body: { messages: [{ id: "wamid.1" }] } });
-    const res = await p.send({
-      to: "9607111111",
-      text: "ignored",
-      template: { name: "visitor_arrived", language: "en", params: ["Aisha", "Gate 1"] },
-    });
+    const template = {
+      name: "visitor_arrived",
+      language: { code: "en", policy: "deterministic" },
+      components: [
+        { type: "header", parameters: [{ type: "image", image: { link: "https://example.com/a.png" } }] },
+        { type: "body", parameters: [{ type: "text", text: "Aisha" }, { type: "text", text: "Gate 1" }] },
+        { type: "button", sub_type: "url", index: "0", parameters: [{ type: "text", text: "v-42" }] },
+      ],
+    };
+    const res = await p.send({ to: "9607111111", text: "not sent", meta: { template } });
     expect(res.providerMessageId).toBe("wamid.1");
     expect(calls[0]?.url).toBe("https://graph.test/v25.0/123/messages");
     expect(calls[0]?.headers.authorization).toBe("Bearer tok");
-    expect(calls[0]?.body).toMatchObject({
+    expect(calls[0]?.body).toEqual({
       messaging_product: "whatsapp",
+      recipient_type: "individual",
+      to: "9607111111",
       type: "template",
-      template: {
-        name: "visitor_arrived",
-        language: { code: "en" },
-        components: [{ type: "body", parameters: [{ type: "text", text: "Aisha" }, { type: "text", text: "Gate 1" }] }],
-      },
+      template,
     });
+  });
+
+  it("sends plain text when the app gives no template", async () => {
+    const { p, calls } = make({ body: { messages: [{ id: "wamid.2" }] } });
+    await p.send({ to: "9607111111", text: "Aisha is at Gate 1.", meta: {} });
+    expect(calls[0]?.body).toMatchObject({ type: "text", text: { body: "Aisha is at Gate 1.", preview_url: false } });
+  });
+
+  it("maps re-engagement and template rejections to non-retryable errors", async () => {
+    const reject = async (code: number) => {
+      const { p } = make({ status: 400, body: { error: { message: `(#${code}) Rejected`, code, error_data: { details: "details" } } } });
+      return (await p.send({ to: "9607111111", text: "x" }).catch((e: unknown) => e)) as ProviderError;
+    };
+    const outside = await reject(131047);
+    expect(outside.error).toMatchObject({ code: "whatsapp_template_required", retryable: false, provider_code: 131047 });
+    for (const code of [132000, 132001, 132012, 132999]) {
+      const err = await reject(code);
+      expect(err.error).toMatchObject({ code: "whatsapp_template_invalid", retryable: false, provider_code: code });
+    }
   });
 
   it("uploads media then sends it by id", async () => {

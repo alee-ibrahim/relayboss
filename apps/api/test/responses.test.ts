@@ -194,6 +194,24 @@ describe("HTTP responses", () => {
     expect(p.errors.map((e) => e.field)).toEqual(expect.arrayContaining(["body.to", "body.content.text", "body.channels"]));
   });
 
+  it("checks whatsapp.meta for shape only", async () => {
+    const app = createApp(testDeps({ db: fakeDb([[authRow]]) }));
+    const res = await app.request("/v1/messages", {
+      method: "POST",
+      headers: { authorization: "Bearer rb_vms_x", "content-type": "application/json" },
+      body: JSON.stringify({ ...body, whatsapp: { meta: { template: { name: "", language: {}, components: [{}] } } } }),
+    });
+    expect(res.status).toBe(400);
+    const p = (await res.json()) as { errors: Array<{ field: string }> };
+    expect(p.errors.map((e) => e.field)).toEqual(
+      expect.arrayContaining([
+        "body.whatsapp.meta.template.name",
+        "body.whatsapp.meta.template.language.code",
+        "body.whatsapp.meta.template.components.0.type",
+      ]),
+    );
+  });
+
   it("refuses malformed JSON and non-JSON bodies", async () => {
     const send = (init: RequestInit) =>
       createApp(testDeps({ db: fakeDb([[authRow]]) })).request("/v1/messages", {
@@ -330,6 +348,30 @@ describe("message view", () => {
     expect(view.status).toBe("queued");
     expect(view.channels[0]).toMatchObject({ replaced_by: smsId, error: { code: "recipient_not_on_whatsapp" } });
     expect(view.channels[1]).toMatchObject({ fallback_for: waId, status: "queued" });
+  });
+
+  it("gives the provider's actual error as the SMS fallback's plan reason", () => {
+    const wa = delivery({
+      status: "failed",
+      attempts: 1,
+      provider: "meta",
+      supersededBy: smsId,
+      errorCode: "whatsapp_template_required",
+      error: "More than 24 hours since the recipient last replied: WhatsApp only allows an approved template.",
+      providerResponse: { error: { code: "whatsapp_template_required", retryable: false, provider_code: 131047 } },
+    });
+    const sms = delivery({ id: smsId, channel: "sms", status: "sent", attempts: 1 });
+    const view = buildMessageView(message(), [wa, sms], [], viewConfig);
+    expect(view.plan[1]).toMatchObject({
+      channel: "sms",
+      decision: "fallback",
+      reason_code: "whatsapp_failed",
+      whatsapp_error: "whatsapp_template_required",
+    });
+    expect(view.plan[1]?.reason).toMatch(/^Sent by SMS because WhatsApp failed \(whatsapp_template_required\)/);
+    expect(view.channels[0]?.error).toMatchObject({ code: "whatsapp_template_required", retryable: false, provider_code: 131047 });
+    // Not failed (yet): the plan keeps the planned reason.
+    expect(buildMessageView(message(), [delivery({ status: "sent" })], [], viewConfig).plan[1]?.reason_code).toBe("sms_fallback");
   });
 });
 

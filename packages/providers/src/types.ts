@@ -19,21 +19,25 @@ export interface MediaFile {
   data: Uint8Array;
 }
 
-export interface WhatsAppTemplateRef {
-  /** Approved template name (Meta Cloud API). */
+/** A Meta Cloud API template object, as the app sent it: `{ name, language: { code }, components? }`. */
+export interface MetaTemplate {
   name: string;
-  /** Template language code, e.g. "en". */
-  language: string;
-  /** Body parameters, in order. */
-  params: string[];
+  language: { code: string; [k: string]: unknown };
+  components?: Array<Record<string, unknown>>;
+  [k: string]: unknown;
+}
+
+/** Meta-only payload the app supplies; relayed to the Cloud API unchanged. Other providers ignore it. */
+export interface WhatsAppMeta {
+  template?: MetaTemplate;
 }
 
 export interface WhatsAppMessage {
   /** E.164 digits without "+". */
   to: string;
   text: string;
-  /** Used by providers that require pre-approved templates (Meta) when set. */
-  template?: WhatsAppTemplateRef;
+  /** Meta: when it has a template, that template is sent instead of `text`. Ignored by Evolution. */
+  meta?: WhatsAppMeta;
   media?: MediaFile[];
   /** Sending identity: Evolution instance name or Meta phone_number_id. Default: the provider's configured one. */
   from?: string;

@@ -48,6 +48,39 @@ const ContentBody = z
       "or `text` is rendered in RelayBoss's React Email layout (right to left with Thaana fonts for Dhivehi).",
   });
 
+/**
+ * Meta's own template object (Cloud API `template`), checked for shape only and relayed unchanged: RelayBoss does
+ * not look the template up or count its parameters; Meta's answer decides.
+ */
+const MetaTemplateBody = z
+  .looseObject({
+    name: z.string().min(1).max(512),
+    language: z.looseObject({ code: z.string().min(1).max(20) }),
+    components: z.array(z.looseObject({ type: z.string().min(1).max(40) })).max(20).optional(),
+  })
+  .openapi("MetaTemplate", {
+    description:
+      "A WhatsApp Cloud API template object exactly as Meta defines it (name, language.code, components). Passed through unchanged.",
+    example: {
+      name: "visitor_arrived",
+      language: { code: "en" },
+      components: [{ type: "body", parameters: [{ type: "text", text: "Aisha" }, { type: "text", text: "Gate 1" }] }],
+    },
+  });
+
+const WhatsAppBody = z
+  .object({
+    meta: z
+      .object({ template: MetaTemplateBody })
+      .optional()
+      .openapi({
+        description:
+          "WhatsApp through Meta: send this approved template instead of the text (needed outside the 24-hour window). " +
+          "Ignored by Evolution, which sends the text.",
+      }),
+  })
+  .openapi("WhatsAppOptions", { description: "Provider-specific WhatsApp payloads, relayed as given" });
+
 const SendMessageBody = z
   .object({
     to: z
@@ -57,6 +90,7 @@ const SendMessageBody = z
       })
       .refine((t) => t.phone || t.email, { message: "Give to.phone, to.email or both." }),
     content: ContentBody,
+    whatsapp: WhatsAppBody.optional(),
     channels: z
       .union([z.literal("auto"), z.array(z.enum(CHANNELS)).min(1).max(3)], {
         error: 'Must be "auto" or a list of channels from: "whatsapp", "sms", "email".',
@@ -83,8 +117,8 @@ const PlanEntrySchema = z
     decision: z.enum(["send", "fallback", "skip"]),
     reason_code: z.string().openapi({
       description:
-        "requested, on_whatsapp, whatsapp_unchecked, sms_fallback, sms_instead_of_whatsapp, email_given, no_address, " +
-        "no_content, meta_template_required, opted_out, not_on_whatsapp, channel_not_allowed, provider_not_configured, whatsapp_disconnected",
+        "requested, on_whatsapp, whatsapp_unchecked, sms_fallback, whatsapp_failed, sms_instead_of_whatsapp, email_given, no_address, " +
+        "no_content, opted_out, not_on_whatsapp, channel_not_allowed, provider_not_configured, whatsapp_disconnected",
     }),
     reason: z.string(),
     sender: z.string().nullable().optional().openapi({ description: "Sender used when the channel sends" }),
@@ -94,6 +128,10 @@ const PlanEntrySchema = z
       .string()
       .optional()
       .openapi({ description: "WhatsApp skipped because its instance is disconnected: since when (ISO 8601)" }),
+    whatsapp_error: z
+      .string()
+      .optional()
+      .openapi({ description: "whatsapp_failed: the delivery error WhatsApp failed with, e.g. whatsapp_template_required" }),
   })
   .openapi("PlanEntry");
 
@@ -374,6 +412,22 @@ const sendRoute = createRoute({
                   text: "Your order 4711 has shipped. Track it at https://shop.example.com/t/4711",
                   html: "<p>Your order <b>4711</b> has shipped.</p><p><a href=\"https://shop.example.com/t/4711\">Track it</a></p>",
                   sms: "Order 4711 shipped: https://shop.example.com/t/4711",
+                },
+              },
+            },
+            meta_template: {
+              summary: "WhatsApp through Meta with the app's own approved template (SMS gets the text)",
+              value: {
+                to: { phone: "+960 7771234" },
+                content: { text: "Aisha is waiting for you at Gate 1." },
+                whatsapp: {
+                  meta: {
+                    template: {
+                      name: "visitor_arrived",
+                      language: { code: "en" },
+                      components: [{ type: "body", parameters: [{ type: "text", text: "Aisha" }, { type: "text", text: "Gate 1" }] }],
+                    },
+                  },
                 },
               },
             },
