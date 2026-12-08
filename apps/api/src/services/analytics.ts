@@ -122,6 +122,8 @@ export function channelStatsQuery(db: Db, r: Range) {
       total: sql<number>`count(*) filter (where ${deliveries.status} not in ('skipped', 'cancelled'))::int`,
       delivered: sql<number>`count(*) filter (where ${deliveries.status} in ('delivered', 'read'))::int`,
       read: sql<number>`count(*) filter (where ${deliveries.status} = 'read')::int`,
+      accepted: sql<number>`count(*) filter (where ${deliveries.status} = 'sent')::int`,
+      settled: sql<number>`count(*) filter (where ${deliveries.status} in ('sent', 'delivered', 'read', 'failed'))::int`,
       failed: sql<number>`count(*) filter (where ${deliveries.status} = 'failed')::int`,
       inFlight: sql<number>`count(*) filter (where ${deliveries.status} in ('pending', 'sent') and ${deliveries.supersededBy} is null)::int`,
       skipped: sql<number>`count(*) filter (where ${deliveries.status} in ('skipped', 'cancelled'))::int`,
@@ -152,6 +154,8 @@ export async function getChannelStats(deps: Pick<Deps, "db">, q: AnalyticsInput,
       const row = rows.find((x) => x.channel === channel);
       const total = num(row?.total);
       const delivered = num(row?.delivered);
+      const accepted = num(row?.accepted);
+      const settled = num(row?.settled);
       const failed = num(row?.failed);
       const fallback = num(row?.fallback);
       return {
@@ -159,12 +163,17 @@ export async function getChannelStats(deps: Pick<Deps, "db">, q: AnalyticsInput,
         total,
         delivered,
         read: num(row?.read),
+        accepted,
+        settled,
         failed,
         in_flight: num(row?.inFlight),
         skipped: num(row?.skipped),
         fallback,
-        delivery_rate: ratio(delivered, total),
-        failure_rate: ratio(failed, total),
+        // Over deliveries the provider has answered for (sent, delivered, read or failed); still pending, skipped and
+        // cancelled ones are left out. "sent" (accepted, no receipt yet; email before its delivery event) is neither.
+        delivery_rate: ratio(delivered, settled),
+        accepted_rate: ratio(delivered + accepted, settled),
+        failure_rate: ratio(failed, settled),
         fallback_rate: channel === "whatsapp" ? ratio(fallback, total) : null,
         median_seconds_to_deliver: numOrNull(row?.median),
         p90_seconds_to_deliver: numOrNull(row?.p90),
@@ -176,6 +185,7 @@ export async function getChannelStats(deps: Pick<Deps, "db">, q: AnalyticsInput,
 const messageCounts = {
   total: sql<number>`count(*)::int`,
   delivered: sql<number>`count(*) filter (where ${messages.status} = 'delivered')::int`,
+  sent: sql<number>`count(*) filter (where ${messages.status} = 'sent')::int`,
   partial: sql<number>`count(*) filter (where ${messages.status} = 'partial')::int`,
   failed: sql<number>`count(*) filter (where ${messages.status} = 'failed')::int`,
 };
@@ -214,9 +224,10 @@ export function failuresQuery(db: Db, r: Range) {
     .limit(FAILURE_LIMIT);
 }
 
-const counts = (row: { total: unknown; delivered: unknown; partial: unknown; failed: unknown } | undefined) => ({
+const counts = (row: { total: unknown; delivered: unknown; sent: unknown; partial: unknown; failed: unknown } | undefined) => ({
   total: num(row?.total),
   delivered: num(row?.delivered),
+  sent: num(row?.sent),
   partial: num(row?.partial),
   failed: num(row?.failed),
 });

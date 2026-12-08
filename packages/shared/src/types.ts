@@ -103,8 +103,8 @@ export function nextDeliveryStatus(current: DeliveryStatus, incoming: DeliverySt
 /**
  * Roll the deliveries of one message up to a single status. Skipped deliveries are ignored.
  * queued: nothing handed over yet; sending: some deliveries still waiting to be handed over; sent: every delivery
- * was handed to its provider and none failed, but not all are confirmed delivered (email through Cloudflare has no
- * delivery receipt, so it stays here unless a later event says otherwise); delivered: all delivered or read;
+ * was handed to its provider and none failed, but not all are confirmed delivered (email waits here for its
+ * Cloudflare delivery event, or stays here when delivery events are not set up); delivered: all delivered or read;
  * partial: some failed, others got through; failed: all failed.
  */
 export function aggregateMessageStatus(statuses: DeliveryStatus[]): MessageStatus {

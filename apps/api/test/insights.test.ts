@@ -7,6 +7,7 @@ import { sentContent } from "../src/jobs/deliver";
 import {
   bucketKeys,
   channelStatsQuery,
+  getChannelStats,
   failuresQuery,
   ratio,
   resolveRange,
@@ -96,6 +97,23 @@ describe("analytics SQL", () => {
     expect(q.sql).toContain("group by \"deliveries\".\"channel\"");
     expect(q.sql).toMatch(/"messages"\."created_at" >= \$\d/);
     expect(q.sql).toMatch(/"messages"\."created_at" < \$\d/);
+  });
+
+  it("rates deliveries over those a provider answered for: sent counts as accepted, not failed", async () => {
+    const q = channelStatsQuery(sqlDb, range).toSQL().sql;
+    expect(q).toContain("in ('sent', 'delivered', 'read', 'failed')");
+    const rows = [
+      { channel: "whatsapp", total: 4, delivered: 3, read: 1, accepted: 0, settled: 3, failed: 0, inFlight: 1, skipped: 0, fallback: 0, median: 3.9, p90: 5 },
+      { channel: "email", total: 4, delivered: 1, read: 0, accepted: 2, settled: 4, failed: 1, inFlight: 2, skipped: 0, fallback: 0, median: 4, p90: 4 },
+    ];
+    const { db } = fakeDb([rows]);
+    const stats = await getChannelStats({ db }, { from: "2026-03-01T00:00:00Z", to: "2026-03-02T00:00:00Z", tz: "Indian/Maldives" }, NOW);
+    const wa = stats.channels.find((c) => c.channel === "whatsapp")!;
+    const email = stats.channels.find((c) => c.channel === "email")!;
+    const sms = stats.channels.find((c) => c.channel === "sms")!;
+    expect(wa).toMatchObject({ delivery_rate: 1, failure_rate: 0, median_seconds_to_deliver: 3.9 });
+    expect(email).toMatchObject({ accepted: 2, settled: 4, delivery_rate: 0.25, accepted_rate: 0.75, failure_rate: 0.25 });
+    expect(sms).toMatchObject({ total: 0, delivery_rate: null, accepted_rate: null });
   });
 
   it("ranks apps and groups failures by reason", () => {

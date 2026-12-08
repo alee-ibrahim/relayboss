@@ -210,12 +210,15 @@ export const ChannelStatsSchema = z
         total: z.number().openapi({ description: "Deliveries attempted (skipped and cancelled not counted)" }),
         delivered: z.number().openapi({ description: "Delivered or read" }),
         read: z.number(),
+        accepted: z.number().openapi({ description: "Sent: accepted by the provider, no delivery receipt yet" }),
+        settled: z.number().openapi({ description: "Sent, delivered, read or failed: the base of the rates" }),
         failed: z.number(),
         in_flight: z.number(),
         skipped: z.number(),
         fallback: z.number().openapi({ description: "WhatsApp deliveries an SMS fallback took over" }),
-        delivery_rate: z.number().nullable(),
-        failure_rate: z.number().nullable(),
+        delivery_rate: z.number().nullable().openapi({ description: "(delivered + read) / settled" }),
+        accepted_rate: z.number().nullable().openapi({ description: "(delivered + read + sent) / settled" }),
+        failure_rate: z.number().nullable().openapi({ description: "failed / settled" }),
         fallback_rate: z.number().nullable(),
         median_seconds_to_deliver: z.number().nullable(),
         p90_seconds_to_deliver: z.number().nullable(),
@@ -225,7 +228,13 @@ export const ChannelStatsSchema = z
   .openapi("AnalyticsChannels");
 export type ChannelStats = z.output<typeof ChannelStatsSchema>;
 
-const countsSchema = { total: z.number(), delivered: z.number(), partial: z.number(), failed: z.number() };
+const countsSchema = {
+  total: z.number(),
+  delivered: z.number(),
+  sent: z.number().openapi({ description: "Messages every delivery of which was accepted, not all confirmed delivered" }),
+  partial: z.number(),
+  failed: z.number(),
+};
 
 export const BreakdownSchema = z
   .object({
