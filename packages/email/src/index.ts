@@ -51,12 +51,37 @@ export function directionOf(text: string): Direction | undefined {
   return thaana >= latin ? "rtl" : "ltr";
 }
 
-/** Base font size: Thaana is set about 1.3x larger than English to read comfortably. */
-export const FONT_PX: Record<Direction, number> = { ltr: 16, rtl: 21 };
-const SCALE: Record<Direction, number> = { ltr: 1, rtl: 1.3 };
+/** Base font size: Thaana is set about 1.2x larger than English to read comfortably (1.3x looked oversized on phones). */
+export const FONT_PX: Record<Direction, number> = { ltr: 16, rtl: 19 };
+const SCALE: Record<Direction, number> = { ltr: 1, rtl: 1.2 };
 const LINE_HEIGHT: Record<Direction, number> = { ltr: 1.6, rtl: 1.8 };
 
-const THAANA_FONTS = "Faruma, 'MV Faseyha', 'MV Boli', 'Noto Sans Thaana', sans-serif";
+/**
+ * Faruma (the web font where the mail app loads it, or an installed copy), then the device's own Thaana font. No other
+ * named Thaana fonts: they override the system default with something worse where present (MV Boli is a handwriting
+ * face on Windows; MV Faseyha renders heavier on phones). Noto Sans Thaana is Android's default Thaana font.
+ */
+const THAANA_FONTS = "Faruma, 'Noto Sans Thaana', sans-serif";
+
+/**
+ * Stylesheet that serves Faruma (regular, 400) as a web font, from fonts.mv (free Dhivehi web fonts with a
+ * Google-Fonts-compatible CSS API). `subset=thaana` limits every @font-face to the Thaana block, so Latin letters,
+ * digits and punctuation fall through to the next font in the stack. Only mail apps that load web fonts (Apple Mail,
+ * iOS Mail and a few others) use it; Outlook and Gmail ignore it and use the installed Thaana fonts in the stack.
+ */
+export const DEFAULT_THAANA_FONT_CSS = "https://fonts.mv/css2?family=Faruma&display=swap&subset=thaana";
+
+/** True when the text has any Thaana letter. */
+export function hasThaana(text: string): boolean {
+  return /[ހ-޿]/.test(text);
+}
+
+/** The font stylesheet URL to link, or undefined when none is set or it is not a plain https URL. */
+export function thaanaFontHref(url: string | undefined): string | undefined {
+  const href = url?.trim();
+  return href && HTTPS.test(href) ? href : undefined;
+}
+
 export const FONT_FAMILY: Record<Direction, string> = {
   // Thaana fonts at the end so a Dhivehi word inside an English paragraph still finds a Thaana glyph.
   ltr: `-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, ${THAANA_FONTS}`,
@@ -346,6 +371,8 @@ export interface EmailLayoutProps {
   dir?: Direction;
   /** Inbox preview line (preheader). */
   preview?: string;
+  /** https URL of a stylesheet with Thaana web fonts (e.g. DEFAULT_THAANA_FONT_CSS), linked in the head. None by default. */
+  thaanaFontCss?: string;
   children?: ReactNode;
 }
 
@@ -388,7 +415,7 @@ function headerMark(header: EmailHeader, dir: Direction): ReactNode {
  * The page: the content in one centred column on a white page. The app's header and footer, when it gives them,
  * go above and below (the footer after a hairline); otherwise nothing is added.
  */
-export function EmailLayout({ header, footer, dir = "ltr", preview, children }: EmailLayoutProps) {
+export function EmailLayout({ header, footer, dir = "ltr", preview, thaanaFontCss, children }: EmailLayoutProps) {
   const align = dir === "rtl" ? "right" : "left";
   const base: CSSProperties = {
     fontFamily: FONT_FAMILY[dir],
@@ -399,6 +426,7 @@ export function EmailLayout({ header, footer, dir = "ltr", preview, children }: 
     textAlign: align,
   };
   const top = header ? headerMark(header, dir) : null;
+  const fontHref = thaanaFontHref(thaanaFontCss);
   return h(
     Html,
     { lang: dir === "rtl" ? "dv" : "en", dir },
@@ -407,6 +435,9 @@ export function EmailLayout({ header, footer, dir = "ltr", preview, children }: 
       null,
       h("meta", { name: "color-scheme", content: "light dark" }),
       h("meta", { name: "supported-color-schemes", content: "light dark" }),
+      // Web font for Thaana: the family keeps its name (Faruma), so the font stacks below pick the
+      // web font where the mail app loads it and the installed font everywhere else.
+      fontHref ? h("link", { rel: "stylesheet", href: fontHref }) : null,
       h("style", null, headCss()),
     ),
     preview ? h(Preview, null, preview) : null,
@@ -494,6 +525,11 @@ export interface RenderInput {
   dir?: Direction;
   /** Inbox preview line. Default: the first line of `text`. */
   preview?: string;
+  /**
+   * Stylesheet with Thaana web fonts, linked when the email has any Thaana. Default: DEFAULT_THAANA_FONT_CSS
+   * (fonts.mv). An empty string links none (installed fonts only).
+   */
+  thaanaFontCss?: string;
 }
 
 /** Render a message in the layout: the full HTML document and the plain-text alternative. */
@@ -506,7 +542,9 @@ export async function renderEmail(input: RenderInput): Promise<{ html: string; t
     ? h("div", { dangerouslySetInnerHTML: { __html: styleEmailHtml(footerHtml, directionOf(textOf(footerHtml)) ?? dir, { small: true }) } })
     : undefined;
   const preview = input.preview?.trim() || previewOf(input.text);
-  const html = await render(h(EmailLayout, { header: input.header, footer, dir, preview }, body));
+  const thaana = hasThaana(`${input.subject} ${input.text} ${bodyHtml} ${footerHtml ?? ""} ${input.header?.name ?? ""}`);
+  const thaanaFontCss = thaana ? (input.thaanaFontCss ?? DEFAULT_THAANA_FONT_CSS) : undefined;
+  const html = await render(h(EmailLayout, { header: input.header, footer, dir, preview, thaanaFontCss }, body));
   return { html, text: input.text, dir };
 }
 

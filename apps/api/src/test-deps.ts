@@ -52,6 +52,7 @@ export function testDeps(overrides: Partial<Deps> = {}): Deps {
     EMAIL_PROVIDER: "none",
     EMAIL_FROM: "RelayBoss <noreply@example.com>",
     EMAIL_ALLOWED_DOMAINS: "example.com,example.org",
+    EMAIL_THAANA_FONT_CSS: "https://fonts.mv/css2?family=Faruma&display=swap&subset=thaana",
     ADMIN_TOKEN_MAX_DAYS: 90,
     OIDC_SCOPES: "openid profile email",
     OIDC_ADMIN_CLAIM: "groups",

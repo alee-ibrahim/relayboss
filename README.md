@@ -333,9 +333,19 @@ still use `content`, and Evolution ignores it.
 RelayBoss relays; branding is the app's decision. `text` and `markdown` emails are rendered in a clean
 [React Email](https://react.email) layout that adds **no header and no footer**: a plain white page with one centred
 column, and a dark version for mail apps that support it. Direction is set per paragraph, heading, list item and table
-cell: Dhivehi blocks (mostly Thaana) are right to left with Thaana fonts about 1.3× the English size, so mixed English
+cell: Dhivehi blocks (mostly Thaana) are right to left with Thaana fonts about 1.2× the English size, so mixed English
 and Dhivehi emails read correctly; the whole email is right to left when the content is mainly Dhivehi. The inbox
 preview is the first line of `text`.
+
+**Thaana web font.** A layout email that contains Dhivehi links a web-font stylesheet, by default Faruma (regular)
+from [fonts.mv](https://fonts.mv) (free Dhivehi web fonts; `subset=thaana`, so only Thaana letters use it). The Thaana
+font stack is `Faruma, 'Noto Sans Thaana', sans-serif`: Faruma, then the device's own default Thaana font (no other
+named fonts, which would override a good system default with a worse one). Only mail apps that load web fonts use the
+linked font (Apple Mail and iOS Mail, some others); Outlook and Gmail ignore it and use an installed Faruma or the
+device's default Thaana font. Set `EMAIL_THAANA_FONT_CSS` to another `https` stylesheet (for
+example your own copy) or to an empty value to link none. English-only emails link nothing. The fonts keep their
+own licences: fonts.mv lists Faruma's as unspecified (it is the long-standing official Maldivian font, served free by
+fonts.mv); check the licence of any font before pointing the setting elsewhere.
 
 An app that wants a header or footer passes it per message (`html` is always relayed unchanged):
 
@@ -659,7 +669,7 @@ tools its scopes allow.
 RelayBoss was built for a Dhivehi-speaking audience, so Thaana is a first-class language, not an afterthought:
 
 - Dhivehi content is detected (mostly Thaana letters) and emails in the built-in layout are rendered right-to-left
-  with Thaana fonts about 1.3× the English size;
+  with Thaana fonts about 1.2× the English size;
 - SMS length accounting knows Thaana is UCS-2 (70 characters per SMS);
 - the admin message view renders Dhivehi right-to-left.
 
