@@ -6,6 +6,7 @@ import {
   index,
   integer,
   jsonb,
+  numeric,
   pgTable,
   primaryKey,
   text,
@@ -35,6 +36,24 @@ export interface SentContent {
   /** Approved WhatsApp template (Meta), when the message went out as one. */
   whatsapp_template: { name: string; language: string; params: string[] } | null;
   redacted: boolean;
+}
+
+/** How a delivery's cost was worked out (shown in the message detail). */
+export interface CostDetail {
+  /** SMS: gsm7 or ucs2. */
+  encoding?: string;
+  /** Meta pricing category (from the status webhook, or assumed at send time). */
+  category?: string;
+  billable?: boolean;
+  pricing_model?: string;
+  pricing_type?: string;
+  /** Rate per unit that was applied (estimated costs). */
+  rate?: number;
+  /** Email: position in the calendar month and whether it fell in the free tier. */
+  month_index?: number;
+  free_tier?: boolean;
+  /** Provider-reported amount, verbatim. */
+  provider_amount?: number;
 }
 
 const createdAt = () => timestamp("created_at", { withTimezone: true }).notNull().defaultNow();
@@ -225,11 +244,22 @@ export const deliveries = pgTable(
     sentAt: timestamp("sent_at", { withTimezone: true }),
     /** First time the delivery reached delivered or read. */
     deliveredAt: timestamp("delivered_at", { withTimezone: true }),
+    /** Cost of this delivery in cost_currency, recorded when it was sent and updated from provider reports. */
+    costAmount: numeric("cost_amount", { precision: 14, scale: 6, mode: "number" }),
+    costCurrency: text("cost_currency"),
+    /** "provider" when the provider reported the cost (or that it is free), "estimated" from the rate table. */
+    costSource: text("cost_source", { enum: ["provider", "estimated"] }),
+    /** Billed units: SMS segments, WhatsApp messages/conversations, emails. */
+    units: integer("units"),
+    /** How the cost was worked out (encoding, Meta category, free tier, rate used). */
+    costDetail: jsonb("cost_detail").$type<CostDetail>(),
     createdAt: createdAt(),
     updatedAt: updatedAt(),
   },
   (t) => [
     index("deliveries_message_idx").on(t.messageId),
+    // Calendar-month email counts (free tier) and cost recalculation.
+    index("deliveries_channel_sent_idx").on(t.channel, t.sentAt),
     index("deliveries_provider_idx").on(t.provider, t.providerMessageId),
     index("deliveries_poll_idx")
       .on(t.channel, t.status, t.updatedAt)
@@ -314,4 +344,15 @@ export const whatsappConnections = pgTable("whatsapp_connections", {
   downSince: timestamp("down_since", { withTimezone: true }),
   /** When operators were alerted about the current incident. */
   alertedAt: timestamp("alerted_at", { withTimezone: true }),
+});
+
+/**
+ * Small runtime settings changed from the admin UI: `cost_rates` (overrides of the COST_* env defaults) and
+ * `sms_balance` (last balance read from the SMS provider by the hourly check).
+ */
+export const settings = pgTable("settings", {
+  key: text("key").primaryKey(),
+  value: jsonb("value").$type<Record<string, unknown>>().notNull(),
+  updatedBy: text("updated_by"),
+  updatedAt: updatedAt(),
 });

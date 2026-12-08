@@ -26,6 +26,7 @@ import { sha256Hex } from "../lib/crypto";
 import { ApiError } from "../lib/errors";
 import { sanitizeEmailHtml } from "../lib/sanitize";
 import { getAppAttachments } from "./attachments";
+import { costColumns, type CostRecord } from "./cost";
 import { buildMessageView, type MessageView } from "./message-view";
 import { listSenders, resolveSenders } from "./senders";
 import { whatsappDownSince, whatsappInstanceFor } from "./whatsapp-connection";
@@ -364,6 +365,8 @@ export async function applyDeliveryStatus(
     response?: Record<string, unknown>;
     /** The provider's own status value(s) from a webhook or poll. */
     raw?: Record<string, unknown>;
+    /** Cost to record (at send, or from a provider billing report). */
+    cost?: CostRecord;
   } = {},
 ) {
   const status = nextDeliveryStatus(delivery.status, incoming);
@@ -388,7 +391,8 @@ export async function applyDeliveryStatus(
       ...(extra.error && status === "failed" ? { error: extra.error } : {}),
     };
   }
-  if (!changed && !extra.providerMessageId && !extra.response && !extra.raw) return delivery;
+  if (extra.cost) Object.assign(patch, costColumns(extra.cost));
+  if (!changed && !extra.providerMessageId && !extra.response && !extra.raw && !extra.cost) return delivery;
 
   const [updated] = await deps.db.update(deliveries).set(patch).where(eq(deliveries.id, delivery.id)).returning();
   if (changed) {

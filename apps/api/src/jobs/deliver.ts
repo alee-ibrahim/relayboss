@@ -5,6 +5,7 @@ import { deliveries, messages, type SentContent } from "../db/schema";
 import type { Deps } from "../deps";
 import { alertOperators } from "../lib/alerts";
 import { downloadUrl, loadMedia } from "../services/attachments";
+import { costAtSend, costFromReport, storeSmsBalance } from "../services/cost";
 import { renderEmailContent } from "../services/email-render";
 import { emailAddressOf, emailNameOf } from "../services/senders";
 import {
@@ -92,6 +93,8 @@ export async function runDelivery(deps: Deps, deliveryId: string, retryCount: nu
   const attachmentIds = m.attachments.map((a) => a.id);
 
   let providerName: string | undefined;
+  let sentSmsText: string | undefined;
+  let sentTemplate = false;
   try {
     let result: SendResult;
     if (d.channel === "whatsapp") {
@@ -126,6 +129,7 @@ export async function runDelivery(deps: Deps, deliveryId: string, retryCount: nu
       const text = phoneText(content, "whatsapp");
       // Meta: the app's own Cloud API template, relayed unchanged. Evolution ignores it and sends the text.
       const meta = wa.name === "meta" && content.whatsapp_meta?.template ? content.whatsapp_meta : undefined;
+      sentTemplate = Boolean(meta);
       await saveContent(
         deps,
         d.id,
@@ -157,6 +161,7 @@ export async function runDelivery(deps: Deps, deliveryId: string, retryCount: nu
       const smsText = phoneText(content, "sms");
       const body = links.length ? `${smsText}\n${links.join("\n")}` : smsText;
       await saveContent(deps, d.id, sentContent(deps.config, { to: m.toPhone!, from: m.senders.sms ?? null, text: body }));
+      sentSmsText = body;
       result = await sms.send({ to: m.toPhone!, body, senderId: m.senders.sms });
     } else {
       const email = deps.providers.email;
@@ -195,11 +200,16 @@ export async function runDelivery(deps: Deps, deliveryId: string, retryCount: nu
       });
     }
 
+    const cost =
+      result.status === "failed"
+        ? undefined
+        : await costAtSend(deps, { channel: d.channel, provider: providerName ?? null, smsText: sentSmsText, template: sentTemplate });
     const updated = await applyDeliveryStatus(deps, d, result.status, {
       provider: providerName,
       providerMessageId: result.providerMessageId,
       error: result.error,
       response: { ...result },
+      cost,
     });
     if (d.channel === "whatsapp" && m.smsFallback && updated.status === "sent") {
       await deps.queue.send(
@@ -239,17 +249,19 @@ export async function runDelivery(deps: Deps, deliveryId: string, retryCount: nu
 let lastBalanceCheck = 0;
 
 /**
- * Warn operators before the SMS account runs dry: at most once an hour, compare the provider balance with
- * SMS_BALANCE_ALERT_BELOW (0 = off). Errors are logged, never thrown.
+ * Read the SMS provider balance at most once an hour: store it (analytics show it with the days it lasts) and warn
+ * operators when it is below SMS_BALANCE_ALERT_BELOW (0 = no alert). Errors are logged, never thrown.
  */
 export async function checkSmsBalance(deps: Deps, now = Date.now()): Promise<number | null> {
   const sms = deps.providers.sms;
   const threshold = deps.config.SMS_BALANCE_ALERT_BELOW;
-  if (!sms?.getBalance || !threshold || now - lastBalanceCheck < 60 * 60 * 1000) return null;
+  if (!sms?.getBalance || now - lastBalanceCheck < 60 * 60 * 1000) return null;
   lastBalanceCheck = now;
   try {
     const balance = await sms.getBalance();
-    if (balance !== null && balance < threshold) {
+    // Kept for the analytics balance burn (days left at the current pace).
+    if (balance !== null) await storeSmsBalance(deps, sms.name, balance, new Date(now));
+    if (balance !== null && threshold && balance < threshold) {
       await alertOperators(deps.config, {
         provider: sms.name,
         channel: "sms",
@@ -297,9 +309,12 @@ export async function pollSmsStatuses(deps: Deps, now = new Date()): Promise<num
     if (!d.providerMessageId) continue;
     try {
       const s = await sms.getStatus(d.providerMessageId);
+      const cost = await costFromReport(deps, d, s.cost);
       if (s.status !== "sent") {
-        await applyDeliveryStatus(deps, d, s.status, { error: s.error, raw: s.raw, detail: { source: "poll" } });
+        await applyDeliveryStatus(deps, d, s.status, { error: s.error, raw: s.raw, cost, detail: { source: "poll" } });
         updated += 1;
+      } else if (cost) {
+        await applyDeliveryStatus(deps, d, "sent", { cost });
       } else {
         await deps.db.update(deliveries).set({ updatedAt: new Date() }).where(eq(deliveries.id, d.id));
       }

@@ -48,6 +48,21 @@ export type DeliveryDetail = MessageDetail["deliveries"][number];
 export type Volume = InferResponseType<typeof api.analytics.volume.$get, 200>;
 export type ChannelStats = InferResponseType<typeof api.analytics.channels.$get, 200>;
 export type Breakdown = InferResponseType<typeof api.analytics.breakdown.$get, 200>;
+export type CostSummary = InferResponseType<typeof api.analytics.cost.$get, 200>;
+export type CostRatesView = InferResponseType<(typeof api.settings)["cost-rates"]["$get"], 200>;
+export type CostRates = CostRatesView["rates"];
+
+/** Download the monthly cost-per-app CSV (YYYY-MM, in the browser's time zone). */
+export async function downloadCostCsv(month: string, tz: string) {
+  const res = await api.analytics.cost["export.csv"].$get({ query: { month, tz } });
+  if (!res.ok) await unwrap(res);
+  const url = URL.createObjectURL(await res.blob());
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = `relayboss-cost-${month}.csv`;
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(url), 10_000);
+}
 
 /** Download an attachment of a logged message with the admin's credentials. */
 export async function downloadAttachment(messageId: string, attachment: { id: string; filename: string }) {

@@ -5,6 +5,12 @@ const bool = z
   .optional()
   .transform((v) => v === "true" || v === "1");
 
+const currency = z
+  .string()
+  .trim()
+  .transform((v) => v.toUpperCase())
+  .pipe(z.string().regex(/^[A-Z]{3}$/, "a 3-letter currency code such as MVR or USD"));
+
 const schema = z.object({
   PORT: z.coerce.number().int().default(8080),
   /** Public base URL of this service; used to build signed download links for SMS. */
@@ -57,6 +63,29 @@ const schema = z.object({
   MSGOWL_SENDS_PER_MINUTE: z.coerce.number().int().positive().default(45),
   /** Alert operators (hourly check) when the SMS account balance drops below this. 0 = off. */
   SMS_BALANCE_ALERT_BELOW: z.coerce.number().nonnegative().default(0),
+
+  /**
+   * Cost rate table (defaults; an admin can override them in the UI). Each rate has its own currency; analytics
+   * convert to COST_DISPLAY_CURRENCY with COST_FX_RATES ("USD=15.42,EUR=16.6": display-currency units per 1 unit).
+   */
+  COST_DISPLAY_CURRENCY: currency.default("MVR"),
+  COST_FX_RATES: z.string().default("USD=15.42"),
+  /** SMS: price of one segment (GSM-7 160/153 characters, UCS-2/Thaana 70/67). */
+  COST_SMS_PER_SEGMENT: z.coerce.number().nonnegative().default(0.2),
+  COST_SMS_CURRENCY: currency.default("MVR"),
+  /** WhatsApp through Evolution (WhatsApp Web): no per-message charge. */
+  COST_WHATSAPP_EVOLUTION_PER_MESSAGE: z.coerce.number().nonnegative().default(0),
+  COST_WHATSAPP_EVOLUTION_CURRENCY: currency.default("USD"),
+  /** WhatsApp through Meta: price per billable message, by the pricing category in Meta's status webhooks. */
+  COST_META_MARKETING: z.coerce.number().nonnegative().default(0),
+  COST_META_UTILITY: z.coerce.number().nonnegative().default(0),
+  COST_META_AUTHENTICATION: z.coerce.number().nonnegative().default(0),
+  COST_META_SERVICE: z.coerce.number().nonnegative().default(0),
+  COST_META_CURRENCY: currency.default("USD"),
+  /** Email (Cloudflare Email Service): price per 1,000 after a free allowance per calendar month (UTC). */
+  COST_EMAIL_PER_1000: z.coerce.number().nonnegative().default(0.35),
+  COST_EMAIL_FREE_PER_MONTH: z.coerce.number().int().nonnegative().default(3000),
+  COST_EMAIL_CURRENCY: currency.default("USD"),
 
   EMAIL_PROVIDER: z.enum(["cloudflare", "none"]).default("none"),
   CLOUDFLARE_ACCOUNT_ID: z.string().optional(),
@@ -127,5 +156,17 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
   need(c.SMS_PROVIDER === "msgowl", ["MSGOWL_ACCESS_KEY", "MSGOWL_SENDER_ID"]);
   need(c.EMAIL_PROVIDER === "cloudflare", ["CLOUDFLARE_ACCOUNT_ID", "CLOUDFLARE_API_TOKEN", "EMAIL_FROM"]);
   need(!c.ADMIN_AUTH_DISABLED, ["OIDC_ISSUER", "OIDC_CLIENT_ID"]);
+  parseFxRates(c.COST_FX_RATES);
   return c;
+}
+
+/** "USD=15.42, EUR=16.6" -> { USD: 15.42, EUR: 16.6 } (display-currency units per 1 unit). Throws on bad input. */
+export function parseFxRates(value: string): Record<string, number> {
+  const out: Record<string, number> = {};
+  for (const part of value.split(",").map((p) => p.trim()).filter(Boolean)) {
+    const m = /^([A-Za-z]{3})\s*=\s*([0-9]*\.?[0-9]+)$/.exec(part);
+    if (!m || !(Number(m[2]) > 0)) throw new Error(`invalid configuration:\n  COST_FX_RATES: "${part}" is not CUR=rate (e.g. USD=15.42)`);
+    out[m[1]!.toUpperCase()] = Number(m[2]);
+  }
+  return out;
 }

@@ -4,6 +4,7 @@ import { Hono } from "hono";
 import { attachments } from "../db/schema";
 import type { Deps } from "../deps";
 import { safeEqual, verifyDownloadToken } from "../lib/crypto";
+import { costFromReport } from "../services/cost";
 import { applyDeliveryStatus, findDeliveryByProviderId } from "../services/messages";
 import { recordConnectionState } from "../services/whatsapp-connection";
 
@@ -11,7 +12,8 @@ async function applyUpdates(deps: Deps, provider: string, updates: StatusUpdate[
   for (const u of updates) {
     const d = await findDeliveryByProviderId(deps, provider, u.providerMessageId);
     if (!d) continue;
-    await applyDeliveryStatus(deps, d, u.status, { error: u.error, raw: u.raw, detail: { source: "webhook" } });
+    const cost = await costFromReport(deps, d, u.cost);
+    await applyDeliveryStatus(deps, d, u.status, { error: u.error, raw: u.raw, cost, detail: { source: "webhook" } });
   }
 }
 

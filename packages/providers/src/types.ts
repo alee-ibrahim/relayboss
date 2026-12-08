@@ -63,6 +63,24 @@ export interface ConnectionUpdate {
   reason?: string;
 }
 
+/**
+ * What the provider itself says a message cost or will be billed as. Any field may be missing: MsgOwl documents
+ * none of them today, Meta reports the pricing category and whether the message is billable, never an amount.
+ */
+export interface ProviderCost {
+  /** Amount charged, in the provider account's currency (unknown currency: the caller's rate currency is used). */
+  amount?: number;
+  /** Billed units: SMS segments (parts), WhatsApp messages/conversations. */
+  units?: number;
+  /** Meta: false when the message is free (service window, free entry point). */
+  billable?: boolean;
+  /** Meta pricing category: marketing, utility, authentication, service, ... */
+  category?: string;
+  /** Meta pricing model (CBP, PMP) and type (regular, free_customer_service, free_entry_point). */
+  pricing_model?: string;
+  type?: string;
+}
+
 export interface StatusUpdate {
   providerMessageId: string;
   status: ProviderStatus;
@@ -72,6 +90,8 @@ export interface StatusUpdate {
   /** The provider's own status value(s), verbatim. */
   raw?: Record<string, unknown>;
   at?: Date;
+  /** Cost or billing information the provider reported with this status, when it reports any. */
+  cost?: ProviderCost;
 }
 
 export interface WhatsAppProvider {

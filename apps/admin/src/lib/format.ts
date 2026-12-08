@@ -45,3 +45,22 @@ export function localDayIso(day: string, addDays = 0): string {
   d.setDate(d.getDate() + addDays);
   return d.toISOString();
 }
+
+/**
+ * "MVR 12.40". `precise` keeps up to 5 decimals for per-message amounts (an email costs USD 0.00035); totals use the
+ * currency's usual 2.
+ */
+export function fmtMoney(amount: number | null | undefined, currency: string, opts: { precise?: boolean } = {}): string {
+  if (amount === null || amount === undefined) return "-";
+  try {
+    return new Intl.NumberFormat(undefined, {
+      style: "currency",
+      currency,
+      currencyDisplay: "code",
+      minimumFractionDigits: 2,
+      maximumFractionDigits: opts.precise ? 5 : 2,
+    }).format(amount);
+  } catch {
+    return `${currency} ${amount.toFixed(2)}`;
+  }
+}

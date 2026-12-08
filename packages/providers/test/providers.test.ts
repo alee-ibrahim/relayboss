@@ -396,3 +396,48 @@ describe("per-message senders", () => {
     expect(m.calls[0]?.body).toMatchObject({ from: { address: "hr@example.com", name: "HR" }, reply_to: "help@example.com" });
   });
 });
+
+describe("provider cost reporting", () => {
+  it("reads Meta pricing from status webhooks", () => {
+    const p = new MetaProvider({ accessToken: "t", phoneNumberId: "1", apiVersion: "v25.0", appSecret: "shh" });
+    const status = (id: string, pricing: Record<string, unknown>) => ({ id, status: "sent", pricing });
+    const updates = p.parseWebhook({
+      object: "whatsapp_business_account",
+      entry: [
+        {
+          changes: [
+            {
+              value: {
+                statuses: [
+                  status("wamid.1", { billable: true, pricing_model: "PMP", type: "regular", category: "utility" }),
+                  status("wamid.2", { billable: false, pricing_model: "PMP", type: "free_customer_service", category: "service" }),
+                  status("wamid.3", { billable: true, pricing_model: "PMP", type: "free_entry_point", category: "marketing" }),
+                  { id: "wamid.4", status: "read" },
+                  { id: "wamid.5", status: "failed", errors: [{ code: 131026 }] },
+                ],
+              },
+            },
+          ],
+        },
+      ],
+    });
+    expect(updates[0]?.cost).toEqual({ billable: true, units: 1, category: "utility", pricing_model: "PMP", type: "regular" });
+    expect(updates[1]?.cost).toMatchObject({ billable: false, units: 0, category: "service" });
+    expect(updates[2]?.cost).toMatchObject({ billable: false, units: 0 });
+    expect(updates[3]?.cost).toBeUndefined();
+    expect(updates[4]?.cost).toEqual({ billable: false, units: 0 });
+    expect(updates[0]?.raw).toMatchObject({ pricing: { category: "utility" } });
+  });
+
+  it("uses MsgOwl cost and part fields when the message record has them", async () => {
+    const m = mockFetch(
+      { body: { id: 1, recipients: [{ delivery_status: 1, sms_status: 1 }] } },
+      { body: { id: 2, recipients: [{ delivery_status: 1, cost: "0.4", parts: 2 }] } },
+      { body: { id: 3, credits: 3, recipients: [{ delivery_status: 3 }] } },
+    );
+    const p = new MsgOwlProvider({ accessKey: "key", senderId: "Example", baseUrl: "https://msgowl.test", fetch: m.fetch });
+    expect((await p.getStatus("1")).cost).toBeUndefined();
+    expect((await p.getStatus("2")).cost).toEqual({ amount: 0.4, units: 2 });
+    expect((await p.getStatus("3")).cost).toEqual({ amount: 3 });
+  });
+});

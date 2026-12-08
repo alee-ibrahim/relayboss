@@ -47,14 +47,14 @@ export function resolveRange(q: AnalyticsInput, now = new Date()): Range {
   return { from, to, tz, app: q.app, bucket: to.getTime() - from.getTime() <= 2 * DAY_MS ? "hour" : "day" };
 }
 
-function inRange(r: Range): SQL {
+export function inRange(r: Pick<Range, "from" | "to" | "app">): SQL {
   const conds = [gte(messages.createdAt, r.from), lt(messages.createdAt, r.to)];
   if (r.app) conds.push(eq(messages.appId, r.app));
   return and(...conds)!;
 }
 
 /** Bucket key as Postgres formats it: local "YYYY-MM-DD" or "YYYY-MM-DD HH:00". */
-const BUCKET_FORMAT = { day: "YYYY-MM-DD", hour: "YYYY-MM-DD HH24:00" } as const;
+export const BUCKET_FORMAT = { day: "YYYY-MM-DD", hour: "YYYY-MM-DD HH24:00" } as const;
 
 /** Same keys, computed in JS, for every bucket in the range (empty buckets included). */
 export function bucketKeys(r: Pick<Range, "from" | "to" | "tz" | "bucket">): string[] {

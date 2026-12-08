@@ -3,6 +3,7 @@ import {
   BarChart3Icon,
   BotIcon,
   ChevronsUpDownIcon,
+  CoinsIcon,
   InboxIcon,
   KeyRoundIcon,
   LayoutDashboardIcon,
@@ -10,6 +11,7 @@ import {
   MessageCircleIcon,
   SendIcon,
   ShieldOffIcon,
+  WalletIcon,
   type LucideIcon,
 } from "lucide-react";
 import { NavLink, useLocation } from "react-router";
@@ -54,6 +56,7 @@ export const NAV_GROUPS: Array<{ label: string; items: NavItem[] }> = [
       { to: "/", label: "Overview", icon: LayoutDashboardIcon },
       { to: "/messages", label: "Messages", icon: InboxIcon },
       { to: "/analytics", label: "Analytics", icon: BarChart3Icon },
+      { to: "/costs", label: "Costs", icon: WalletIcon },
     ],
   },
   {
@@ -61,6 +64,7 @@ export const NAV_GROUPS: Array<{ label: string; items: NavItem[] }> = [
     items: [
       { to: "/apps", label: "Apps & keys", icon: KeyRoundIcon },
       { to: "/senders", label: "Senders", icon: SendIcon },
+      { to: "/cost-rates", label: "Cost rates", icon: CoinsIcon },
       // Email branding (logo, accent colour, footer) settings will go here.
     ],
   },

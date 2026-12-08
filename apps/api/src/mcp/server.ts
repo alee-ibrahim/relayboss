@@ -10,6 +10,7 @@ import { ApiError, problemResponse } from "../lib/errors";
 import { hasScope, type AdminScope } from "../lib/scopes";
 import { addOptOut, listAppsWithSenders, removeOptOut } from "../services/admin";
 import { getAnalyticsSummary } from "../services/analytics";
+import { getCostSummary } from "../services/cost-analytics";
 import { getMessageLogDetail, listMessages } from "../services/message-log";
 import { createMessage } from "../services/messages";
 import { getWhatsappStatus } from "../services/whatsapp-connection";
@@ -76,7 +77,9 @@ export function mcpTools(deps: Deps): McpTool[] {
       title: "Analytics summary",
       description:
         "Totals, deliveries over time by channel, delivery/failure rates and median time to deliver per channel, " +
-        "WhatsApp-to-SMS fallback rate, top apps, and failures by reason, for a date range (default: last 30 days).",
+        "WhatsApp-to-SMS fallback rate, top apps, and failures by reason, for a date range (default: last 30 days). " +
+        "`cost` (display currency): cost over time by channel, by app and sender, cost per message and per delivered " +
+        "message, month to date / previous month / projection to month end, and the SMS balance with days left.",
       scope: "admin:read",
       readOnly: true,
       inputSchema: z.object({
@@ -85,7 +88,10 @@ export function mcpTools(deps: Deps): McpTool[] {
         app: z.string().max(32).optional().describe("Only this app"),
         tz: z.string().max(64).optional().describe("IANA time zone for the time buckets. Default UTC"),
       }),
-      run: async (args) => getAnalyticsSummary(deps, args),
+      run: async (args) => {
+        const [summary, cost] = await Promise.all([getAnalyticsSummary(deps, args), getCostSummary(deps, args)]);
+        return { ...summary, cost };
+      },
     }),
     tool({
       name: "list_apps",

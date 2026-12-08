@@ -16,6 +16,8 @@ import { TooltipProvider } from "@/components/ui/tooltip";
 import { AgentsPage } from "@/pages/Agents";
 import { AnalyticsPage } from "@/pages/Analytics";
 import { AppsPage } from "@/pages/Apps";
+import { CostRatesPage } from "@/pages/CostRates";
+import { CostsPage } from "@/pages/Costs";
 import { MessageDetailPage } from "@/pages/MessageDetail";
 import { MessagesPage } from "@/pages/Messages";
 import { OptOutsPage } from "@/pages/OptOuts";
@@ -72,6 +74,8 @@ export function App() {
               <Route path="/messages" element={<MessagesPage />} />
               <Route path="/messages/:id" element={<MessageDetailPage />} />
               <Route path="/analytics" element={<AnalyticsPage />} />
+              <Route path="/costs" element={<CostsPage />} />
+              <Route path="/cost-rates" element={<CostRatesPage />} />
               <Route path="/apps" element={<AppsPage />} />
               <Route path="/senders" element={<SendersPage />} />
               <Route path="/opt-outs" element={<OptOutsPage />} />

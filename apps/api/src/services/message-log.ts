@@ -5,6 +5,7 @@ import { adminTokens, apiKeys, attachments, deliveries, deliveryEvents, messages
 import type { Db } from "../db/client";
 import type { Deps } from "../deps";
 import { ApiError } from "../lib/errors";
+import { getRates, toDisplay } from "./cost";
 
 /** Admin message log: the paged list and the full view of one message. Shared by the admin API and MCP. */
 
@@ -167,6 +168,7 @@ export async function getMessageLogDetail(deps: Pick<Deps, "db" | "config">, id:
   const fallbackFor = new Map(ds.filter((d) => d.supersededBy).map((d) => [d.supersededBy!, d.id]));
   const channelOf = new Map(ds.map((d) => [d.id, d.channel]));
   const redacted = Boolean(m.redactedAt) || deps.config.MESSAGE_CONTENT_REDACT;
+  const rates = ds.some((d) => d.costSource) ? await getRates(deps) : null;
 
   return {
     id: m.id,
@@ -212,6 +214,18 @@ export async function getMessageLogDetail(deps: Pick<Deps, "db" | "config">, id:
       delivered_at: d.deliveredAt?.toISOString() ?? null,
       content: d.content,
       provider_response: d.providerResponse,
+      cost:
+        d.costSource && d.costAmount !== null
+          ? {
+              amount: d.costAmount,
+              currency: d.costCurrency ?? "",
+              source: d.costSource,
+              units: d.units ?? 0,
+              detail: { ...d.costDetail },
+              display_amount: rates ? (toDisplay(rates, d.costAmount, d.costCurrency) ?? null) : null,
+              display_currency: rates?.display_currency ?? null,
+            }
+          : null,
     })),
     events: events.map((e) => ({
       id: e.id,
