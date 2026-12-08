@@ -7,6 +7,7 @@ import { sentContent } from "../src/jobs/deliver";
 import {
   bucketKeys,
   channelStatsQuery,
+  getChannelStats,
   failuresQuery,
   ratio,
   resolveRange,
@@ -96,6 +97,23 @@ describe("analytics SQL", () => {
     expect(q.sql).toContain("group by \"deliveries\".\"channel\"");
     expect(q.sql).toMatch(/"messages"\."created_at" >= \$\d/);
     expect(q.sql).toMatch(/"messages"\."created_at" < \$\d/);
+  });
+
+  it("rates deliveries over those a provider answered for: sent counts as accepted, not failed", async () => {
+    const q = channelStatsQuery(sqlDb, range).toSQL().sql;
+    expect(q).toContain("in ('sent', 'delivered', 'read', 'failed')");
+    const rows = [
+      { channel: "whatsapp", total: 4, delivered: 3, read: 1, accepted: 0, settled: 3, failed: 0, inFlight: 1, skipped: 0, fallback: 0, median: 3.9, p90: 5 },
+      { channel: "email", total: 4, delivered: 1, read: 0, accepted: 2, settled: 4, failed: 1, inFlight: 2, skipped: 0, fallback: 0, median: 4, p90: 4 },
+    ];
+    const { db } = fakeDb([rows]);
+    const stats = await getChannelStats({ db }, { from: "2026-03-01T00:00:00Z", to: "2026-03-02T00:00:00Z", tz: "Indian/Maldives" }, NOW);
+    const wa = stats.channels.find((c) => c.channel === "whatsapp")!;
+    const email = stats.channels.find((c) => c.channel === "email")!;
+    const sms = stats.channels.find((c) => c.channel === "sms")!;
+    expect(wa).toMatchObject({ delivery_rate: 1, failure_rate: 0, median_seconds_to_deliver: 3.9 });
+    expect(email).toMatchObject({ accepted: 2, settled: 4, delivery_rate: 0.25, accepted_rate: 0.75, failure_rate: 0.25 });
+    expect(sms).toMatchObject({ total: 0, delivery_rate: null, accepted_rate: null });
   });
 
   it("ranks apps and groups failures by reason", () => {
@@ -272,8 +290,8 @@ describe("admin read endpoints", () => {
   it("derives per-channel rates, fallback rate and medians", async () => {
     const { db } = fakeDb([
       [
-        { channel: "whatsapp", total: 10, delivered: 6, read: 3, failed: 1, inFlight: 1, skipped: 2, fallback: 2, median: 4.24, p90: 30 },
-        { channel: "sms", total: 4, delivered: 3, read: 0, failed: 1, inFlight: 0, skipped: 0, fallback: 0, median: 12, p90: 20 },
+        { channel: "whatsapp", total: 10, delivered: 6, read: 3, accepted: 3, settled: 10, failed: 1, inFlight: 1, skipped: 2, fallback: 2, median: 4.24, p90: 30 },
+        { channel: "sms", total: 4, delivered: 3, read: 0, accepted: 0, settled: 4, failed: 1, inFlight: 0, skipped: 0, fallback: 0, median: 12, p90: 20 },
       ],
     ]);
     const res = await createApp(testDeps({ db })).request("/admin/api/analytics/channels");
@@ -287,7 +305,7 @@ describe("admin read endpoints", () => {
 
   it("returns totals, top apps and failures", async () => {
     const { db } = fakeDb([
-      [{ total: 9, delivered: 6, partial: 1, failed: 1, inFlight: 1 }],
+      [{ total: 9, delivered: 6, sent: 0, partial: 1, failed: 1, inFlight: 1 }],
       [{ app: "vms", total: 9, delivered: 6, partial: 1, failed: 1 }],
       [{ channel: "whatsapp", reason: "not_on_whatsapp", n: 2 }],
     ]);

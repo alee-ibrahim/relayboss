@@ -9,7 +9,6 @@ import {
   TrendingUpIcon,
   type LucideIcon,
 } from "lucide-react";
-import { useState } from "react";
 import { Link } from "react-router";
 import { Area, AreaChart, CartesianGrid, XAxis, YAxis } from "recharts";
 import { MessagesEmpty, MessageCards, MessageTable } from "@/components/message-table";
@@ -22,6 +21,7 @@ import { Card, CardAction, CardContent, CardDescription, CardFooter, CardHeader,
 import { ChartContainer, ChartTooltip, ChartTooltipContent, type ChartConfig } from "@/components/ui/chart";
 import { Skeleton } from "@/components/ui/skeleton";
 import { api, unwrap, type ChannelStats } from "@/lib/api";
+import { deliveryTotals } from "@/lib/delivery";
 import { fmtDuration, fmtPercent } from "@/lib/format";
 
 const TZ = Intl.DateTimeFormat().resolvedOptions().timeZone;
@@ -32,11 +32,32 @@ const volumeConfig = {
   email: { label: "Email", color: "var(--chart-3)" },
 } satisfies ChartConfig;
 
+/** Local midnight (the admin's time zone), `addDays` from today. */
 function startOfDay(addDays = 0) {
   const d = new Date();
   d.setHours(0, 0, 0, 0);
   d.setDate(d.getDate() + addDays);
   return d.toISOString();
+}
+
+/** Every number on the page refreshes this often; ranges are worked out again on each refresh. */
+const REFRESH_MS = 15_000;
+
+type RangeKey = "today" | "yesterday" | "day" | "weeks";
+
+/** The ranges at fetch time, so "today" and "last 24 hours" move with the clock (and roll over at midnight). */
+function rangeOf(key: RangeKey) {
+  const now = new Date().toISOString();
+  switch (key) {
+    case "today":
+      return { from: startOfDay(), to: now, tz: TZ };
+    case "yesterday":
+      return { from: startOfDay(-1), to: startOfDay(), tz: TZ };
+    case "day":
+      return { from: new Date(Date.now() - 86_400_000).toISOString(), to: now, tz: TZ };
+    case "weeks":
+      return { from: startOfDay(-13), to: now, tz: TZ };
+  }
 }
 
 type Trend = { text: string; up: boolean; good: boolean } | null;
@@ -118,7 +139,10 @@ function ProviderCard({
           <ChannelIcon channel={channel} className="size-4 text-muted-foreground" />
           {CHANNEL_LABEL[channel]}
         </CardTitle>
-        <CardDescription className="truncate">{detail ?? "Last 24 hours"}</CardDescription>
+        <CardDescription className="truncate">
+          {detail ?? "Last 24 hours"}
+          {stats?.accepted ? ` · ${stats.accepted} awaiting receipt` : ""}
+        </CardDescription>
         <CardAction>
           <HealthBadge health={health} />
         </CardAction>
@@ -143,18 +167,19 @@ function ProviderCard({
 
 /** Landing page: today's numbers against yesterday, volume, provider health and the latest messages. */
 export function OverviewPage() {
-  // Fixed per visit so the queries share one range.
-  const [range] = useState(() => ({
-    today: { from: startOfDay(), to: new Date().toISOString(), tz: TZ },
-    yesterday: { from: startOfDay(-1), to: startOfDay(), tz: TZ },
-    day: { from: new Date(Date.now() - 86_400_000).toISOString(), to: new Date().toISOString(), tz: TZ },
-    weeks: { from: startOfDay(-13), to: new Date().toISOString(), tz: TZ },
-  }));
-
+  // Stable keys; each fetch works the range out again, so a page left open keeps counting new messages and statuses.
   const breakdown = (key: "today" | "yesterday") =>
-    ({ queryKey: ["analytics", "breakdown", range[key]], queryFn: async () => unwrap(await api.analytics.breakdown.$get({ query: range[key] })) }) as const;
+    ({
+      queryKey: ["analytics", "breakdown", "overview", key],
+      queryFn: async () => unwrap(await api.analytics.breakdown.$get({ query: rangeOf(key) })),
+      refetchInterval: REFRESH_MS,
+    }) as const;
   const channels = (key: "today" | "yesterday" | "day") =>
-    ({ queryKey: ["analytics", "channels", range[key]], queryFn: async () => unwrap(await api.analytics.channels.$get({ query: range[key] })) }) as const;
+    ({
+      queryKey: ["analytics", "channels", "overview", key],
+      queryFn: async () => unwrap(await api.analytics.channels.$get({ query: rangeOf(key) })),
+      refetchInterval: REFRESH_MS,
+    }) as const;
 
   const today = useQuery(breakdown("today"));
   const yesterday = useQuery(breakdown("yesterday"));
@@ -162,12 +187,13 @@ export function OverviewPage() {
   const chYesterday = useQuery(channels("yesterday"));
   const ch24h = useQuery(channels("day"));
   const volume = useQuery({
-    queryKey: ["analytics", "volume", range.weeks],
-    queryFn: async () => unwrap(await api.analytics.volume.$get({ query: range.weeks })),
+    queryKey: ["analytics", "volume", "overview", "weeks"],
+    queryFn: async () => unwrap(await api.analytics.volume.$get({ query: rangeOf("weeks") })),
+    refetchInterval: REFRESH_MS,
   });
   const recent = useQuery({
     queryKey: ["messages", "recent"],
-    refetchInterval: 15_000,
+    refetchInterval: REFRESH_MS,
     queryFn: async () => unwrap(await api.messages.$get({ query: { limit: "8" } })),
   });
   const wa = useQuery({
@@ -179,6 +205,8 @@ export function OverviewPage() {
   const t = today.data?.totals;
   const y = yesterday.data?.totals;
   const rate = (n: number | undefined, total: number | undefined) => (total ? (n ?? 0) / total : null);
+  const dToday = deliveryTotals(chToday.data);
+  const dYesterday = deliveryTotals(chYesterday.data);
   const waToday = chToday.data?.channels.find((c) => c.channel === "whatsapp");
   const waYesterday = chYesterday.data?.channels.find((c) => c.channel === "whatsapp");
   const stat24 = (c: string) => ch24h.data?.channels.find((x) => x.channel === c);
@@ -191,7 +219,7 @@ export function OverviewPage() {
     <>
       <PageHeader
         title="Overview"
-        description="Today's sending at a glance, compared with yesterday."
+        description={`Today since midnight (${TZ}), compared with yesterday. Refreshes every 15 seconds.`}
         actions={
           <>
             <Button variant="outline" size="sm" nativeButton={false} render={<Link to="/analytics" />}>
@@ -222,9 +250,13 @@ export function OverviewPage() {
         <StatCard
           title="Delivery rate"
           icon={CheckCircle2Icon}
-          value={t ? fmtPercent(rate(t.delivered, t.total)) : null}
-          change={trend(rate(t?.delivered, t?.total), rate(y?.delivered, y?.total), "rate", true)}
-          note={t ? `${t.delivered.toLocaleString()} delivered, ${t.partial} partly` : undefined}
+          value={dToday ? fmtPercent(dToday.rate) : null}
+          change={trend(dToday?.rate ?? null, dYesterday?.rate ?? null, "rate", true)}
+          note={
+            dToday
+              ? `${dToday.delivered.toLocaleString()} of ${dToday.settled.toLocaleString()} deliveries${dToday.accepted ? `, ${dToday.accepted} awaiting receipt` : ""}`
+              : undefined
+          }
         />
         <StatCard
           title="Failures"

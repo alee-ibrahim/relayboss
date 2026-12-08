@@ -555,7 +555,7 @@ tokens and keys are redacted.
 | WhatsApp | [Evolution API](https://github.com/EvolutionAPI/evolution-api) (self-hosted WhatsApp Web bridge) | `evolution` | `EVOLUTION_BASE_URL`, `EVOLUTION_API_KEY`, `EVOLUTION_INSTANCE`, `EVOLUTION_WEBHOOK_TOKEN` | Webhook (`MESSAGES_UPDATE`, `CONNECTION_UPDATE`) |
 | WhatsApp | [Meta WhatsApp Cloud API](https://developers.facebook.com/docs/whatsapp/cloud-api) | `meta` | `META_ACCESS_TOKEN`, `META_PHONE_NUMBER_ID`, `META_API_VERSION`, `META_APP_SECRET`, `META_VERIFY_TOKEN` | Webhook (`messages`), signature-checked |
 | SMS | [MsgOwl](https://msgowl.com/docs) | `msgowl` | `MSGOWL_ACCESS_KEY`, `MSGOWL_SENDER_ID`, `MSGOWL_SENDS_PER_MINUTE` | Polled every minute |
-| Email | [Cloudflare Email Service](https://developers.cloudflare.com/email-service/) | `cloudflare` | `CLOUDFLARE_ACCOUNT_ID`, `CLOUDFLARE_API_TOKEN`, `EMAIL_FROM`, `EMAIL_REPLY_TO`, `EMAIL_ALLOWED_DOMAINS` | `sent` on accept |
+| Email | [Cloudflare Email Service](https://developers.cloudflare.com/email-service/) | `cloudflare` | `CLOUDFLARE_ACCOUNT_ID`, `CLOUDFLARE_API_TOKEN`, `EMAIL_FROM`, `EMAIL_REPLY_TO`, `EMAIL_ALLOWED_DOMAINS`; events: `CLOUDFLARE_EMAIL_EVENTS_QUEUE_ID`, `CLOUDFLARE_QUEUES_API_TOKEN` | `sent` on accept; delivered/bounced from Email Sending events (Queues pull, every minute) |
 
 <details>
 <summary><b>Provider notes</b></summary>
@@ -575,6 +575,22 @@ tokens and keys are redacted.
   requests/minute limit, and a `429` is retried after its `Retry-After`.
 - **Cloudflare Email Service:** REST API with an `Email Sending` API token, on a domain set up for Email Sending.
   `EMAIL_FROM` (`Name <address>` allowed) is the fallback sender. Messages are capped at 25 MiB including attachments.
+  Without delivery events an email stays `sent` (accepted by Cloudflare) for good. With them it moves on:
+  1. Create a queue and let RelayBoss pull from it: `wrangler queues create relayboss-email-events`, then
+     `wrangler queues consumer http add relayboss-email-events`.
+  2. Subscribe the queue to Email Sending events for the sending domain (dashboard: Queues, the queue,
+     Subscriptions; or `wrangler queues subscription create relayboss-email-events --source email.sending
+     --zone-id <zone id> --domain <sending domain> --events message.delivered,message.deferred,message.bounced,message.failed,message.rejected,message.complained`).
+  3. Create an API token with **Queues Read** and **Queues Write** on the account (acknowledging a message changes
+     the queue) and set `CLOUDFLARE_EMAIL_EVENTS_QUEUE_ID` (the queue id) and `CLOUDFLARE_QUEUES_API_TOKEN`.
+
+  A pg-boss job pulls the queue every minute (batches of 100), matches each event on the Cloudflare message id the
+  send returned, and acknowledges it: `message.delivered` → `delivered` (time to deliver from the event time),
+  `message.bounced` → `failed` (`recipient_bounced`, or `recipient_unreachable` after soft-bounce retries ran out),
+  `message.rejected` → `failed` (`recipient_suppressed` or `content_rejected`), `message.failed` → `failed`
+  (`delivery_failed`); `message.deferred` (still retrying) and `message.complained` (spam report) are recorded on the
+  delivery without changing its status. Events for a message RelayBoss does not know yet are put back for a few
+  minutes, then dropped. Cloudflare only publishes these events for domains with Email Sending enabled.
 
 New providers are adapters in [`packages/providers`](packages/providers/src) — contributions welcome.
 
@@ -588,6 +604,7 @@ Authentik, ...):
 | Page | What you can do |
 | --- | --- |
 | Message log | Search messages and follow each delivery, its provider id, fallback, errors and cost. |
+| Overview | Today since midnight in your time zone against yesterday, and each provider over the last 24 hours; refreshes every 15 seconds. |
 | Analytics | Volume, delivery/failure/fallback rates, time to deliver, top apps, failures by reason. |
 | Costs | Cost over time by channel, by app and sender, per (delivered) message, month to date with projection, SMS credits left, credits used per day and days left, monthly CSV per app. |
 | Cost rates | The rate table, display currency and exchange rates; recalculate estimates. |
@@ -595,6 +612,12 @@ Authentik, ...):
 | Opt-outs | Phone numbers and email addresses that must not be contacted. |
 | Agents & audit | Admin tokens for AI agents and scripts, and the audit log of every admin change. |
 | WhatsApp | Provider connection status, and per instance: state, close reason, since when, last check; a banner while one is down. |
+
+**Delivery rate** is delivered (or read) deliveries over the deliveries a provider has answered for: `sent`,
+`delivered`, `read` or `failed`. Pending, skipped and cancelled deliveries are left out. `sent` means accepted by the
+provider with no receipt yet (an email before its delivery event, or without delivery events at all): it is in the
+base but counts as neither delivered nor failed, and is shown as "awaiting receipt". A message's overall status is
+recomputed from its deliveries every time one of them changes.
 
 ## Cost tracking
 
