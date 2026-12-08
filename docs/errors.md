@@ -330,7 +330,7 @@ Meta token, Cloudflare Email Sending permission, Evolution API key). An operator
 ### provider_balance_low
 
 *Alert.* The provider account has no balance (MsgOwl) or a payment problem (Meta). Set `SMS_BALANCE_ALERT_BELOW`
-to be warned before it runs out.
+(in SMS credits by default, see `MSGOWL_BALANCE_UNIT`) to be warned before it runs out.
 
 ### provider_rate_limited
 

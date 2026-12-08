@@ -266,7 +266,10 @@ export async function checkSmsBalance(deps: Deps, now = Date.now()): Promise<num
         provider: sms.name,
         channel: "sms",
         error: deliveryError("provider_balance_low", {
-          reason: `The ${sms.name} balance is ${balance}, below the alert threshold of ${threshold}.`,
+          reason:
+            deps.config.MSGOWL_BALANCE_UNIT === "credits"
+              ? `The ${sms.name} account has ${balance} SMS credits left, below the alert threshold of ${threshold} credits.`
+              : `The ${sms.name} balance is ${balance} ${deps.config.COST_SMS_CURRENCY}, below the alert threshold of ${threshold}.`,
           provider_code: "balance",
           provider_message: String(balance),
         }),

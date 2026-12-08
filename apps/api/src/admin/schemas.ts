@@ -344,11 +344,19 @@ export const CostSummarySchema = z
     sms_balance: z
       .object({
         provider: z.string(),
-        balance: z.number(),
-        currency: z.string().openapi({ description: "Assumed to be the SMS rate currency" }),
+        unit: z.enum(["credits", "currency"]).openapi({ description: "What balance is: SMS credits left (MSGOWL_BALANCE_UNIT=credits) or money in currency" }),
+        balance: z.number().openapi({ description: "SMS credits left, or money in currency when unit is currency" }),
+        currency: z.string().openapi({ description: "The SMS rate currency (daily_spend, estimated_value)" }),
         checked_at: z.string(),
-        daily_spend: z.number().nullable().openapi({ description: "Average SMS cost per day over the last 7 days, in the SMS rate currency" }),
-        days_left: z.number().nullable(),
+        daily_credits: z.number().nullable().openapi({ description: "Average SMS credits (segments) used per day over the last 7 days, all apps" }),
+        credits_by_day: z
+          .array(z.object({ day: z.string().openapi({ description: "YYYY-MM-DD in tz" }), credits: z.number() }))
+          .openapi({ description: "SMS credits (segments) used on each of the last 7 days in tz, all apps" }),
+        daily_spend: z.number().nullable().openapi({
+          description: "Average SMS cost per day over the last 7 days in currency (credits: daily_credits x per-segment rate, estimated)",
+        }),
+        days_left: z.number().nullable().openapi({ description: "balance / daily_credits (credits) or balance / daily_spend (currency)" }),
+        estimated_value: z.number().nullable().openapi({ description: "Credits: balance x per-segment rate in currency (estimated). Null for currency." }),
       })
       .nullable()
       .openapi({ description: "Last SMS provider balance (hourly check) and how long it lasts at the current pace" }),

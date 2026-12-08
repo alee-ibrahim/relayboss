@@ -33,6 +33,12 @@ const costConfig = {
   email: { label: "Email", color: "var(--chart-3)" },
 } satisfies ChartConfig;
 
+const creditsConfig = {
+  credits: { label: "SMS credits", color: "var(--chart-2)" },
+} satisfies ChartConfig;
+
+const fmtCount = (n: number) => Math.round(n).toLocaleString();
+
 const TZ = Intl.DateTimeFormat().resolvedOptions().timeZone;
 const UNIT_LABEL: Record<string, string> = { sms: "segments", whatsapp: "billed messages", email: "emails" };
 
@@ -85,6 +91,23 @@ export function CostsPage() {
   const appName = (id: string) => apps.data?.items.find((a) => a.id === id)?.name ?? id;
   const estimatedShare = c && c.totals.cost > 0 ? Math.round((c.totals.estimated_cost / c.totals.cost) * 100) : null;
   const balance = c?.sms_balance;
+  const credits = balance?.unit === "credits";
+  const checked = balance ? `checked ${fmtRelative(balance.checked_at)}` : "";
+  const balanceNote = !balance
+    ? c
+      ? "Not read yet (hourly check)"
+      : undefined
+    : credits
+      ? [
+          balance.days_left !== null && balance.daily_credits !== null
+            ? `About ${Math.floor(balance.days_left)} days left at ${fmtCount(balance.daily_credits)} credits a day`
+            : "No SMS sent in the last 7 days",
+          `worth about ${fmtMoney(balance.estimated_value, balance.currency)} (estimated)`,
+          checked,
+        ].join(" · ")
+      : balance.days_left !== null
+        ? `About ${Math.floor(balance.days_left)} days left at ${fmtMoney(balance.daily_spend, balance.currency)} a day · ${checked}`
+        : `No SMS spend in the last 7 days · ${checked}`;
   const error = cost.error ?? csv.error;
 
   return (
@@ -168,17 +191,9 @@ export function CostsPage() {
           note={c ? `Projected ${money(c.month.projected)} · last month ${money(c.month.previous_month)}` : undefined}
         />
         <Kpi
-          title="SMS balance"
-          value={balance ? fmtMoney(balance.balance, balance.currency) : "-"}
-          note={
-            balance
-              ? balance.days_left !== null
-                ? `About ${Math.floor(balance.days_left)} days left at ${fmtMoney(balance.daily_spend, balance.currency)} a day · checked ${fmtRelative(balance.checked_at)}`
-                : `No SMS spend in the last 7 days · checked ${fmtRelative(balance.checked_at)}`
-              : c
-                ? "Not read yet (hourly check)"
-                : undefined
-          }
+          title={balance && !credits ? "SMS balance" : "SMS credits left"}
+          value={balance ? (credits ? fmtCount(balance.balance) : fmtMoney(balance.balance, balance.currency)) : "-"}
+          note={balanceNote}
         />
       </div>
 
@@ -208,6 +223,29 @@ export function CostsPage() {
           )}
         </CardContent>
       </Card>
+
+      {balance && (
+        <Card>
+          <CardHeader>
+            <CardTitle>SMS credits used per day</CardTitle>
+            <CardDescription>
+              Last 7 days, all apps, from the segments recorded on each SMS (one credit per segment)
+              {balance.daily_credits !== null ? ` · average ${fmtCount(balance.daily_credits)} a day` : ""}
+            </CardDescription>
+          </CardHeader>
+          <CardContent>
+            <ChartContainer config={creditsConfig} className="aspect-auto h-40 w-full sm:h-48">
+              <BarChart data={balance.credits_by_day} accessibilityLayer>
+                <CartesianGrid vertical={false} />
+                <XAxis dataKey="day" tickLine={false} axisLine={false} tickFormatter={(d: string) => d.slice(5)} />
+                <YAxis tickLine={false} axisLine={false} width={56} allowDecimals={false} />
+                <ChartTooltip content={<ChartTooltipContent />} />
+                <Bar dataKey="credits" fill="var(--color-credits)" radius={[4, 4, 0, 0]} />
+              </BarChart>
+            </ChartContainer>
+          </CardContent>
+        </Card>
+      )}
 
       <Card>
         <CardHeader>
