@@ -5,6 +5,7 @@ import { attachments } from "../db/schema";
 import type { Deps } from "../deps";
 import { safeEqual, verifyDownloadToken } from "../lib/crypto";
 import { applyDeliveryStatus, findDeliveryByProviderId } from "../services/messages";
+import { recordConnectionState } from "../services/whatsapp-connection";
 
 async function applyUpdates(deps: Deps, provider: string, updates: StatusUpdate[]) {
   for (const u of updates) {
@@ -19,7 +20,7 @@ async function applyUpdates(deps: Deps, provider: string, updates: StatusUpdate[
  *   GET  /d/:token           signed attachment download (public; linked from SMS)
  *   GET  /webhooks/meta      Meta webhook verification (public)
  *   POST /webhooks/meta      Meta status webhook, signature-checked (public)
- *   POST /webhooks/evolution Evolution status webhook, token-checked (keep internal)
+ *   POST /webhooks/evolution Evolution MESSAGES_UPDATE and CONNECTION_UPDATE webhook, token-checked (keep internal)
  */
 export function publicRoutes(deps: Deps) {
   const app = new Hono();
@@ -73,6 +74,11 @@ export function publicRoutes(deps: Deps) {
     const token = c.req.query("token") ?? c.req.header("x-relayboss-token") ?? "";
     if (!safeEqual(token, expected)) return c.text("forbidden", 403);
     const body = await c.req.json().catch(() => null);
+    const conn = evo.parseConnectionUpdate(body);
+    if (conn) {
+      await recordConnectionState(deps, { ...conn, provider: evo.name, source: "webhook" });
+      return c.text("ok");
+    }
     await applyUpdates(deps, evo.name, evo.parseWebhook(body));
     return c.text("ok");
   });

@@ -10,6 +10,7 @@ URL links to its section here.
 - [Routing plan reasons](#routing-plan-reasons)
 - [Delivery errors](#delivery-errors) (provider failures, normalized)
 - [How provider responses are mapped](#how-provider-responses-are-mapped)
+- [WhatsApp connection alerts](#whatsapp-connection-alerts)
 - [Status webhooks](#status-webhooks)
 
 ## Error responses
@@ -252,6 +253,7 @@ or `skip`, with a `reason_code` and a plain `reason`.
 | `not_on_whatsapp` | skip | The number is known not to be on WhatsApp. |
 | `channel_not_allowed` | skip | The API key may not send on this channel. |
 | `provider_not_configured` | skip | No provider is configured for this channel. |
+| `whatsapp_disconnected` | skip | Auto mode: the sending WhatsApp instance (Evolution) is disconnected; `disconnected_since` says since when. SMS goes out instead. A WhatsApp delivery already queued when the instance went down is also skipped with this reason and handed to SMS. |
 
 A channel can also show `skip_reason.code = "whatsapp_delivered"`: the SMS fallback was not needed.
 
@@ -430,6 +432,12 @@ Errors look like `{"status": 400, "error": "Bad Request", "response": {"message"
 → `provider_not_configured`; "Connection Closed" / not connected / `5xx` → `provider_unavailable`. An `ERROR`
 status on the `MESSAGES_UPDATE` webhook → `delivery_failed`.
 
+`CONNECTION_UPDATE` webhooks (and a check every 5 minutes) record each instance's state: `open`, `connecting` or
+`close` (`refused` counts as `close`). The Baileys `statusReason` becomes the close reason: 401 `logged_out`,
+403 `forbidden`, 408 `connection_lost`, 411 `multidevice_mismatch`, 428 `connection_closed`,
+440 `connection_replaced`, 500 `bad_session`, 503 `service_unavailable`, 515 `restart_required`, otherwise
+`status_<code>`; a refused QR pairing is `qr_refused`. See [WhatsApp connection alerts](#whatsapp-connection-alerts).
+
 ### Cloudflare Email Service
 
 [Send API errors](https://developers.cloudflare.com/email-service/api/send-emails/rest-api/) are mapped by code:
@@ -439,6 +447,30 @@ status on the `MESSAGES_UPDATE` webhook → `delivery_failed`.
 `provider_not_configured` (retried); 10004 → `provider_rate_limited`; 10002/10100 → `provider_unavailable`.
 On success, a recipient in `permanent_bounces` → `recipient_bounced`, in `suppressed_recipients` →
 `recipient_suppressed`, in `delivered` → delivered.
+
+## WhatsApp connection alerts
+
+When an Evolution instance goes from connected to `close` (logged out, connection lost, ...), RelayBoss starts an
+incident: it alerts operators once (log, error tracking and `ALERT_WEBHOOK_URL`) and auto routing treats WhatsApp as
+unavailable (`whatsapp_disconnected`) until the instance is `open` again. `connecting` keeps the incident open. When
+it reconnects, one `whatsapp.reconnected` notice follows.
+
+```json
+{
+  "type": "whatsapp.disconnected",
+  "provider": "evolution",
+  "instance": "main",
+  "state": "close",
+  "reason": "logged_out",
+  "status_reason": 401,
+  "down_since": "2026-12-08T09:15:00.000Z",
+  "down_for_seconds": null,
+  "at": "2026-12-08T09:15:00.000Z"
+}
+```
+
+`whatsapp.reconnected` has the same shape with `state: "open"`, `reason: null` and `down_for_seconds` set. Current
+state: admin UI *WhatsApp* page, `GET /admin/api/whatsapp/status` (`instances`) and the MCP tool `whatsapp_status`.
 
 ## Status webhooks
 

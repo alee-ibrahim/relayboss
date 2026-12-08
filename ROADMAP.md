@@ -14,6 +14,7 @@ provider adapters, attachment storage and an admin UI. Deferred:
 - [ ] Bulk sends with per-recipient vars.
 - [ ] Quiet hours per app.
 - [ ] Remove the Evolution adapter once the Meta Cloud API is live everywhere.
+- [ ] Meta: react to `account_update` / phone number quality and status webhooks (no session state to track today).
 
 ## Responses and errors
 
@@ -57,6 +58,9 @@ provider adapters, attachment storage and an admin UI. Deferred:
       `RateLimit-*` and `Retry-After` headers; typed status webhooks (`message.sent/delivered/read/failed/fallback`).
 - [x] Typed TypeScript client with webhook verification (`packages/client`).
 - [x] Message content retention (`MESSAGE_CONTENT_RETENTION_DAYS`) and redaction (`MESSAGE_CONTENT_REDACT`).
+- [x] WhatsApp connection tracking (Evolution `CONNECTION_UPDATE` + 5-minute check): state per instance in the admin
+      UI, admin API and MCP; disconnected/reconnected operator alerts once per incident; auto routing sends SMS
+      while the instance is down.
 
 ## Access and agents
 

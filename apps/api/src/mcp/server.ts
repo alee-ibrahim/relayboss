@@ -13,6 +13,7 @@ import { addOptOut, findTemplate, listAppsWithSenders, listTemplates, removeOptO
 import { getAnalyticsSummary } from "../services/analytics";
 import { getMessageLogDetail, listMessages } from "../services/message-log";
 import { createMessage } from "../services/messages";
+import { getWhatsappStatus } from "../services/whatsapp-connection";
 
 export interface McpTool {
   name: string;
@@ -147,6 +148,18 @@ export function mcpTools(deps: Deps): McpTool[] {
         // API key details stay out of agent hands.
         items: (await listAppsWithSenders(deps)).map((a) => ({ ...a, keys: undefined })),
       }),
+    }),
+    tool({
+      name: "whatsapp_status",
+      title: "WhatsApp connection status",
+      description:
+        "WhatsApp provider connection: live state of the configured instance and, for Evolution, the recorded state of " +
+        "every instance (open / connecting / close, close reason such as logged_out, since when, and down_since while " +
+        "an incident lasts). While an instance is down, auto routing sends SMS instead.",
+      scope: "admin:read",
+      readOnly: true,
+      inputSchema: z.object({}),
+      run: async () => getWhatsappStatus(deps),
     }),
     tool({
       name: "add_opt_out",

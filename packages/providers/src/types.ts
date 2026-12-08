@@ -46,6 +46,19 @@ export interface ConnectionStatus {
   detail?: Record<string, unknown>;
 }
 
+/** WhatsApp Web session state of a sending instance (Evolution). */
+export type ConnectionState = "open" | "connecting" | "close";
+
+/** A CONNECTION_UPDATE from the provider: the instance's session went up, is reconnecting or went down. */
+export interface ConnectionUpdate {
+  instance: string;
+  state: ConnectionState;
+  /** Provider status code, e.g. Baileys' 401 (logged out) or 428 (connection closed). */
+  statusReason?: number;
+  /** Stable reason code derived from statusReason, e.g. "logged_out". */
+  reason?: string;
+}
+
 export interface StatusUpdate {
   providerMessageId: string;
   status: ProviderStatus;

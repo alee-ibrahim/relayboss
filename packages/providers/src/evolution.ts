@@ -1,7 +1,9 @@
 import { deliveryError } from "./errors";
 import { malformedResponse, requestJson, toBase64, trimSlash, type ErrorDescription } from "./http";
 import type {
+  ConnectionState,
   ConnectionStatus,
+  ConnectionUpdate,
   FetchLike,
   MediaFile,
   ProviderStatus,
@@ -41,6 +43,33 @@ const STATUS_MAP: Record<string, ProviderStatus> = {
   PLAYED: "read",
   ERROR: "failed",
 };
+
+/** Baileys disconnect status codes, as Evolution passes them in `statusReason`. */
+const DISCONNECT_REASONS: Record<number, string> = {
+  401: "logged_out",
+  403: "forbidden",
+  408: "connection_lost",
+  411: "multidevice_mismatch",
+  428: "connection_closed",
+  440: "connection_replaced",
+  500: "bad_session",
+  503: "service_unavailable",
+  515: "restart_required",
+};
+
+/** Stable reason code for a Baileys status code (null for 200 / none). */
+export function disconnectReason(statusReason: number | undefined): string | undefined {
+  if (statusReason === undefined || statusReason === 200) return undefined;
+  return DISCONNECT_REASONS[statusReason] ?? `status_${statusReason}`;
+}
+
+/** Map an Evolution state onto open / connecting / close. "refused" (QR attempts used up) counts as close. */
+export function normalizeConnectionState(state: unknown): ConnectionState | null {
+  const s = String(state ?? "").toLowerCase();
+  if (s === "open" || s === "connecting" || s === "close") return s;
+  if (s === "refused") return "close";
+  return null;
+}
 
 /**
  * Evolution API v2 error bodies look like `{ status, error, response: { message } }` where `message` is a string,
@@ -136,20 +165,45 @@ export class EvolutionProvider implements WhatsAppProvider {
     return out;
   }
 
-  async connection(): Promise<ConnectionStatus> {
+  /** The configured instance; senders may use others. */
+  get instance(): string {
+    return this.config.instance;
+  }
+
+  /** Current session state of an instance (default: the configured one). Never throws: "unreachable" on errors. */
+  async connection(instance = this.config.instance): Promise<ConnectionStatus> {
     try {
       const res = await requestJson<{ instance?: { state?: string } }>(
         this.name,
         this.fetchFn,
-        `${this.base}/instance/connectionState/${encodeURIComponent(this.config.instance)}`,
+        `${this.base}/instance/connectionState/${encodeURIComponent(instance)}`,
         { method: "GET", headers: { apikey: this.config.apiKey } },
         describeEvolutionError,
       );
       const state = res.instance?.state ?? "unknown";
-      return { provider: this.name, connected: state === "open", state, detail: { instance: this.config.instance } };
+      return { provider: this.name, connected: state === "open", state, detail: { instance } };
     } catch (err) {
-      return { provider: this.name, connected: false, state: "unreachable", detail: { error: (err as Error).message } };
+      return { provider: this.name, connected: false, state: "unreachable", detail: { instance, error: (err as Error).message } };
     }
+  }
+
+  /**
+   * Parse a CONNECTION_UPDATE webhook: `{ event: "connection.update", instance, data: { instance, state, statusReason } }`.
+   * Null for any other event or an unknown state.
+   */
+  parseConnectionUpdate(body: unknown): ConnectionUpdate | null {
+    const b = body as { event?: string; instance?: unknown; data?: unknown } | null;
+    if (!b || typeof b !== "object") return null;
+    const event = String(b.event ?? "").toLowerCase().replace("_", ".");
+    if (event !== "connection.update") return null;
+    const d = (b.data ?? {}) as { instance?: unknown; state?: unknown; statusReason?: unknown };
+    const state = normalizeConnectionState(d.state);
+    const instance = typeof d.instance === "string" && d.instance ? d.instance : typeof b.instance === "string" ? b.instance : "";
+    if (!state || !instance) return null;
+    const n = d.statusReason === undefined || d.statusReason === null || d.statusReason === "" ? Number.NaN : Number(d.statusReason);
+    const code = Number.isFinite(n) ? n : undefined;
+    const reason = String(d.state).toLowerCase() === "refused" ? "qr_refused" : state === "open" ? undefined : disconnectReason(code);
+    return { instance, state, ...(code !== undefined ? { statusReason: code } : {}), ...(reason ? { reason } : {}) };
   }
 
   /** Parse a MESSAGES_UPDATE webhook (single object or array in `data`). */

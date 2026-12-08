@@ -13,12 +13,45 @@ export interface ProviderAlert {
   at: string;
 }
 
+/** A WhatsApp instance went down (sent once per incident) or came back (sent once when it does). */
+export interface ConnectionAlert {
+  type: "whatsapp.disconnected" | "whatsapp.reconnected";
+  provider: string;
+  instance: string;
+  /** State that triggered the alert: close (disconnected) or open (reconnected). */
+  state: string;
+  /** Why it closed, e.g. "logged_out" (disconnected only). */
+  reason: string | null;
+  status_reason: number | null;
+  /** Start of the incident. */
+  down_since: string;
+  /** Reconnected only: how long it was down. */
+  down_for_seconds: number | null;
+  at: string;
+}
+
 const ALERT_EVERY_MS = 60 * 60 * 1000;
 const lastSent = new Map<string, number>();
 
 /** Forget the alert throttle (tests). */
 export function resetAlerts() {
   lastSent.clear();
+}
+
+/** POST an alert to ALERT_WEBHOOK_URL, if set. Never throws. */
+async function postAlert(config: Pick<Config, "ALERT_WEBHOOK_URL">, body: object, fetchFn: typeof fetch) {
+  if (!config.ALERT_WEBHOOK_URL) return;
+  try {
+    await fetchFn(config.ALERT_WEBHOOK_URL, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify(body),
+      redirect: "manual",
+      signal: AbortSignal.timeout(10_000),
+    });
+  } catch (err) {
+    console.warn(`alert webhook failed: ${(err as Error).message}`);
+  }
 }
 
 /**
@@ -53,18 +86,29 @@ export async function alertOperators(
     tags: { provider: input.provider, code: input.error.code },
     extra: { ...alert },
   });
-  if (config.ALERT_WEBHOOK_URL) {
-    try {
-      await fetchFn(config.ALERT_WEBHOOK_URL, {
-        method: "POST",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify(alert),
-        redirect: "manual",
-        signal: AbortSignal.timeout(10_000),
-      });
-    } catch (err) {
-      console.warn(`alert webhook failed: ${(err as Error).message}`);
-    }
-  }
+  await postAlert(config, alert, fetchFn);
   return true;
+}
+
+/**
+ * Tell operators a WhatsApp instance disconnected or reconnected. Not throttled: the caller sends it once per
+ * incident (see services/whatsapp-connection.ts). Logged, disconnections reported to error tracking, and POSTed to
+ * ALERT_WEBHOOK_URL. Never throws.
+ */
+export async function alertConnection(
+  config: Pick<Config, "ALERT_WEBHOOK_URL">,
+  alert: ConnectionAlert,
+  fetchFn: typeof fetch = fetch,
+): Promise<void> {
+  if (alert.type === "whatsapp.disconnected") {
+    console.error(`ALERT ${alert.provider} instance ${alert.instance} disconnected (${alert.reason ?? alert.state}) since ${alert.down_since}`);
+    Sentry.captureMessage(`${alert.provider}: whatsapp instance disconnected`, {
+      level: "error",
+      tags: { provider: alert.provider, instance: alert.instance, reason: alert.reason ?? "unknown" },
+      extra: { ...alert },
+    });
+  } else {
+    console.info(`${alert.provider} instance ${alert.instance} reconnected after ${alert.down_for_seconds ?? "?"}s`);
+  }
+  await postAlert(config, alert, fetchFn);
 }

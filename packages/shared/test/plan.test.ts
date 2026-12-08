@@ -70,6 +70,32 @@ describe("explainPlan", () => {
     expect(noWaProvider[1]?.decision).toBe("send");
   });
 
+  it("auto: a disconnected WhatsApp instance goes straight to SMS", () => {
+    const downSince = new Date("2026-12-08T09:15:00Z");
+    const input: PlanInput = { ...base, onWhatsapp: true, email: null, whatsappDownSince: downSince };
+    expect(planDeliveries(input)).toEqual({ deliveries: [{ channel: "sms", status: "pending" }], smsFallback: false });
+    const plan = explain(input, checkedAt);
+    expect(plan[0]).toEqual({
+      channel: "whatsapp",
+      decision: "skip",
+      reason_code: "whatsapp_disconnected",
+      reason: "WhatsApp skipped: the instance has been disconnected since 2026-12-08 09:15 UTC.",
+      disconnected_since: "2026-12-08T09:15:00.000Z",
+    });
+    expect(plan[1]).toMatchObject({
+      decision: "send",
+      reason_code: "sms_instead_of_whatsapp",
+      reason: "Sent by SMS because the WhatsApp instance has been disconnected since 2026-12-08 09:15 UTC.",
+      disconnected_since: "2026-12-08T09:15:00.000Z",
+    });
+  });
+
+  it("auto: a disconnected instance still queues WhatsApp when SMS cannot be used", () => {
+    const input: PlanInput = { ...base, whatsappDownSince: new Date("2026-12-08T09:15:00Z"), available: new Set<Channel>(["whatsapp", "email"]) };
+    expect(planDeliveries(input).deliveries[0]).toEqual({ channel: "whatsapp", status: "pending" });
+    expect(planDeliveries({ ...input, requested: ["whatsapp"] }).deliveries).toEqual([{ channel: "whatsapp", status: "pending" }]);
+  });
+
   it("explicit channels", () => {
     const plan = explain({ ...base, requested: ["sms", "email"], email: null });
     expect(plan).toEqual([

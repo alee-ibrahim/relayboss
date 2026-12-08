@@ -121,7 +121,8 @@ function timelineFor(d: DeliveryRow, events: EventRow[]): TimelineEntry[] {
     else if (status === "failed" && detail.error && typeof detail.error === "object") {
       entry.note = String((detail.error as { reason?: unknown }).reason ?? "");
     } else if (status === "skipped" && typeof detail.reason === "string") {
-      entry.note = skipReasonText(d.channel, detail.reason as SkipReason);
+      const downSince = typeof detail.down_since === "string" ? new Date(detail.down_since) : null;
+      entry.note = skipReasonText(d.channel, detail.reason as SkipReason, { downSince });
     }
     out.push(entry);
   }

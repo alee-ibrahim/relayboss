@@ -59,12 +59,16 @@ const PlanEntrySchema = z
     reason_code: z.string().openapi({
       description:
         "requested, on_whatsapp, whatsapp_unchecked, sms_fallback, sms_instead_of_whatsapp, email_given, no_address, " +
-        "no_template_variant, opted_out, not_on_whatsapp, channel_not_allowed, provider_not_configured",
+        "no_template_variant, opted_out, not_on_whatsapp, channel_not_allowed, provider_not_configured, whatsapp_disconnected",
     }),
     reason: z.string(),
     sender: z.string().nullable().optional().openapi({ description: "Sender used when the channel sends" }),
     checked_at: z.string().optional().openapi({ description: "When the WhatsApp lookup behind the decision was made" }),
     fallback_after_minutes: z.number().optional(),
+    disconnected_since: z
+      .string()
+      .optional()
+      .openapi({ description: "WhatsApp skipped because its instance is disconnected: since when (ISO 8601)" }),
   })
   .openapi("PlanEntry");
 

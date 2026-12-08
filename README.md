@@ -133,6 +133,7 @@ flowchart LR
 | --- | --- |
 | Phone known to be on WhatsApp, or not yet checked | WhatsApp. If it is not **delivered** within `SMS_FALLBACK_MINUTES` (default 10), or the provider reports a failure, the same message goes out by SMS. |
 | Phone known **not** to be on WhatsApp | SMS straight away. |
+| WhatsApp instance disconnected (Evolution) | SMS straight away while it is down (WhatsApp is still queued if SMS cannot be used). |
 | Email address given and the template has an email variant | Email as well. |
 | Recipient on the opt-out list | Nothing on that channel (recorded as `skipped: opted_out`). |
 
@@ -425,7 +426,7 @@ All settings are environment variables; [`.env.example`](.env.example) is a comp
 | `SMS_PROVIDER` | `none` | `msgowl`, `none`. |
 | `EMAIL_PROVIDER` | `none` | `cloudflare`, `none`. |
 | `SMS_BALANCE_ALERT_BELOW` | `0` | Alert operators when the SMS balance drops below this (hourly check). `0` = off. |
-| `ALERT_WEBHOOK_URL` | empty | Receives operator alerts as JSON (balance low, credentials rejected, account restricted). |
+| `ALERT_WEBHOOK_URL` | empty | Receives operator alerts as JSON (balance low, credentials rejected, account restricted, WhatsApp instance disconnected/reconnected). |
 | **Admin** | | |
 | `OIDC_ISSUER`, `OIDC_CLIENT_ID` | — | OIDC provider with discovery; a public SPA client with redirect URI `https://<host>/`. |
 | `OIDC_AUDIENCE` | `OIDC_CLIENT_ID` | Expected token audience. |
@@ -444,7 +445,7 @@ tokens and keys are redacted.
 
 | Channel | Provider | `*_PROVIDER` | Settings | Delivery status |
 | --- | --- | --- | --- | --- |
-| WhatsApp | [Evolution API](https://github.com/EvolutionAPI/evolution-api) (self-hosted WhatsApp Web bridge) | `evolution` | `EVOLUTION_BASE_URL`, `EVOLUTION_API_KEY`, `EVOLUTION_INSTANCE`, `EVOLUTION_WEBHOOK_TOKEN` | Webhook (`MESSAGES_UPDATE`) |
+| WhatsApp | [Evolution API](https://github.com/EvolutionAPI/evolution-api) (self-hosted WhatsApp Web bridge) | `evolution` | `EVOLUTION_BASE_URL`, `EVOLUTION_API_KEY`, `EVOLUTION_INSTANCE`, `EVOLUTION_WEBHOOK_TOKEN` | Webhook (`MESSAGES_UPDATE`, `CONNECTION_UPDATE`) |
 | WhatsApp | [Meta WhatsApp Cloud API](https://developers.facebook.com/docs/whatsapp/cloud-api) | `meta` | `META_ACCESS_TOKEN`, `META_PHONE_NUMBER_ID`, `META_API_VERSION`, `META_APP_SECRET`, `META_VERIFY_TOKEN` | Webhook (`messages`), signature-checked |
 | SMS | [MsgOwl](https://msgowl.com/docs) | `msgowl` | `MSGOWL_ACCESS_KEY`, `MSGOWL_SENDER_ID`, `MSGOWL_SENDS_PER_MINUTE` | Polled every minute |
 | Email | [Cloudflare Email Service](https://developers.cloudflare.com/email-service/) | `cloudflare` | `CLOUDFLARE_ACCOUNT_ID`, `CLOUDFLARE_API_TOKEN`, `EMAIL_FROM`, `EMAIL_REPLY_TO`, `EMAIL_ALLOWED_DOMAINS` | `sent` on accept |
@@ -452,9 +453,13 @@ tokens and keys are redacted.
 <details>
 <summary><b>Provider notes</b></summary>
 
-- **Evolution API:** point the instance webhook (event `MESSAGES_UPDATE`) at
+- **Evolution API:** point the instance webhook (events `MESSAGES_UPDATE` and `CONNECTION_UPDATE`) at
   `/webhooks/evolution?token=<EVOLUTION_WEBHOOK_TOKEN>` on an internal address. Lookups tell RelayBoss whether a
-  number is on WhatsApp.
+  number is on WhatsApp. RelayBoss records each instance's session state (`open` / `connecting` / `close`, the
+  close reason such as `logged_out`, and since when) and also checks it every 5 minutes in case a webhook was missed.
+  When an instance closes, operators get one `whatsapp.disconnected` alert per incident and a `whatsapp.reconnected`
+  notice when it is back; meanwhile auto routing sends SMS instead of WhatsApp
+  (`reason_code: whatsapp_disconnected`). The Meta Cloud API has no equivalent session state, so this is Evolution only.
 - **Meta Cloud API:** subscribe the app's webhook to `messages` at `https://<public host>/webhooks/meta`;
   `META_APP_SECRET` verifies `X-Hub-Signature-256`. Business-initiated messages need an approved template: set
   the Meta template name, language and parameter order on the WhatsApp variant.
@@ -479,7 +484,7 @@ Authentik, ...):
 | Apps & keys | Apps, their senders, status webhooks and scoped API keys. |
 | Opt-outs | Phone numbers and email addresses that must not be contacted. |
 | Agents & audit | Admin tokens for AI agents and scripts, and the audit log of every admin change. |
-| WhatsApp | Provider connection status. |
+| WhatsApp | Provider connection status, and per instance: state, close reason, since when, last check; a banner while one is down. |
 
 ## AI agents: admin tokens and MCP
 
@@ -488,14 +493,14 @@ are stored hashed, expire (at most `ADMIN_TOKEN_MAX_DAYS`) and can be revoked.
 
 | Scope | Allows |
 | --- | --- |
-| `admin:read` | message log and delivery status, templates, apps and senders, opt-outs, audit log |
+| `admin:read` | message log and delivery status, templates, apps and senders, opt-outs, audit log, WhatsApp connection status |
 | `admin:write` | edit templates and senders, add/remove opt-outs, send test messages |
 
 Tokens can never create API keys, apps or other admin tokens. Every token request goes to the audit log.
 
 `POST /mcp` is a stateless [Model Context Protocol](https://modelcontextprotocol.io) endpoint (Streamable HTTP)
 authenticated with an admin token. Tools: `search_messages`, `get_message`, `list_templates`, `get_template`,
-`update_template`, `list_apps`, `add_opt_out`, `remove_opt_out`, `send_test_message` — a token only sees the
+`update_template`, `list_apps`, `whatsapp_status`, `add_opt_out`, `remove_opt_out`, `send_test_message` — a token only sees the
 tools its scopes allow.
 
 ```json

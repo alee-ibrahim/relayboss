@@ -15,6 +15,7 @@ import { addOptOut, listAppsWithSenders, listTemplates, removeOptOut, updateTemp
 import { messageAttachment } from "../services/message-log";
 import { toVariant } from "../services/messages";
 import { addSender, allowedEmailDomains, removeSender, senderView, setDefaultSender } from "../services/senders";
+import { getWhatsappStatus } from "../services/whatsapp-connection";
 import { adminReadRoutes } from "./reads";
 
 const appIdSchema = z.string().regex(/^[a-z0-9][a-z0-9_-]{1,31}$/, "lowercase letters, digits, _ and -");
@@ -361,12 +362,8 @@ export function adminRoutes(deps: Deps) {
       },
     )
 
-    .get("/whatsapp/status", async (c) => {
-      const wa = deps.providers.whatsapp;
-      if (!wa) return c.json({ provider: "none", connected: false, state: "not_configured" as string, detail: {} as Record<string, unknown> });
-      const s = await wa.connection();
-      return c.json({ provider: s.provider, connected: s.connected, state: s.state, detail: s.detail ?? {} });
-    });
+    // Live state of the configured instance plus the recorded state (and current incident) of every instance.
+    .get("/whatsapp/status", async (c) => c.json(await getWhatsappStatus(deps)));
 }
 
 export type AdminRoutes = ReturnType<typeof adminRoutes>;

@@ -8,7 +8,8 @@ export type SkipReason =
   | "opted_out"
   | "not_on_whatsapp"
   | "channel_not_allowed"
-  | "provider_not_configured";
+  | "provider_not_configured"
+  | "whatsapp_disconnected";
 
 export interface PlanInput {
   requested: RequestedChannels;
@@ -23,6 +24,11 @@ export interface PlanInput {
   allowed?: ReadonlySet<Channel> | null;
   /** Channels with a configured provider. Undefined = all. */
   available?: ReadonlySet<Channel>;
+  /**
+   * Set while the sending WhatsApp instance is disconnected: when it went down. Auto mode then sends SMS straight
+   * away instead of queueing WhatsApp (only when SMS can be used; otherwise WhatsApp is still queued and retried).
+   */
+  whatsappDownSince?: Date | null;
 }
 
 export interface PlannedDelivery {
@@ -71,7 +77,8 @@ function planExplicit(channel: Channel, input: PlanInput): PlannedDelivery {
  * a phone known not to be on WhatsApp gets SMS; an email address gets email
  * when the template has an email variant. Explicit channel lists are honoured
  * as given. Opt-outs are respected on every channel. Channels the API key may
- * not use, or without a configured provider, are treated as unavailable.
+ * not use, or without a configured provider, are treated as unavailable. While the WhatsApp instance is
+ * disconnected (`whatsappDownSince`), auto mode skips WhatsApp and sends SMS straight away when it can.
  */
 export function planDeliveries(input: PlanInput): Plan {
   if (input.requested !== "auto") {
@@ -86,8 +93,9 @@ export function planDeliveries(input: PlanInput): Plan {
     if (input.optedOut.phone) {
       deliveries.push({ channel: "sms", status: "skipped", reason: "opted_out" });
     } else {
-      const canWhatsapp = usable("whatsapp", input) && input.onWhatsapp !== false;
       const canSms = usable("sms", input);
+      const waDown = Boolean(input.whatsappDownSince) && canSms;
+      const canWhatsapp = usable("whatsapp", input) && input.onWhatsapp !== false && !waDown;
       if (canWhatsapp) {
         deliveries.push({ channel: "whatsapp", status: "pending" });
         smsFallback = canSms;
@@ -132,6 +140,8 @@ export interface PlanEntry {
   checked_at?: string;
   /** For the SMS fallback: minutes after WhatsApp is sent. */
   fallback_after_minutes?: number;
+  /** WhatsApp skipped because its instance is disconnected: since when. */
+  disconnected_since?: string;
 }
 
 export interface ExplainOptions {
@@ -148,6 +158,10 @@ function day(d: Date): string {
   return d.toISOString().slice(0, 10);
 }
 
+function minute(d: Date): string {
+  return `${d.toISOString().slice(0, 16).replace("T", " ")} UTC`;
+}
+
 function lowerFirst(s: string): string {
   return s.charAt(0).toLowerCase() + s.slice(1);
 }
@@ -156,7 +170,7 @@ function lowerFirst(s: string): string {
 export function skipReasonText(
   channel: Channel,
   reason: SkipReason,
-  opts: Pick<ExplainOptions, "template" | "lang" | "lookupCheckedAt"> = {},
+  opts: Pick<ExplainOptions, "template" | "lang" | "lookupCheckedAt"> & { downSince?: Date | null } = {},
 ): string {
   const name = CHANNEL_NAMES[channel];
   switch (reason) {
@@ -172,6 +186,8 @@ export function skipReasonText(
       return channel === "email" ? "The recipient opted out of email." : "The recipient opted out of SMS and WhatsApp.";
     case "not_on_whatsapp":
       return `The number is not on WhatsApp${opts.lookupCheckedAt ? ` (checked ${day(opts.lookupCheckedAt)})` : ""}.`;
+    case "whatsapp_disconnected":
+      return `WhatsApp skipped: the instance has been disconnected${opts.downSince ? ` since ${minute(opts.downSince)}` : ""}.`;
   }
 }
 
@@ -183,7 +199,9 @@ export function skipReasonText(
 export function explainPlan(input: PlanInput, plan: Plan, opts: ExplainOptions): PlanEntry[] {
   const checkedAt = opts.lookupCheckedAt && input.onWhatsapp !== null ? opts.lookupCheckedAt : null;
   const checked = checkedAt ? { checked_at: checkedAt.toISOString() } : {};
-  const textOpts = { ...opts, lookupCheckedAt: checkedAt };
+  const downSince = input.whatsappDownSince ?? null;
+  const textOpts = { ...opts, lookupCheckedAt: checkedAt, downSince };
+  const down = downSince ? { disconnected_since: downSince.toISOString() } : {};
   const byChannel = new Map(plan.deliveries.map((d) => [d.channel, d]));
   const skip = (channel: Channel, reason: SkipReason): PlanEntry => ({
     channel,
@@ -191,6 +209,7 @@ export function explainPlan(input: PlanInput, plan: Plan, opts: ExplainOptions):
     reason_code: reason,
     reason: skipReasonText(channel, reason, textOpts),
     ...(reason === "not_on_whatsapp" ? checked : {}),
+    ...(reason === "whatsapp_disconnected" ? down : {}),
   });
 
   if (input.requested !== "auto") {
@@ -223,7 +242,11 @@ export function explainPlan(input: PlanInput, plan: Plan, opts: ExplainOptions):
             reason: "WhatsApp is tried first; whether the number is on WhatsApp is checked just before sending.",
           };
   } else {
-    waEntry = skip("whatsapp", blockReason("whatsapp", input) ?? (input.onWhatsapp === false ? "not_on_whatsapp" : "no_template_variant"));
+    waEntry = skip(
+      "whatsapp",
+      blockReason("whatsapp", input) ??
+        (input.onWhatsapp === false ? "not_on_whatsapp" : downSince ? "whatsapp_disconnected" : "no_template_variant"),
+    );
   }
 
   let smsEntry: PlanEntry;
@@ -242,8 +265,12 @@ export function explainPlan(input: PlanInput, plan: Plan, opts: ExplainOptions):
       channel: "sms",
       decision: "send",
       reason_code: "sms_instead_of_whatsapp",
-      reason: `Sent by SMS because WhatsApp cannot be used: ${lowerFirst(waEntry.reason)}`,
+      reason:
+        waEntry.reason_code === "whatsapp_disconnected"
+          ? `Sent by SMS because the WhatsApp instance has been disconnected since ${minute(downSince!)}.`
+          : `Sent by SMS because WhatsApp cannot be used: ${lowerFirst(waEntry.reason)}`,
       ...(waEntry.reason_code === "not_on_whatsapp" ? checked : {}),
+      ...(waEntry.reason_code === "whatsapp_disconnected" ? down : {}),
     };
   } else {
     smsEntry = skip("sms", sms?.reason ?? blockReason("sms", input) ?? "no_template_variant");

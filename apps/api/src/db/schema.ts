@@ -330,3 +330,28 @@ export const whatsappContacts = pgTable("whatsapp_contacts", {
   provider: text("provider").notNull(),
   checkedAt: timestamp("checked_at", { withTimezone: true }).notNull().defaultNow(),
 });
+
+/**
+ * Last known WhatsApp session state per sending instance (Evolution), from CONNECTION_UPDATE webhooks, the
+ * 5-minute poll and admin status checks. `down_since` is set for the whole incident (close, then connecting, until
+ * open again); auto routing sends SMS instead of WhatsApp meanwhile.
+ */
+export const whatsappConnections = pgTable("whatsapp_connections", {
+  instance: text("instance").primaryKey(),
+  provider: text("provider").notNull(),
+  state: text("state", { enum: ["open", "connecting", "close"] }).notNull(),
+  /** Why it closed, e.g. "logged_out" (null when open or unknown). */
+  reason: text("reason"),
+  /** Provider status code behind `reason` (Baileys, e.g. 401). */
+  statusReason: integer("status_reason"),
+  /** Where the last observation came from. */
+  source: text("source", { enum: ["webhook", "poll", "check"] }).notNull(),
+  /** When `state` last changed. */
+  changedAt: timestamp("changed_at", { withTimezone: true }).notNull().defaultNow(),
+  /** Last observation of any kind. */
+  checkedAt: timestamp("checked_at", { withTimezone: true }).notNull().defaultNow(),
+  /** Start of the current disconnection incident; null while connected. */
+  downSince: timestamp("down_since", { withTimezone: true }),
+  /** When operators were alerted about the current incident. */
+  alertedAt: timestamp("alerted_at", { withTimezone: true }),
+});
