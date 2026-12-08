@@ -129,8 +129,8 @@ describe("message content", () => {
     const dv = await renderEmailContent({ subject: "ސިޓީ", text: "ރަސްމީ" });
     expect(dv.html).toContain('dir="rtl"');
     expect(dv.html).toContain("https://fonts.mv/css2?family=Faruma");
-    const own = await renderEmailContent({ subject: "ސިޓީ", text: "ރަސްމީ" }, { thaanaFontCss: "https://fonts.example.com/dv.css" });
-    expect(own.html).toContain('href="https://fonts.example.com/dv.css"');
+    const ownFont = await renderEmailContent({ subject: "ސިޓީ", text: "ރަސްމީ" }, { thaanaFontCss: "https://fonts.example.com/dv.css" });
+    expect(ownFont.html).toContain('href="https://fonts.example.com/dv.css"');
     const none = await renderEmailContent({ subject: "ސިޓީ", text: "ރަސްމީ" }, { thaanaFontCss: "" });
     expect(none.html).not.toContain('rel="stylesheet"');
   });
