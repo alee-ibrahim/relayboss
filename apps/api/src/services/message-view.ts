@@ -237,8 +237,18 @@ export function buildMessageView(
     .filter((c) => !c.replaced_by && !(c.id === null && c.status === "skipped"))
     .map((c) => c.status);
 
+  // The SMS fallback fired because WhatsApp failed: say what the provider actually answered.
+  const waFailed = ds.find((d) => d.channel === "whatsapp" && d.status === "failed" && d.supersededBy);
+  const waError = waFailed ? channelError(waFailed) : null;
   const plan = (m.plan ?? []).map((e) => ({
     ...e,
+    ...(waError && e.channel === "sms" && e.reason_code === "sms_fallback"
+      ? {
+          reason_code: "whatsapp_failed" as const,
+          reason: `Sent by SMS because WhatsApp failed (${waError.code}): ${waError.reason}`,
+          whatsapp_error: waError.code,
+        }
+      : {}),
     ...(e.decision !== "skip" ? { sender: senderFor(e.channel, m.senders, config) } : {}),
   }));
 

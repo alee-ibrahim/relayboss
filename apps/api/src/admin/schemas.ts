@@ -116,6 +116,11 @@ export const MessageDetailSchema = z
         markdown: z.string().nullable().optional(),
         sms: z.string().nullable().optional(),
         whatsapp: z.string().nullable().optional(),
+        whatsapp_meta: z
+          .object({ template: z.record(z.string(), z.unknown()).optional() })
+          .nullable()
+          .optional()
+          .openapi({ description: "The app's Meta Cloud API payload (whatsapp.meta), as given" }),
       })
       .nullable()
       .openapi({ description: "The content the app sent (HTML sanitized); null when redacted" }),

@@ -11,6 +11,8 @@ export const DELIVERY_ERROR_CODES = [
   "recipient_unreachable",
   "recipient_suppressed",
   "recipient_bounced",
+  "whatsapp_template_required",
+  "whatsapp_template_invalid",
   "outside_service_window",
   "provider_auth_failed",
   "provider_balance_low",
@@ -51,6 +53,18 @@ export const DELIVERY_ERRORS: Record<DeliveryErrorCode, DeliveryErrorInfo> = {
   },
   recipient_suppressed: { retryable: false, alert: false, reason: "The address is on the provider's suppression list." },
   recipient_bounced: { retryable: false, alert: false, reason: "The email bounced permanently." },
+  whatsapp_template_required: {
+    retryable: false,
+    alert: false,
+    reason:
+      "WhatsApp needs an approved template: the recipient has not replied in the last 24 hours, so free-form text is not allowed.",
+  },
+  whatsapp_template_invalid: {
+    retryable: false,
+    alert: false,
+    reason: "WhatsApp rejected the template the app sent (unknown, not approved, paused, wrong language or parameters).",
+  },
+  /** Legacy: recorded before whatsapp_template_required replaced it. */
   outside_service_window: {
     retryable: false,
     alert: false,
@@ -66,7 +80,9 @@ export const DELIVERY_ERRORS: Record<DeliveryErrorCode, DeliveryErrorInfo> = {
     reason: "The channel is not set up with the provider (number not registered, domain not configured).",
   },
   sender_not_approved: { retryable: false, alert: true, reason: "The sender ID, number or address is not approved." },
+  /** Legacy: recorded before whatsapp_template_invalid replaced it. */
   template_not_approved: { retryable: false, alert: true, reason: "The WhatsApp template is missing, paused or not approved." },
+  /** Legacy: recorded before whatsapp_template_invalid replaced it. */
   template_params_invalid: { retryable: false, alert: false, reason: "The template parameters do not match the approved template." },
   content_rejected: { retryable: false, alert: false, reason: "The provider rejected the message content." },
   attachment_too_large: { retryable: false, alert: false, reason: "The attachments are larger than the provider accepts." },

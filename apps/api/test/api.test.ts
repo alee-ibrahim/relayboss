@@ -8,6 +8,7 @@ import { fetchAttachment, isHostAllowed, parseAllowedHosts, UrlFetchError } from
 import { RateLimiter } from "../src/lib/rate-limit";
 import { hasAdminClaim } from "../src/lib/auth";
 import { checkContent, cleanContent } from "../src/services/messages";
+import { templateSummary } from "../src/jobs/deliver";
 import { renderEmailContent } from "../src/services/email-render";
 import { testDeps } from "../src/test-deps";
 
@@ -89,6 +90,21 @@ describe("message content", () => {
       sms: " ",
     });
     expect(c).toEqual({ text: "Hi", html: "<p>Hi <a>x</a></p>" });
+  });
+
+  it("keeps the app's Meta template as given", () => {
+    const template = {
+      name: "visitor_arrived",
+      language: { code: "en" },
+      components: [
+        { type: "header", parameters: [{ type: "text", text: "Gate 1" }] },
+        { type: "BODY", parameters: [{ type: "text", text: "Aisha" }, { type: "currency", currency: { code: "MVR" } }] },
+      ],
+    };
+    const c = cleanContent({ text: "Hi", whatsapp_meta: { template } });
+    expect(c.whatsapp_meta?.template).toBe(template);
+    expect(cleanContent({ text: "Hi", whatsapp_meta: {} })).toEqual({ text: "Hi" });
+    expect(templateSummary(template)).toEqual({ name: "visitor_arrived", language: "en", params: ["Aisha"] });
   });
 
   it("needs a subject for email", () => {

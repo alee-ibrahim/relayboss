@@ -5,8 +5,8 @@ provider adapters, attachment storage and an admin UI. Deferred:
 
 ## Delivery
 
-- [ ] Meta: track the 24-hour customer-service window (inbound messages) so content can go by Meta WhatsApp inside it;
-      today WhatsApp through Meta is skipped for SMS, because RelayBoss relays content, not Meta-approved templates.
+- [x] Meta: relay what the app sends (its own `whatsapp.meta.template`, else text); Meta's re-engagement and template
+      errors fall back to SMS with the actual error as the reason.
 - [ ] Meta: track media message ids (only the main text/template message is tracked).
 - [ ] Email bounce/complaint events from Cloudflare (event subscriptions) to move email beyond `sent`/`delivered`.
 - [ ] Cancel a queued message (`DELETE /v1/messages/{id}`).

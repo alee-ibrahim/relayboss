@@ -148,10 +148,12 @@ flowchart LR
   no fallback.
 - SMS length is checked before queueing: GSM-7 fits 160 characters per SMS (153 per part when split); anything else,
   including all Thaana, is UCS-2 with 70 (67). Messages over `SMS_MAX_SEGMENTS` are rejected with `422 sms_too_long`.
-- WhatsApp through the **Meta Cloud API** only takes business-initiated messages as Meta-approved templates. RelayBoss
-  relays your own content and does not track the 24-hour reply window, so with `WHATSAPP_PROVIDER=meta` WhatsApp is
-  skipped (`whatsapp skipped: Meta requires an approved template`) and the phone gets SMS. Evolution sends the content
-  as is.
+- RelayBoss relays what the app sends and does not second-guess the provider. With `WHATSAPP_PROVIDER=meta`, WhatsApp
+  gets the app's own approved template when it gives `whatsapp.meta.template`, else the text. If Meta refuses (no reply
+  from the recipient in 24 hours → `whatsapp_template_required`; template unknown, unapproved or with the wrong
+  parameters → `whatsapp_template_invalid`), the delivery fails without retries, the SMS fallback goes out at once,
+  and the plan's SMS entry says why (`reason_code: whatsapp_failed`, `whatsapp_error`). Evolution ignores
+  `whatsapp.meta` and sends the text.
 
 ## Architecture
 
@@ -298,6 +300,31 @@ message with `Idempotent-Replayed: true`; the same key with a different body is 
 | --- | --- |
 | `text` | WhatsApp and SMS unless overridden; the email body (in the layout) when there is no `html`/`markdown`; always the email's plain-text part. |
 | `sms`, `whatsapp` | That channel's own text. WhatsApp formatting (`*bold*`, `_italic_`) passes through. |
+
+**Meta templates.** With the Meta Cloud API, free-form text only reaches people who replied in the last 24 hours;
+outside that, Meta needs an approved template. Put Meta's own
+[template object](https://developers.facebook.com/docs/whatsapp/cloud-api/reference/messages#template-object) in
+`whatsapp.meta.template` (next to `content`) and RelayBoss sends it to Meta unchanged instead of the WhatsApp text.
+It is only checked for shape (`name`, `language.code`, each component's `type`); Meta decides the rest. SMS and email
+still use `content`, and Evolution ignores it.
+
+```json
+{
+  "to": { "phone": "+960 7xx xxxx" },
+  "content": { "text": "Aisha is waiting for you at Gate 1." },
+  "whatsapp": {
+    "meta": {
+      "template": {
+        "name": "visitor_arrived",
+        "language": { "code": "en" },
+        "components": [
+          { "type": "body", "parameters": [{ "type": "text", "text": "Aisha" }, { "type": "text", "text": "Gate 1" }] }
+        ]
+      }
+    }
+  }
+}
+```
 | `subject` | Email subject. Required when the message goes out by email (`422 invalid_content` otherwise). |
 | `html` | Your own email HTML, relayed as is after sanitizing (scripts, event handlers, forms, `javascript:` links removed; 200 KB max). |
 | `markdown` | Email body as Markdown, rendered in the built-in layout. |
@@ -500,8 +527,9 @@ tokens and keys are redacted.
   notice when it is back; meanwhile auto routing sends SMS instead of WhatsApp
   (`reason_code: whatsapp_disconnected`). The Meta Cloud API has no equivalent session state, so this is Evolution only.
 - **Meta Cloud API:** subscribe the app's webhook to `messages` at `https://<public host>/webhooks/meta`;
-  `META_APP_SECRET` verifies `X-Hub-Signature-256`. Business-initiated messages need a Meta-approved template,
-  and RelayBoss relays your own content, so messages go by SMS instead (see [How routing works](#how-routing-works)).
+  `META_APP_SECRET` verifies `X-Hub-Signature-256`. Messages go out as the app sent them: its `whatsapp.meta.template`
+  when given, else the text; Meta's refusals become `whatsapp_template_required` / `whatsapp_template_invalid` and the
+  SMS fallback (see [Meta templates](#api-examples) and [How routing works](#how-routing-works)).
 - **MsgOwl:** no delivery webhook, so RelayBoss polls each message. Sends are throttled under MsgOwl's 50
   requests/minute limit, and a `429` is retried after its `Retry-After`.
 - **Cloudflare Email Service:** REST API with an `Email Sending` API token, on a domain set up for Email Sending.

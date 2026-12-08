@@ -114,15 +114,16 @@ describe("Meta error mapping", () => {
     [403, 10, "provider_auth_failed", false],
     [403, 200, "provider_auth_failed", false],
     [400, 131026, "recipient_not_on_whatsapp", false],
-    [400, 131047, "outside_service_window", false],
+    [400, 131047, "whatsapp_template_required", false],
     [400, 131049, "recipient_unreachable", false],
     [400, 131050, "recipient_opted_out", false],
     [429, 130429, "provider_rate_limited", true],
     [400, 131056, "provider_rate_limited", true],
     [400, 368, "provider_account_restricted", false],
     [400, 131042, "provider_balance_low", false],
-    [400, 132001, "template_not_approved", false],
-    [400, 132000, "template_params_invalid", false],
+    [400, 132001, "whatsapp_template_invalid", false],
+    [400, 132000, "whatsapp_template_invalid", false],
+    [400, 132015, "whatsapp_template_invalid", false],
     [400, 131053, "attachment_rejected", false],
     [400, 100, "provider_bad_request", false],
     [500, 131000, "provider_unavailable", true],
@@ -147,6 +148,9 @@ describe("Meta error mapping", () => {
     expect(classifyMetaError(131026).kind).toBe("recipient_not_on_whatsapp");
     expect(classifyMetaError(undefined).kind).toBe("delivery_failed");
     expect(classifyMetaError(424242).kind).toBe("unknown_provider_error");
+    // 131047 usually arrives as a failed status after Meta accepted the send.
+    expect(classifyMetaError(131047).kind).toBe("whatsapp_template_required");
+    expect(classifyMetaError(132016).kind).toBe("whatsapp_template_invalid");
   });
 });
 
