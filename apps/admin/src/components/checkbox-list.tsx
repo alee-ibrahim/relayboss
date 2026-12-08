@@ -16,7 +16,7 @@ export function CheckboxList<T extends string>({
   return (
     <div className="flex flex-wrap gap-4">
       {options.map((o) => (
-        <div key={o} className="flex items-center gap-2">
+        <div key={o} className="flex items-center gap-2 pointer-coarse:min-h-11">
           <Checkbox
             id={`${idPrefix}-${o}`}
             checked={value.includes(o)}
