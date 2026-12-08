@@ -6,7 +6,13 @@ import { Input } from "@/components/ui/input";
 import { NativeSelect, NativeSelectOption } from "@/components/ui/native-select";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { api, unwrap } from "@/lib/api";
-import { stickyColPage } from "@/lib/responsive";
+import { stickyCol } from "@/lib/responsive";
+import { RelativeTime } from "@/components/cells";
+import { PageHeader } from "@/components/page-header";
+import { Badge } from "@/components/ui/badge";
+import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
+import { Empty, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from "@/components/ui/empty";
+import { PlusIcon, ShieldOffIcon } from "lucide-react";
 
 export function OptOutsPage() {
   const qc = useQueryClient();
@@ -29,8 +35,14 @@ export function OptOutsPage() {
   });
 
   return (
-    <div className="flex flex-col gap-4">
-      <p className="text-muted-foreground">Numbers and addresses here never get messages on any channel.</p>
+    <>
+      <PageHeader title="Opt-outs" description="Numbers and addresses here never get messages on any channel." />
+      <Card>
+        <CardHeader>
+          <CardTitle>Add an opt-out</CardTitle>
+          <CardDescription>Takes effect for the next message; queued deliveries to it are skipped.</CardDescription>
+        </CardHeader>
+        <CardContent>
       <form
         className="flex flex-col gap-2 sm:flex-row sm:flex-wrap sm:items-end"
         onSubmit={(e) => {
@@ -45,18 +57,22 @@ export function OptOutsPage() {
         <Input aria-label="Phone or email" className="sm:w-64" placeholder={kind === "phone" ? "+960 7xx xxxx" : "someone@example.com"} value={value} onChange={(e) => setValue(e.target.value)} />
         <Input aria-label="Reason" className="sm:w-64" placeholder="Reason (optional)" value={reason} onChange={(e) => setReason(e.target.value)} />
         <Button type="submit" disabled={!value || add.isPending}>
+          <PlusIcon />
           Add
         </Button>
       </form>
+        </CardContent>
+      </Card>
       {(add.error ?? list.error) && (
         <Alert variant="destructive">
           <AlertDescription>{(add.error ?? list.error)?.message}</AlertDescription>
         </Alert>
       )}
+      <Card className="gap-0 py-0">
       <Table>
         <TableHeader>
-          <TableRow>
-            <TableHead className={stickyColPage}>Value</TableHead>
+          <TableRow className="hover:bg-transparent">
+            <TableHead className={`pl-4 ${stickyCol}`}>Value</TableHead>
             <TableHead>Type</TableHead>
             <TableHead>Reason</TableHead>
             <TableHead>Added</TableHead>
@@ -66,11 +82,15 @@ export function OptOutsPage() {
         <TableBody>
           {list.data?.items.map((o) => (
             <TableRow key={`${o.kind}:${o.value}`}>
-              <TableCell className={stickyColPage}>{o.value}</TableCell>
-              <TableCell>{o.kind}</TableCell>
-              <TableCell>{o.reason ?? "-"}</TableCell>
-              <TableCell>{new Date(o.createdAt).toLocaleString()}</TableCell>
-              <TableCell className="text-right">
+              <TableCell className={`pl-4 font-medium ${stickyCol}`}>{o.value}</TableCell>
+              <TableCell>
+                <Badge variant="outline">{o.kind}</Badge>
+              </TableCell>
+              <TableCell className="text-muted-foreground">{o.reason ?? "-"}</TableCell>
+              <TableCell className="text-muted-foreground">
+                <RelativeTime iso={o.createdAt} />
+              </TableCell>
+              <TableCell className="pr-4 text-right">
                 <Button variant="ghost" size="sm" onClick={() => remove.mutate({ kind: o.kind, value: o.value })}>
                   Remove
                 </Button>
@@ -78,12 +98,23 @@ export function OptOutsPage() {
             </TableRow>
           ))}
           {list.data?.items.length === 0 && (
-            <TableRow>
-              <TableCell colSpan={5}>No opt-outs.</TableCell>
+            <TableRow className="hover:bg-transparent">
+              <TableCell colSpan={5}>
+                <Empty className="border-0 py-10">
+                  <EmptyHeader>
+                    <EmptyMedia variant="icon">
+                      <ShieldOffIcon />
+                    </EmptyMedia>
+                    <EmptyTitle>No opt-outs</EmptyTitle>
+                    <EmptyDescription>Everyone can be messaged. Add a number or address above to stop that.</EmptyDescription>
+                  </EmptyHeader>
+                </Empty>
+              </TableCell>
             </TableRow>
           )}
         </TableBody>
       </Table>
-    </div>
+      </Card>
+    </>
   );
 }
