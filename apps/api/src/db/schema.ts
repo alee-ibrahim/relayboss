@@ -1,4 +1,4 @@
-import type { MessageContent, PlanEntry } from "@relayboss/shared";
+import type { EmailLayoutOptions, MessageContent, PlanEntry } from "@relayboss/shared";
 import { sql } from "drizzle-orm";
 import {
   bigserial,
@@ -70,6 +70,8 @@ export const apps = pgTable("apps", {
   rateLimitPerMinute: integer("rate_limit_per_minute").notNull().default(120),
   /** WhatsApp sending identity (Evolution instance or Meta phone_number_id). Null = the global one. */
   whatsappSender: text("whatsapp_sender"),
+  /** Default email header/footer for text/Markdown messages, set by an admin. Null = none (RelayBoss adds none). */
+  emailLayout: jsonb("email_layout").$type<EmailLayoutOptions>(),
   disabled: boolean("disabled").notNull().default(false),
   createdAt: createdAt(),
 });

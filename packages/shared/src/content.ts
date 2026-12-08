@@ -4,6 +4,7 @@ import type { Channel } from "./types";
  * What an app sends with POST /v1/messages. `text` is the fallback for every channel; `sms` and `whatsapp`
  * override it for their channel. Email needs `subject`; its body is `html` as given (sanitized), else
  * `markdown` or `text` rendered in the built-in email layout. The plain-text part of an email is always `text`.
+ * RelayBoss adds no branding: the layout's header and footer are the app's (`email_layout`), and empty by default.
  */
 export interface MessageContent {
   subject?: string | null;
@@ -17,6 +18,43 @@ export interface MessageContent {
    * Evolution ignores it.
    */
   whatsapp_meta?: WhatsAppMetaPayload | null;
+  /**
+   * Email layout for `markdown`/`text` bodies, resolved when the message is accepted (the message's
+   * `content.email.layout` over the app's default). `false`: no layout at all (Markdown HTML as is, or text only).
+   */
+  email_layout?: EmailLayoutOptions | false | null;
+}
+
+/** Header, footer and preheader an app puts around its email. RelayBoss adds none of its own. */
+export interface EmailLayoutOptions {
+  header?: { name?: string | null; logoUrl?: string | null; href?: string | null } | null;
+  /** Markdown, shown small and muted below a hairline. */
+  footer?: string | null;
+  /** Inbox preview line. Default: the first line of `text`. */
+  preheader?: string | null;
+}
+
+/**
+ * The layout a message uses: the message's own over the app's default, field by field (`null` clears a field the
+ * app default sets). `false` on the message means no layout. Undefined when nothing is left.
+ */
+export function resolveEmailLayout(
+  appDefault: EmailLayoutOptions | null | undefined,
+  own: EmailLayoutOptions | false | null | undefined,
+): EmailLayoutOptions | false | undefined {
+  if (own === false) return false;
+  const merged: EmailLayoutOptions = { ...appDefault, ...own };
+  const out: EmailLayoutOptions = {};
+  const h = merged.header;
+  if (h && (has(h.name) || has(h.logoUrl))) {
+    out.header = {};
+    if (has(h.name)) out.header.name = h.name.trim();
+    if (has(h.logoUrl)) out.header.logoUrl = h.logoUrl.trim();
+    if (has(h.href)) out.header.href = h.href.trim();
+  }
+  if (has(merged.footer)) out.footer = merged.footer;
+  if (has(merged.preheader)) out.preheader = merged.preheader.trim();
+  return Object.keys(out).length ? out : undefined;
 }
 
 /** A Meta Cloud API `template` object, exactly as Meta defines it. */

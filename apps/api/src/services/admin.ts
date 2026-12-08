@@ -17,6 +17,7 @@ export async function listAppsWithSenders(deps: Pick<Deps, "db">) {
     statusWebhookUrl: a.statusWebhookUrl,
     rateLimitPerMinute: a.rateLimitPerMinute,
     whatsappSender: a.whatsappSender,
+    emailLayout: a.emailLayout ?? null,
     disabled: a.disabled,
     senders: ss.filter((s) => s.appId === a.id).map(senderView),
     keys: ks

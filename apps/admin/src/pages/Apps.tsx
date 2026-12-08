@@ -11,6 +11,7 @@ import { ResponsiveDialog, ResponsiveDialogFooter } from "@/components/responsiv
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { NativeSelect, NativeSelectOption } from "@/components/ui/native-select";
+import { Textarea } from "@/components/ui/textarea";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { api, unwrap, type AppItem } from "@/lib/api";
 import { cardActionStack, cardHeaderStack, stickyCol } from "@/lib/responsive";
@@ -73,6 +74,7 @@ export function AppsPage() {
           <CardContent className="flex flex-col gap-6">
             <SendersTable app={a} />
             <WhatsAppSenderForm app={a} />
+            <EmailLayoutForm app={a} />
             <KeysTable app={a} />
           </CardContent>
         </Card>
@@ -175,6 +177,72 @@ function WhatsAppSenderForm({ app }: { app: AppItem }) {
       <div className="flex gap-2">
         <Input id={`wa-${app.id}`} className="sm:max-w-sm" value={value} onChange={(e) => setValue(e.target.value)} />
         <Button type="submit" variant="outline" disabled={save.isPending || value === (app.whatsappSender ?? "")}>
+          Save
+        </Button>
+      </div>
+      {save.error && (
+        <Alert variant="destructive">
+          <AlertDescription>{save.error.message}</AlertDescription>
+        </Alert>
+      )}
+    </form>
+  );
+}
+
+/** The app's default email header/footer. RelayBoss adds none of its own; messages can override or turn it off. */
+function EmailLayoutForm({ app }: { app: AppItem }) {
+  const qc = useQueryClient();
+  const initial = {
+    name: app.emailLayout?.header?.name ?? "",
+    logoUrl: app.emailLayout?.header?.logoUrl ?? "",
+    href: app.emailLayout?.header?.href ?? "",
+    footer: app.emailLayout?.footer ?? "",
+  };
+  const [v, setV] = useState(initial);
+  const changed = (Object.keys(initial) as (keyof typeof initial)[]).some((k) => v[k] !== initial[k]);
+  const save = useMutation({
+    mutationFn: async () => {
+      const header = { name: v.name.trim() || undefined, logoUrl: v.logoUrl.trim() || undefined, href: v.href.trim() || undefined };
+      const emailLayout = header.name || header.logoUrl || v.footer.trim() ? { header, footer: v.footer.trim() || null } : null;
+      return unwrap(await api.apps[":id"]["email-layout"].$put({ param: { id: app.id }, json: { emailLayout } }));
+    },
+    onSuccess: () => qc.invalidateQueries({ queryKey: ["apps"] }),
+  });
+  const field = (k: keyof typeof initial) => ({ id: `el-${k}-${app.id}`, value: v[k], onChange: (e: { target: { value: string } }) => setV({ ...v, [k]: e.target.value }) });
+  return (
+    <form
+      className="flex flex-col gap-3"
+      onSubmit={(e) => {
+        e.preventDefault();
+        save.mutate();
+      }}
+    >
+      <div className="flex flex-col gap-1">
+        <h3 className="font-medium">Email header and footer</h3>
+        <p className="text-sm text-muted-foreground">
+          Default for this app's text and Markdown emails. Empty = none. Messages can override it with content.email.layout.
+        </p>
+      </div>
+      <div className="grid gap-3 sm:grid-cols-3">
+        <div className="flex flex-col gap-2">
+          <Label htmlFor={`el-name-${app.id}`}>Header name</Label>
+          <Input {...field("name")} />
+        </div>
+        <div className="flex flex-col gap-2">
+          <Label htmlFor={`el-logoUrl-${app.id}`}>Logo URL (https)</Label>
+          <Input type="url" {...field("logoUrl")} />
+        </div>
+        <div className="flex flex-col gap-2">
+          <Label htmlFor={`el-href-${app.id}`}>Header link</Label>
+          <Input type="url" {...field("href")} />
+        </div>
+      </div>
+      <div className="flex flex-col gap-2">
+        <Label htmlFor={`el-footer-${app.id}`}>Footer (Markdown)</Label>
+        <Textarea rows={2} {...field("footer")} />
+      </div>
+      <div>
+        <Button type="submit" variant="outline" disabled={save.isPending || !changed}>
           Save
         </Button>
       </div>
