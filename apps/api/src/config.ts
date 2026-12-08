@@ -1,3 +1,4 @@
+import { DEFAULT_THAANA_FONT_CSS } from "@relayboss/email";
 import { z } from "zod";
 
 const bool = z
@@ -100,6 +101,15 @@ const schema = z.object({
   EMAIL_REPLY_TO: z.string().optional(),
   /** Comma-separated domains app email senders may use. Empty = only the domain of EMAIL_FROM. */
   EMAIL_ALLOWED_DOMAINS: z.string().default(""),
+  /**
+   * Stylesheet with Thaana web fonts, linked in built-in-layout emails that contain Dhivehi (default: Faruma from
+   * fonts.mv). Only mail apps that load web fonts use it. Empty = none (installed fonts only).
+   */
+  EMAIL_THAANA_FONT_CSS: z
+    .string()
+    .trim()
+    .default(DEFAULT_THAANA_FONT_CSS)
+    .refine((v) => v === "" || /^https:\/\/[^\s"'<>]+$/i.test(v), "an https URL of a stylesheet, or empty for none"),
 
   OIDC_ISSUER: z.string().optional(),
   OIDC_CLIENT_ID: z.string().optional(),

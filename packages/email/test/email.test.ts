@@ -1,5 +1,15 @@
 import { describe, expect, it } from "vitest";
-import { directionOf, isDhivehi, markdownToHtml, previewOf, renderEmail, styleEmailHtml } from "../src/index";
+import {
+  DEFAULT_THAANA_FONT_CSS,
+  directionOf,
+  hasThaana,
+  isDhivehi,
+  markdownToHtml,
+  previewOf,
+  renderEmail,
+  styleEmailHtml,
+  thaanaFontHref,
+} from "../src/index";
 
 describe("isDhivehi", () => {
   it("detects Thaana text", () => {
@@ -23,8 +33,33 @@ describe("renderEmail", () => {
     const out = await renderEmail({ subject: "ސިޓީ", text: "ރަސްމީ ސިޓީ" });
     expect(out.dir).toBe("rtl");
     expect(out.html).toContain('dir="rtl"');
-    expect(out.html).toContain("font-size:21px");
+    expect(out.html).toContain("font-size:19px");
     expect(out.html).toContain("Faruma");
+  });
+
+  it("links the fonts.mv Thaana web fonts when the email has Thaana, with Faruma first in the stack", async () => {
+    const out = await renderEmail({ subject: "Notice", text: "Hello\n\nރަސްމީ ސިޓީ" });
+    expect(DEFAULT_THAANA_FONT_CSS).toMatch(/^https:\/\/fonts\.mv\/css2\?family=Faruma&/);
+    expect(out.html).toContain('rel="stylesheet"');
+    expect(out.html).toContain("https://fonts.mv/css2?family=Faruma");
+    expect(out.html).toMatch(/font-family:Faruma, (&#x27;|')Noto Sans Thaana(&#x27;|'), sans-serif/);
+    expect(out.html).not.toContain("MV Boli");
+    expect(out.html).not.toContain("MV Faseyha");
+  });
+
+  it("links no web fonts for English-only email, and uses a configured URL or none", async () => {
+    const en = await renderEmail({ subject: "S", text: "Hello" });
+    expect(en.html).not.toContain('rel="stylesheet"');
+    const own = await renderEmail({ subject: "S", text: "ރަސްމީ", thaanaFontCss: "https://fonts.example.com/thaana.css" });
+    expect(own.html).toContain('href="https://fonts.example.com/thaana.css"');
+    expect(own.html).not.toContain("fonts.mv");
+    const none = await renderEmail({ subject: "S", text: "ރަސްމީ", thaanaFontCss: "" });
+    expect(none.html).not.toContain('rel="stylesheet"');
+    const insecure = await renderEmail({ subject: "S", text: "ރަސްމީ", thaanaFontCss: "http://fonts.example.com/x.css" });
+    expect(insecure.html).not.toContain('rel="stylesheet"');
+    expect(hasThaana("abc ދ")).toBe(true);
+    expect(hasThaana("abc")).toBe(false);
+    expect(thaanaFontHref(" https://x.example/a.css ")).toBe("https://x.example/a.css");
   });
 
   it("places Markdown HTML in the layout", async () => {
@@ -103,7 +138,7 @@ describe("per-block direction", () => {
   it("sets dir, alignment and Thaana fonts on each Dhivehi block of an English email", () => {
     const html = styleEmailHtml(markdownToHtml("Hello there.\n\nރަސްމީ ސިޓީ ލިބިއްޖެއެވެ.\n\n- one\n- ދެ\n"), "ltr");
     expect(html).toMatch(/<p dir="ltr" style="[^"]*text-align:left[^"]*" class="rb-t">Hello there\.<\/p>/);
-    expect(html).toMatch(/<p dir="rtl" style="font-family:Faruma[^"]*font-size:21px[^"]*text-align:right/);
+    expect(html).toMatch(/<p dir="rtl" style="font-family:Faruma[^"]*font-size:19px[^"]*text-align:right/);
     expect(html).toMatch(/<li dir="rtl" style="[^"]*margin-right:24px/);
     expect(html).toMatch(/<li dir="ltr" style="[^"]*text-align:left[^"]*" class="rb-t">one/);
   });
