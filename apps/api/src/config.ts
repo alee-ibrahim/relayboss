@@ -69,6 +69,11 @@ const schema = z.object({
   MSGOWL_BALANCE_UNIT: z.enum(["credits", "currency"]).default("credits"),
   /** Alert operators (hourly check) when the SMS balance drops below this, in MSGOWL_BALANCE_UNIT (credits by default). 0 = off. */
   SMS_BALANCE_ALERT_BELOW: z.coerce.number().nonnegative().default(0),
+  /**
+   * Also alert when the balance runs out in fewer than this many days at the account's burn rate (the drop of the
+   * balance over the last 7 days, all systems sharing the account). 0 = off.
+   */
+  SMS_BALANCE_ALERT_DAYS: z.coerce.number().nonnegative().default(14),
 
   /**
    * Cost rate table (defaults; an admin can override them in the UI). Each rate has its own currency; analytics

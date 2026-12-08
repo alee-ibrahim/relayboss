@@ -5,7 +5,7 @@ import { deliveries, messages, type SentContent } from "../db/schema";
 import type { Deps } from "../deps";
 import { alertOperators } from "../lib/alerts";
 import { downloadUrl, loadMedia } from "../services/attachments";
-import { costAtSend, costFromReport, storeSmsBalance } from "../services/cost";
+import { balanceBurn, BURN_WINDOW_DAYS, costAtSend, costFromReport, daysLeft, readBalanceSamples, storeSmsBalance } from "../services/cost";
 import { renderEmailContent } from "../services/email-render";
 import { emailAddressOf, emailNameOf } from "../services/senders";
 import {
@@ -249,31 +249,55 @@ export async function runDelivery(deps: Deps, deliveryId: string, retryCount: nu
 let lastBalanceCheck = 0;
 
 /**
- * Read the SMS provider balance at most once an hour: store it (analytics show it with the days it lasts) and warn
- * operators when it is below SMS_BALANCE_ALERT_BELOW (0 = no alert). Errors are logged, never thrown.
+ * Read the SMS provider balance at most once an hour: store it (analytics show its history, the account burn rate
+ * and the days it lasts) and warn operators when it is below SMS_BALANCE_ALERT_BELOW or lasts fewer than
+ * SMS_BALANCE_ALERT_DAYS days at the account burn rate (0 = no alert). Errors are logged, never thrown.
  */
 export async function checkSmsBalance(deps: Deps, now = Date.now()): Promise<number | null> {
   const sms = deps.providers.sms;
   const threshold = deps.config.SMS_BALANCE_ALERT_BELOW;
+  const alertDays = deps.config.SMS_BALANCE_ALERT_DAYS;
   if (!sms?.getBalance || now - lastBalanceCheck < 60 * 60 * 1000) return null;
   lastBalanceCheck = now;
   try {
     const balance = await sms.getBalance();
-    // Kept for the analytics balance burn (days left at the current pace).
-    if (balance !== null) await storeSmsBalance(deps, sms.name, balance, new Date(now));
-    if (balance !== null && threshold && balance < threshold) {
-      await alertOperators(deps.config, {
-        provider: sms.name,
-        channel: "sms",
-        error: deliveryError("provider_balance_low", {
-          reason:
-            deps.config.MSGOWL_BALANCE_UNIT === "credits"
-              ? `The ${sms.name} account has ${balance} SMS credits left, below the alert threshold of ${threshold} credits.`
-              : `The ${sms.name} balance is ${balance} ${deps.config.COST_SMS_CURRENCY}, below the alert threshold of ${threshold}.`,
-          provider_code: "balance",
-          provider_message: String(balance),
-        }),
-      });
+    if (balance === null) return null;
+    await storeSmsBalance(deps, sms.name, balance, new Date(now));
+    const credits = deps.config.MSGOWL_BALANCE_UNIT === "credits";
+    const reasons: string[] = [];
+    if (threshold && balance < threshold) {
+      reasons.push(
+        credits
+          ? `The ${sms.name} account has ${balance} SMS credits left, below the alert threshold of ${threshold} credits.`
+          : `The ${sms.name} balance is ${balance} ${deps.config.COST_SMS_CURRENCY}, below the alert threshold of ${threshold}.`,
+      );
+    }
+    if (alertDays) {
+      const burn = balanceBurn(await readBalanceSamples(deps, new Date(now - BURN_WINDOW_DAYS * 86_400_000)));
+      const left = daysLeft(balance, burn);
+      if (left !== null && burn !== null && left < alertDays) {
+        const perDay = Math.round(burn * 100) / 100;
+        reasons.push(
+          `At the account's burn rate (all systems, last ${BURN_WINDOW_DAYS} days) of ${perDay} ${credits ? "credits" : deps.config.COST_SMS_CURRENCY} a day, ` +
+            `the ${sms.name} balance lasts about ${left} days, fewer than the alert threshold of ${alertDays} days.`,
+        );
+      }
+    }
+    if (reasons.length) {
+      await alertOperators(
+        deps.config,
+        {
+          provider: sms.name,
+          channel: "sms",
+          error: deliveryError("provider_balance_low", {
+            reason: reasons.join(" "),
+            provider_code: "balance",
+            provider_message: String(balance),
+          }),
+        },
+        fetch,
+        now,
+      );
     }
     return balance;
   } catch (err) {

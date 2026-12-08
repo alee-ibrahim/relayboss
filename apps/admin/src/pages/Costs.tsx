@@ -1,11 +1,12 @@
 import { useMutation, useQuery } from "@tanstack/react-query";
-import { DownloadIcon, SettingsIcon } from "lucide-react";
+import { DownloadIcon, SettingsIcon, TriangleAlertIcon } from "lucide-react";
 import { useState } from "react";
 import { Link } from "react-router";
-import { Bar, BarChart, CartesianGrid, XAxis, YAxis } from "recharts";
+import { Bar, BarChart, CartesianGrid, Line, LineChart, XAxis, YAxis } from "recharts";
 import { PageHeader } from "@/components/page-header";
 import { CHANNEL_LABEL, ChannelIcon } from "@/components/status-badge";
 import { Alert, AlertDescription } from "@/components/ui/alert";
+import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardAction, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import {
@@ -21,7 +22,7 @@ import { NativeSelect, NativeSelectOption } from "@/components/ui/native-select"
 import { Skeleton } from "@/components/ui/skeleton";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { api, downloadCostCsv, unwrap } from "@/lib/api";
-import { fmtMoney, fmtRelative, localDayIso } from "@/lib/format";
+import { fmtMoney, fmtPercent, fmtRelative, fmtTime, localDayIso } from "@/lib/format";
 import { cardActionStack, cardHeaderStack, stickyCol } from "@/lib/responsive";
 
 const PRESETS = { "7": "Last 7 days", "30": "Last 30 days", "90": "Last 90 days", "365": "Last 12 months", custom: "Custom" } as const;
@@ -37,7 +38,15 @@ const creditsConfig = {
   credits: { label: "SMS credits", color: "var(--chart-2)" },
 } satisfies ChartConfig;
 
+const balanceConfig = {
+  balance: { label: "Balance", color: "var(--chart-2)" },
+} satisfies ChartConfig;
+
 const fmtCount = (n: number) => Math.round(n).toLocaleString();
+const compact = new Intl.NumberFormat(undefined, { notation: "compact", maximumFractionDigits: 1 });
+const fmtCompact = (n: number) => compact.format(n);
+/** "Dec 8" in local time. */
+const fmtDay = (iso: string) => new Date(iso).toLocaleDateString(undefined, { month: "short", day: "numeric" });
 
 const TZ = Intl.DateTimeFormat().resolvedOptions().timeZone;
 const UNIT_LABEL: Record<string, string> = { sms: "segments", whatsapp: "billed messages", email: "emails" };
@@ -93,21 +102,24 @@ export function CostsPage() {
   const balance = c?.sms_balance;
   const credits = balance?.unit === "credits";
   const checked = balance ? `checked ${fmtRelative(balance.checked_at)}` : "";
+  /** An amount of the balance's unit: "1,200 credits" or "MVR 240.00". */
+  const use = (n: number | null) => (n === null ? "-" : credits ? `${fmtCount(n)} credits` : fmtMoney(n, balance?.currency ?? cur));
+  const basisNote =
+    balance?.days_left_basis === "account"
+      ? "at the account burn (all systems)"
+      : balance?.days_left_basis === "relayboss"
+        ? "at RelayBoss's own use (no balance history yet)"
+        : "";
   const balanceNote = !balance
     ? c
       ? "Not read yet (hourly check)"
       : undefined
-    : credits
-      ? [
-          balance.days_left !== null && balance.daily_credits !== null
-            ? `About ${Math.floor(balance.days_left)} days left at ${fmtCount(balance.daily_credits)} credits a day`
-            : "No SMS sent in the last 7 days",
-          `worth about ${fmtMoney(balance.estimated_value, balance.currency)} (estimated)`,
-          checked,
-        ].join(" · ")
-      : balance.days_left !== null
-        ? `About ${Math.floor(balance.days_left)} days left at ${fmtMoney(balance.daily_spend, balance.currency)} a day · ${checked}`
-        : `No SMS spend in the last 7 days · ${checked}`;
+    : [
+        balance.days_left !== null ? `About ${Math.floor(balance.days_left)} days left ${basisNote}` : "Not going down in the last 7 days",
+        ...(credits ? [`worth about ${fmtMoney(balance.estimated_value, balance.currency)} (estimated)`] : []),
+        checked,
+      ].join(" · ");
+  const lowDays = balance && balance.alert_days > 0 && balance.account_days_left !== null && balance.account_days_left < balance.alert_days;
   const error = cost.error ?? csv.error;
 
   return (
@@ -225,26 +237,88 @@ export function CostsPage() {
       </Card>
 
       {balance && (
-        <Card>
-          <CardHeader>
-            <CardTitle>SMS credits used per day</CardTitle>
-            <CardDescription>
-              Last 7 days, all apps, from the segments recorded on each SMS (one credit per segment)
-              {balance.daily_credits !== null ? ` · average ${fmtCount(balance.daily_credits)} a day` : ""}
-            </CardDescription>
-          </CardHeader>
-          <CardContent>
-            <ChartContainer config={creditsConfig} className="aspect-auto h-40 w-full sm:h-48">
-              <BarChart data={balance.credits_by_day} accessibilityLayer>
-                <CartesianGrid vertical={false} />
-                <XAxis dataKey="day" tickLine={false} axisLine={false} tickFormatter={(d: string) => d.slice(5)} />
-                <YAxis tickLine={false} axisLine={false} width={56} allowDecimals={false} />
-                <ChartTooltip content={<ChartTooltipContent />} />
-                <Bar dataKey="credits" fill="var(--color-credits)" radius={[4, 4, 0, 0]} />
-              </BarChart>
-            </ChartContainer>
-          </CardContent>
-        </Card>
+        <div className="grid gap-4 lg:grid-cols-2">
+          <Card>
+            <CardHeader>
+              <CardTitle>SMS balance burn</CardTitle>
+              <CardDescription>
+                The {balance.provider} account is shared with other systems. Burn is the balance's drop over the last 7 days (top-ups left out).
+              </CardDescription>
+            </CardHeader>
+            <CardContent className="flex flex-col gap-4">
+              <dl className="grid gap-3 sm:grid-cols-2">
+                <div className="rounded-lg border p-3">
+                  <dt className="text-sm text-muted-foreground">Account burn (all systems)</dt>
+                  <dd className="mt-1 text-lg font-semibold tabular-nums">
+                    {balance.account_daily_burn !== null ? `${use(balance.account_daily_burn)}/day` : "-"}
+                  </dd>
+                  <dd className="mt-1 flex flex-wrap items-center gap-1.5 text-xs text-muted-foreground">
+                    {balance.account_daily_burn === null ? (
+                      "Needs 6 hours of hourly balance checks"
+                    ) : balance.account_days_left === null ? (
+                      "Not going down"
+                    ) : (
+                      <>
+                        <Badge variant={lowDays ? "destructive" : "secondary"}>
+                          {lowDays && <TriangleAlertIcon />}
+                          {Math.floor(balance.account_days_left)} days left
+                        </Badge>
+                        {balance.alert_days > 0 && <span>alert below {balance.alert_days} days</span>}
+                      </>
+                    )}
+                  </dd>
+                </div>
+                <div className="rounded-lg border p-3">
+                  <dt className="text-sm text-muted-foreground">RelayBoss share</dt>
+                  <dd className="mt-1 text-lg font-semibold tabular-nums">
+                    {balance.relayboss_daily !== null ? `${use(balance.relayboss_daily)}/day` : "None"}
+                  </dd>
+                  <dd className="mt-1 text-xs text-muted-foreground">
+                    {balance.relayboss_share !== null
+                      ? `${fmtPercent(balance.relayboss_share)} of the account burn`
+                      : credits
+                        ? "From the segments RelayBoss sent"
+                        : "From RelayBoss's SMS cost"}
+                  </dd>
+                </div>
+              </dl>
+              {balance.history.length > 1 ? (
+                <ChartContainer config={balanceConfig} className="aspect-auto h-40 w-full sm:h-48">
+                  <LineChart data={balance.history} accessibilityLayer margin={{ left: 4, right: 4 }}>
+                    <CartesianGrid vertical={false} />
+                    <XAxis dataKey="t" tickLine={false} axisLine={false} minTickGap={32} tickFormatter={fmtDay} />
+                    <YAxis tickLine={false} axisLine={false} width={56} domain={["auto", "auto"]} tickFormatter={fmtCompact} />
+                    <ChartTooltip content={<ChartTooltipContent labelFormatter={(_, p) => fmtTime(p[0]?.payload?.t)} />} />
+                    <Line dataKey="balance" type="linear" stroke="var(--color-balance)" strokeWidth={2} dot={false} isAnimationActive={false} />
+                  </LineChart>
+                </ChartContainer>
+              ) : (
+                <p className="text-sm text-muted-foreground">The balance over time shows here after a few hourly checks.</p>
+              )}
+            </CardContent>
+          </Card>
+
+          <Card>
+            <CardHeader>
+              <CardTitle>SMS credits used per day</CardTitle>
+              <CardDescription>
+                RelayBoss only, last 7 days, all apps, from the segments recorded on each SMS (one credit per segment)
+                {balance.daily_credits !== null ? ` · average ${fmtCount(balance.daily_credits)} a day` : ""}
+              </CardDescription>
+            </CardHeader>
+            <CardContent>
+              <ChartContainer config={creditsConfig} className="aspect-auto h-40 w-full sm:h-48">
+                <BarChart data={balance.credits_by_day} accessibilityLayer>
+                  <CartesianGrid vertical={false} />
+                  <XAxis dataKey="day" tickLine={false} axisLine={false} tickFormatter={(d: string) => d.slice(5)} />
+                  <YAxis tickLine={false} axisLine={false} width={56} allowDecimals={false} />
+                  <ChartTooltip content={<ChartTooltipContent />} />
+                  <Bar dataKey="credits" fill="var(--color-credits)" radius={[4, 4, 0, 0]} />
+                </BarChart>
+              </ChartContainer>
+            </CardContent>
+          </Card>
+        </div>
       )}
 
       <Card>

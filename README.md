@@ -526,6 +526,7 @@ All settings are environment variables; [`.env.example`](.env.example) is a comp
 | `EMAIL_PROVIDER` | `none` | `cloudflare`, `none`. |
 | `MSGOWL_BALANCE_UNIT` | `credits` | What MsgOwl's balance is: `credits` (SMS credits left, one per segment sent) or `currency` (money in `COST_SMS_CURRENCY`). See [SMS credits](#sms-credits). |
 | `SMS_BALANCE_ALERT_BELOW` | `0` | Alert operators when the SMS balance drops below this, in `MSGOWL_BALANCE_UNIT` (e.g. `20000` credits; hourly check, which also feeds days left on *Costs*). `0` = no alert. |
+| `SMS_BALANCE_ALERT_DAYS` | `14` | Also alert when the balance runs out in fewer than this many days at the account's burn rate (balance drop over the last 7 days, every system sharing the account). `0` = no alert. |
 | **Cost** | | Defaults of the rate table; an admin can change them on the *Cost rates* page. See [Cost tracking](#cost-tracking). |
 | `COST_DISPLAY_CURRENCY` | `MVR` | Currency analytics and the CSV export add costs up in. |
 | `COST_FX_RATES` | `USD=15.42` | Display-currency units per 1 unit of each other currency, comma-separated (`USD=15.42,EUR=16.6`). |
@@ -646,12 +647,19 @@ is **SMS credits left**, so RelayBoss treats it as credits by default (`MSGOWL_B
 - *SMS credits left* is the balance as a count, not money.
 - *SMS credits used per day* (last 7 days, all apps) sums the segments recorded on each sent SMS; one credit per
   segment.
-- *Days left* = credits left ÷ average credits a day over the last 7 days.
+- *Account burn (all systems)*: the MsgOwl account can be shared with other systems, so RelayBoss's own sends
+  understate how fast the balance goes. The hourly check stores every balance it reads (kept 90 days); the burn is
+  the 7-day linear trend of the balance's drops, with top-ups (increases) left out. It needs at least 6 hours of
+  samples.
+- *Days left* = credits left ÷ account burn a day. Until there is enough balance history it falls back to credits
+  left ÷ RelayBoss's average credits a day over the last 7 days.
+- *RelayBoss share* = RelayBoss's credits a day ÷ account burn.
 - The money value is shown only as credits × `COST_SMS_PER_SEGMENT`, labelled *estimated*.
-- `SMS_BALANCE_ALERT_BELOW` is in credits (e.g. `20000`).
+- `SMS_BALANCE_ALERT_BELOW` is in credits (e.g. `20000`); `SMS_BALANCE_ALERT_DAYS` (default `14`) alerts when days
+  left at the account burn drops below it.
 
-Set `MSGOWL_BALANCE_UNIT=currency` for an account whose balance is money in `COST_SMS_CURRENCY`: days left then
-come from the last 7 days' SMS cost, as before.
+Set `MSGOWL_BALANCE_UNIT=currency` for an account whose balance is money in `COST_SMS_CURRENCY`: the burn is then
+money a day, and RelayBoss's share comes from the last 7 days' SMS cost.
 
 What MsgOwl documents (checked 2026-12): the [API docs](https://msgowl.com/docs) give no unit for the balance and say
 nothing about credits, segments or Unicode; the [pricing page](https://msgowl.com/pricing) prices "per SMS"

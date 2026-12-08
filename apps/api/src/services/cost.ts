@@ -3,7 +3,7 @@ import { smsInfo, type Channel } from "@relayboss/shared";
 import { and, asc, eq, gte, isNotNull, lt, sql } from "drizzle-orm";
 import { CostRatesSchema, type CostRates, type CostRatesView } from "../admin/schemas";
 import { parseFxRates, type Config } from "../config";
-import { deliveries, settings, type CostDetail } from "../db/schema";
+import { deliveries, settings, smsBalanceSamples, type CostDetail } from "../db/schema";
 import type { Deps } from "../deps";
 import { ApiError } from "../lib/errors";
 
@@ -342,12 +342,64 @@ export interface StoredBalance {
   checked_at: string;
 }
 
+/** Balance samples are kept this long. */
+export const BALANCE_HISTORY_DAYS = 90;
+/** The account burn rate is the trend over this many days. */
+export const BURN_WINDOW_DAYS = 7;
+const BALANCE_DAY_MS = 86_400_000;
+const MIN_BURN_SPAN_MS = 6 * 3_600_000;
+
+/** Store the balance read by the hourly check: the latest value, a sample for the history, and drop old samples. */
 export async function storeSmsBalance(deps: Pick<Deps, "db">, provider: string, balance: number, at = new Date()) {
   const value = { provider, balance, checked_at: at.toISOString() };
   await deps.db
     .insert(settings)
     .values({ key: BALANCE_KEY, value, updatedBy: "balance-check", updatedAt: at })
     .onConflictDoUpdate({ target: settings.key, set: { value, updatedAt: at } });
+  await deps.db.insert(smsBalanceSamples).values({ provider, balance, checkedAt: at });
+  await deps.db
+    .delete(smsBalanceSamples)
+    .where(lt(smsBalanceSamples.checkedAt, new Date(at.getTime() - BALANCE_HISTORY_DAYS * BALANCE_DAY_MS)));
+}
+
+export interface BalanceSample {
+  /** Epoch milliseconds. */
+  t: number;
+  balance: number;
+}
+
+/** Balance samples since `since`, oldest first. */
+export async function readBalanceSamples(deps: Pick<Deps, "db">, since: Date): Promise<BalanceSample[]> {
+  const rows = await deps.db
+    .select({ checkedAt: smsBalanceSamples.checkedAt, balance: smsBalanceSamples.balance })
+    .from(smsBalanceSamples)
+    .where(gte(smsBalanceSamples.checkedAt, since))
+    .orderBy(asc(smsBalanceSamples.checkedAt));
+  return rows.map((r) => ({ t: new Date(r.checkedAt).getTime(), balance: Number(r.balance) }));
+}
+
+/**
+ * Balance used per day by everything sharing the account: the least-squares slope of the cumulative drop of the
+ * balance over time, where increases (top-ups) count as no drop. Null with fewer than two samples or less than
+ * 6 hours between the first and the last; 0 when the balance did not go down.
+ */
+export function balanceBurn(samples: BalanceSample[]): number | null {
+  const s = [...samples].sort((a, b) => a.t - b.t);
+  if (s.length < 2 || s[s.length - 1]!.t - s[0]!.t < MIN_BURN_SPAN_MS) return null;
+  let used = 0;
+  const pts = s.map((x, i) => {
+    if (i > 0) used += Math.max(0, s[i - 1]!.balance - x.balance);
+    return { x: (x.t - s[0]!.t) / BALANCE_DAY_MS, y: used };
+  });
+  const mx = pts.reduce((a, p) => a + p.x, 0) / pts.length;
+  const my = pts.reduce((a, p) => a + p.y, 0) / pts.length;
+  let num = 0;
+  let den = 0;
+  for (const p of pts) {
+    num += (p.x - mx) * (p.y - my);
+    den += (p.x - mx) ** 2;
+  }
+  return den > 0 ? Math.max(0, num / den) : null;
 }
 
 export async function readSmsBalance(deps: Pick<Deps, "db">): Promise<StoredBalance | null> {
