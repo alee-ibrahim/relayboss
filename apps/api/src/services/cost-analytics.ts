@@ -76,6 +76,24 @@ export function smsSpendQuery(db: Db, since: Date, currency: string) {
     .where(and(eq(deliveries.channel, "sms"), eq(deliveries.costCurrency, currency), gte(deliveries.sentAt, since)));
 }
 
+/**
+ * SMS credits used by the whole account (all apps) since `since`, per local day in `tz`: the segments recorded on
+ * each sent SMS delivery (MsgOwl takes one credit per segment).
+ */
+export function smsCreditsQuery(db: Db, since: Date, tz: string) {
+  return db
+    .select({ day: sql<string>`to_char(timezone(${tz}::text, ${deliveries.sentAt}), 'YYYY-MM-DD')`, credits: unitSum })
+    .from(deliveries)
+    .where(and(eq(deliveries.channel, "sms"), gte(deliveries.sentAt, since)))
+    .groupBy(sql`1`);
+}
+
+/** The local dates (YYYY-MM-DD in `tz`) of the `n` days up to and including `now`, oldest first. */
+export function lastDays(now: Date, tz: string, n: number): string[] {
+  const fmt = new Intl.DateTimeFormat("en-CA", { timeZone: tz, year: "numeric", month: "2-digit", day: "2-digit" });
+  return Array.from({ length: n }, (_, i) => fmt.format(new Date(now.getTime() - (n - 1 - i) * DAY_MS)));
+}
+
 // --- Calendar months in a time zone -----------------------------------------------------------------------------
 
 function zonedParts(d: Date, tz: string) {
@@ -227,15 +245,30 @@ export async function getCostSummary(deps: Pick<Deps, "db" | "config">, q: Analy
 
   let smsBalance: CostSummary["sms_balance"] = null;
   if (balance) {
-    const [spend] = await smsSpendQuery(deps.db, new Date(now.getTime() - 7 * DAY_MS), rates.sms.currency);
-    const daily = spend ? Number(spend.cost) / 7 : 0;
+    const since = new Date(now.getTime() - 7 * DAY_MS);
+    const unit = deps.config.MSGOWL_BALANCE_UNIT;
+    const creditRows = await smsCreditsQuery(deps.db, since, r.tz);
+    const used = new Map(creditRows.map((row) => [row.day, Number(row.credits)]));
+    // Rolling 7 x 24 hours, so the partial day at the start of the window counts too.
+    const dailyCredits = creditRows.reduce((a, row) => a + Number(row.credits), 0) / 7;
+    let dailySpend: number;
+    if (unit === "credits") {
+      dailySpend = dailyCredits * rates.sms.per_segment;
+    } else {
+      const [spend] = await smsSpendQuery(deps.db, since, rates.sms.currency);
+      dailySpend = spend ? Number(spend.cost) / 7 : 0;
+    }
     smsBalance = {
       provider: balance.provider,
+      unit,
       balance: balance.balance,
       currency: rates.sms.currency,
       checked_at: balance.checked_at,
-      daily_spend: daily > 0 ? r4(daily) : null,
-      days_left: daysLeft(balance.balance, daily),
+      daily_credits: dailyCredits > 0 ? r4(dailyCredits) : null,
+      credits_by_day: lastDays(now, r.tz, 7).map((day) => ({ day, credits: used.get(day) ?? 0 })),
+      daily_spend: dailySpend > 0 ? r4(dailySpend) : null,
+      days_left: daysLeft(balance.balance, unit === "credits" ? dailyCredits : dailySpend),
+      estimated_value: unit === "credits" ? r4(balance.balance * rates.sms.per_segment) : null,
     };
   }
 

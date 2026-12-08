@@ -358,8 +358,8 @@ export async function readSmsBalance(deps: Pick<Deps, "db">): Promise<StoredBala
     : null;
 }
 
-/** Days the balance lasts at the given daily spend (null when nothing is being spent). */
-export function daysLeft(balance: number, dailySpend: number | null): number | null {
-  if (!dailySpend || dailySpend <= 0) return null;
-  return Math.max(0, Math.round((balance / dailySpend) * 10) / 10);
+/** Days the balance lasts at the given daily use, in credits or money (null when nothing is being used). */
+export function daysLeft(balance: number, dailyUse: number | null): number | null {
+  if (!dailyUse || dailyUse <= 0) return null;
+  return Math.max(0, Math.round((balance / dailyUse) * 10) / 10);
 }

@@ -1,6 +1,6 @@
 import type { SmsProvider } from "@relayboss/providers";
 import { drizzle } from "drizzle-orm/node-postgres";
-import { beforeEach, describe, expect, it } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import { createApp } from "../src/app";
 import { parseFxRates } from "../src/config";
 import type { Db } from "../src/db/client";
@@ -16,7 +16,16 @@ import {
   resetRatesCache,
   toDisplay,
 } from "../src/services/cost";
-import { costPointsQuery, monthWindow, previousMonth, projectMonth, toCsv, zonedMonthStart } from "../src/services/cost-analytics";
+import {
+  costPointsQuery,
+  lastDays,
+  monthWindow,
+  previousMonth,
+  projectMonth,
+  smsCreditsQuery,
+  toCsv,
+  zonedMonthStart,
+} from "../src/services/cost-analytics";
 import { resolveRange } from "../src/services/analytics";
 import { testDeps } from "../src/test-deps";
 
@@ -148,6 +157,17 @@ describe("recording cost", () => {
     expect(inserts).toEqual([expect.objectContaining({ key: "sms_balance", value: expect.objectContaining({ provider: "msgowl", balance: 130.63 }) })]);
   });
 
+  it("alerts in SMS credits when the balance is below SMS_BALANCE_ALERT_BELOW", async () => {
+    const { db } = fakeDb();
+    const errors = vi.spyOn(console, "error").mockImplementation(() => {});
+    const sms = { name: "msgowl", getBalance: async () => 15_000 } as unknown as SmsProvider;
+    const deps = testDeps({ providers: { sms } });
+    deps.config.SMS_BALANCE_ALERT_BELOW = 20_000;
+    expect(await checkSmsBalance({ ...deps, db }, Date.now() + 30 * 3_600_000)).toBe(15_000);
+    expect(errors).toHaveBeenCalledWith(expect.stringContaining("15000 SMS credits left, below the alert threshold of 20000 credits"));
+    errors.mockRestore();
+  });
+
   it("re-prices estimates, fills missing costs and keeps provider costs", async () => {
     const sentAt = new Date("2026-03-02T00:00:00Z");
     const row = (over: Record<string, unknown>) => ({
@@ -195,6 +215,16 @@ describe("cost analytics", () => {
     expect(previousMonth(new Date("2026-01-05T00:00:00Z"), "UTC")).toBe("2025-12");
     expect(daysLeft(100, 12.5)).toBe(8);
     expect(daysLeft(100, null)).toBeNull();
+    expect(daysLeft(188_799, 1_000)).toBe(188.8);
+    expect(lastDays(NOW, "Indian/Maldives", 3)).toEqual(["2026-03-14", "2026-03-15", "2026-03-16"]);
+    expect(lastDays(NOW, "UTC", 2)).toEqual(["2026-03-15", "2026-03-16"]);
+  });
+
+  it("counts SMS credits from recorded segments per local day", () => {
+    const q = smsCreditsQuery(sqlDb, NOW, "Indian/Maldives").toSQL();
+    expect(q.sql).toMatch(/sum\([^)]*"units"\)/);
+    expect(q.sql).toMatch(/"channel" = \$\d/);
+    expect(q.sql).toMatch(/group by 1/);
   });
 
   it("only sums deliveries that have a cost", () => {
@@ -224,8 +254,11 @@ describe("cost analytics", () => {
       [{ channel: "sms", sender: "Majlis", currency: "MVR", cost: 2, units: 10, n: 8 }],
       [{ total: 100, delivered: 90, partial: 0, failed: 10, inFlight: 0 }],
       [{ currency: "MVR", mtd: 15, prev: 40 }],
-      [{ key: "sms_balance", value: { provider: "msgowl", balance: 70, checked_at: "2026-03-15T23:00:00.000Z" }, updatedAt: NOW }],
-      [{ cost: 70 }], // SMS spend over 7 days -> 10 a day
+      [{ key: "sms_balance", value: { provider: "msgowl", balance: 7_000, checked_at: "2026-03-15T23:00:00.000Z" }, updatedAt: NOW }],
+      [
+        { day: "2026-03-14", credits: 300 },
+        { day: "2026-03-15", credits: 400 },
+      ], // SMS credits over 7 days -> 100 a day
     ]);
     const res = await createApp(testDeps({ db })).request(
       "/admin/api/analytics/cost?from=2026-03-01T00:00:00Z&to=2026-03-04T00:00:00Z",
@@ -245,12 +278,34 @@ describe("cost analytics", () => {
         { app: "vms", cost: 2 },
       ],
       senders: [{ channel: "sms", sender: "Majlis", cost: 2 }],
-      sms_balance: { balance: 70, currency: "MVR", daily_spend: 10, days_left: 7 },
+      sms_balance: { unit: "credits", balance: 7_000, currency: "MVR", daily_credits: 100, daily_spend: 20, days_left: 70, estimated_value: 1_400 },
       unconverted: [{ currency: "EUR", amount: 5 }],
     });
     expect(body.channels).toContainEqual({ channel: "email", cost: 15.42, units: 4000, deliveries: 4000, cost_per_delivery: 0.0039 });
     expect(body.month.month_to_date).toBe(15);
     expect(body.month.previous_month).toBe(40);
+  });
+
+  it("reads a money balance when MSGOWL_BALANCE_UNIT=currency", async () => {
+    const { db } = fakeDb([
+      [], // rates (env)
+      [],
+      [],
+      [],
+      [],
+      [{ total: 0, delivered: 0, partial: 0, failed: 0, inFlight: 0 }],
+      [],
+      [{ key: "sms_balance", value: { provider: "msgowl", balance: 70, checked_at: "2026-03-15T23:00:00.000Z" }, updatedAt: NOW }],
+      [{ day: "2026-03-15", credits: 350 }],
+      [{ cost: 70 }], // SMS spend over 7 days -> 10 a day
+    ]);
+    const deps = testDeps({ db });
+    deps.config.MSGOWL_BALANCE_UNIT = "currency";
+    const res = await createApp(deps).request("/admin/api/analytics/cost?from=2026-03-01T00:00:00Z&to=2026-03-04T00:00:00Z");
+    expect(res.status).toBe(200);
+    const body = (await res.json()) as { sms_balance: { credits_by_day: unknown[] } };
+    expect(body.sms_balance).toMatchObject({ unit: "currency", balance: 70, daily_credits: 50, daily_spend: 10, days_left: 7, estimated_value: null });
+    expect(body.sms_balance.credits_by_day).toHaveLength(7);
   });
 
   it("exports a month's cost per app as CSV", async () => {
