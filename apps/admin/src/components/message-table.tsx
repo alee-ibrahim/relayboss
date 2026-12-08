@@ -3,7 +3,6 @@ import type { ReactNode } from "react";
 import { Link, useNavigate } from "react-router";
 import { RelativeTime, Truncated } from "@/components/cells";
 import { ChannelStatus, StatusBadge } from "@/components/status-badge";
-import { Badge } from "@/components/ui/badge";
 import { Card, CardAction, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Empty, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from "@/components/ui/empty";
 import { Skeleton } from "@/components/ui/skeleton";
@@ -11,10 +10,9 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@
 import type { MessageItem } from "@/lib/api";
 import { fmtRelative, fmtTime } from "@/lib/format";
 
-/** What the message is about: its subject, else the start of its text. Older API responses carried a template key instead. */
-export function messageTitle(m: object): string {
-  const r = m as unknown as { subject?: string | null; preview?: string | null; template?: string | null };
-  return r.subject || r.preview || r.template || "(no subject)";
+/** What the message is about: its email subject, else the start of its text. */
+export function messageTitle(m: { subject: string | null }): string {
+  return m.subject || "(redacted)";
 }
 
 function senderOf(m: MessageItem): string {
@@ -128,9 +126,6 @@ export function MessageTable({
                 >
                   {messageTitle(m)}
                 </Link>
-                <Badge variant="outline" className="shrink-0 uppercase">
-                  {m.lang}
-                </Badge>
               </div>
               <span className="block truncate text-xs text-muted-foreground">{m.app}</span>
             </TableCell>

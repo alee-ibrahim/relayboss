@@ -5,20 +5,20 @@ provider adapters, attachment storage and an admin UI. Deferred:
 
 ## Delivery
 
-- [ ] Meta: template header media (documents/images in approved templates) and the 24-hour customer-service
-      window; today media is sent as separate messages, which only works inside the window.
+- [ ] Meta: track the 24-hour customer-service window (inbound messages) so content can go by Meta WhatsApp inside it;
+      today WhatsApp through Meta is skipped for SMS, because RelayBoss relays content, not Meta-approved templates.
 - [ ] Meta: track media message ids (only the main text/template message is tracked).
 - [ ] Email bounce/complaint events from Cloudflare (event subscriptions) to move email beyond `sent`/`delivered`.
 - [ ] Cancel a queued message (`DELETE /v1/messages/{id}`).
 - [ ] Scheduled sends (`send_at`).
-- [ ] Bulk sends with per-recipient vars.
+- [ ] Bulk sends (one request, many recipients and contents).
 - [ ] Quiet hours per app.
 - [ ] Remove the Evolution adapter once the Meta Cloud API is live everywhere.
 - [ ] Meta: react to `account_update` / phone number quality and status webhooks (no session state to track today).
 
 ## Responses and errors
 
-- [ ] Publish `@relayboss/client` to npm (today it is a workspace package; copy `packages/client/src/index.ts`).
+- [ ] Publish `@relayboss/client` and `@relayboss/email` to npm (today it is a workspace package; copy `packages/client/src/index.ts`).
 - [ ] Confirm MsgOwl's exact 422 messages (balance, sender ID, recipient) against a live account; the docs only
       show `{ "message": ... }`, so RelayBoss matches the text loosely.
 - [ ] Share the alert throttle (once an hour per provider and code) across replicas.
@@ -35,19 +35,21 @@ provider adapters, attachment storage and an admin UI. Deferred:
 
 ## Admin UI
 
-- [ ] Edit app settings (rate limit, allowed templates, webhook URL) in the UI (API exists).
+- [ ] Edit app settings (rate limit, webhook URL) in the UI (API exists).
+- [ ] Email brand settings (name, logo, accent, footer) in the admin UI; today they are env vars.
+- [ ] Per-app email brand (each app's own logo and footer in the built-in layout).
 - [ ] Evolution QR pairing from the WhatsApp page.
 - [ ] Message log CSV export.
 
 ## Done
 
-- [x] Per-app senders (email from-addresses, MsgOwl sender IDs, WhatsApp instance/number), template pins, `from` on send.
+- [x] Per-app senders (email from-addresses, MsgOwl sender IDs, WhatsApp instance/number), `from` on send.
 - [x] Scoped API keys (`messages:send`, `messages:read`, `attachments:write`) with optional channel limits.
 - [x] Admin tokens for AI agents (hashed, expiring, scoped) and an audit log of admin actions.
 - [x] MCP endpoint (`/mcp`) for agents.
 - [x] Message log with cursor paging and filters, message detail with the content as sent, status timeline and
-      attachment download; analytics (volume, delivery/failure/fallback rates, time to deliver, top apps and
-      templates, failure reasons) in the admin UI, admin API (OpenAPI) and MCP.
+      attachment download; analytics (volume, delivery/failure/fallback rates, time to deliver, top apps,
+      failure reasons) in the admin UI, admin API (OpenAPI) and MCP.
 - [x] One error format for the whole API: RFC 9457 problem details with stable codes, hints, request ids and
       friendly per-field validation errors; catalogue in `docs/errors.md`.
 - [x] Normalized status model (`queued, sending, sent, delivered, read, failed, fallback_scheduled, skipped,
@@ -57,6 +59,9 @@ provider adapters, attachment storage and an admin UI. Deferred:
 - [x] Idempotent replays (`Idempotent-Replayed: true`) and `409 idempotency_conflict`; `X-Request-Id`,
       `RateLimit-*` and `Retry-After` headers; typed status webhooks (`message.sent/delivered/read/failed/fallback`).
 - [x] Typed TypeScript client with webhook verification (`packages/client`).
+- [x] Content-only sending: apps send `content` (`text`, per-channel `sms`/`whatsapp`, email `subject` with `html`,
+      `markdown` or `text`); templates removed. Email in a branded React Email layout with Dhivehi right-to-left;
+      the layout published as `packages/email`.
 - [x] Message content retention (`MESSAGE_CONTENT_RETENTION_DAYS`) and redaction (`MESSAGE_CONTENT_REDACT`).
 - [x] WhatsApp connection tracking (Evolution `CONNECTION_UPDATE` + 5-minute check): state per instance in the admin
       UI, admin API and MCP; disconnected/reconnected operator alerts once per incident; auto routing sends SMS

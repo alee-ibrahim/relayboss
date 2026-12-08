@@ -70,7 +70,7 @@ const breakdownRoute = createRoute({
   method: "get",
   path: "/analytics/breakdown",
   tags: ["admin"],
-  summary: "Message totals, top apps and templates, failures by reason",
+  summary: "Message totals, top apps, failures by reason",
   security,
   request: { query: AnalyticsQuery },
   responses: { 200: json(BreakdownSchema, "Breakdown"), ...errors },

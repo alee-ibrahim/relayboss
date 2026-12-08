@@ -46,14 +46,12 @@ export function isEmailDomainAllowed(address: string, config: Pick<Config, "EMAI
 export interface ResolveSendersInput {
   app: { id: string; whatsappSender: string | null };
   senders: Pick<SenderRow, "channel" | "value" | "displayName" | "replyTo" | "isDefault">[];
-  template: { emailSender: string | null; smsSender: string | null } | null;
   from?: { email?: string; sms?: string };
   config: Pick<Config, "EMAIL_ALLOWED_DOMAINS" | "EMAIL_FROM">;
 }
 
 /**
- * Pick the senders for one message. Order: the request's `from`, then the template's pinned sender
- * (when the app has it), then the app's default. Missing entries mean the global defaults.
+ * Pick the senders for one message: the request's `from`, else the app's default. Missing entries mean the global defaults.
  * A requested sender that is not on the app's list is refused (403).
  */
 export function resolveSenders(input: ResolveSendersInput): MessageSenders {
@@ -67,8 +65,7 @@ export function resolveSenders(input: ResolveSendersInput): MessageSenders {
     email = emails.find((s) => s.value === wanted);
     if (!email) throw new ApiError(403, "sender_not_allowed", `app ${input.app.id} may not send email as ${input.from.email}`);
   } else {
-    const pinned = emailAddressOf(input.template?.emailSender);
-    email = (pinned ? emails.find((s) => s.value === pinned) : undefined) ?? emails.find((s) => s.isDefault);
+    email = emails.find((s) => s.isDefault);
   }
   if (email) {
     if (!isEmailDomainAllowed(email.value, input.config)) {
@@ -82,8 +79,7 @@ export function resolveSenders(input: ResolveSendersInput): MessageSenders {
     sms = smsIds.find((s) => s.value === input.from!.sms);
     if (!sms) throw new ApiError(403, "sender_not_allowed", `app ${input.app.id} may not send SMS as ${input.from.sms}`);
   } else {
-    const pinned = input.template?.smsSender;
-    sms = (pinned ? smsIds.find((s) => s.value === pinned) : undefined) ?? smsIds.find((s) => s.isDefault);
+    sms = smsIds.find((s) => s.isDefault);
   }
   if (sms) out.sms = sms.value;
 

@@ -5,8 +5,8 @@ import type { Deps } from "../deps";
 const DAY_MS = 86_400_000;
 
 /**
- * Oldest message whose vars and sent bodies are still kept. With MESSAGE_CONTENT_REDACT the bodies were
- * never stored, and vars (needed until delivery ends) are cleared a day after sending.
+ * Oldest message whose content and sent bodies are still kept. With MESSAGE_CONTENT_REDACT the bodies were
+ * never stored, and the content (needed until delivery ends) are cleared a day after sending.
  */
 export function contentCutoff(config: Pick<Deps["config"], "MESSAGE_CONTENT_RETENTION_DAYS" | "MESSAGE_CONTENT_REDACT">, now: Date): Date {
   const days = config.MESSAGE_CONTENT_REDACT ? Math.min(1, config.MESSAGE_CONTENT_RETENTION_DAYS) : config.MESSAGE_CONTENT_RETENTION_DAYS;
@@ -14,7 +14,7 @@ export function contentCutoff(config: Pick<Deps["config"], "MESSAGE_CONTENT_RETE
 }
 
 /**
- * Retention for the message log: clear vars and the bodies of what was sent (email HTML, SMS and WhatsApp
+ * Retention for the message log: clear the content and the bodies of what was sent (email HTML, SMS and WhatsApp
  * text) once messages are older than the cutoff. Recipients, senders, statuses and timings stay for analytics.
  * Messages still in flight are left alone. Works in batches; returns the number of messages redacted.
  */
@@ -29,7 +29,7 @@ export async function redactExpiredContent(deps: Pick<Deps, "db" | "config">, no
       .limit(batch);
     const done = await deps.db
       .update(messages)
-      .set({ vars: {}, redactedAt: now })
+      .set({ content: null, redactedAt: now })
       .where(inArray(messages.id, due))
       .returning({ id: messages.id });
     if (done.length) {

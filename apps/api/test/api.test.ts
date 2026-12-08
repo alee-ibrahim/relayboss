@@ -7,7 +7,8 @@ import { generateApiKey, sha256Hex, signDownloadToken, signWebhook, verifyDownlo
 import { fetchAttachment, isHostAllowed, parseAllowedHosts, UrlFetchError } from "../src/lib/fetch-url";
 import { RateLimiter } from "../src/lib/rate-limit";
 import { hasAdminClaim } from "../src/lib/auth";
-import { canUseTemplate, type AppRow } from "../src/services/messages";
+import { checkContent, cleanContent } from "../src/services/messages";
+import { renderEmailContent } from "../src/services/email-render";
 import { testDeps } from "../src/test-deps";
 
 describe("crypto helpers", () => {
@@ -79,15 +80,37 @@ describe("attachment URL fetching", () => {
   });
 });
 
-describe("authorisation rules", () => {
-  const app = { id: "vms", allowedTemplates: null } as AppRow;
-  it("lets apps use their own namespace by default", () => {
-    expect(canUseTemplate(app, "vms.visitor_arrived")).toBe(true);
-    expect(canUseTemplate(app, "hr.payslip")).toBe(false);
+describe("message content", () => {
+  it("sanitizes HTML and drops empty fields", () => {
+    const c = cleanContent({
+      text: "Hi",
+      subject: "",
+      html: '<p onclick="x()">Hi <a href="javascript:alert(1)">x</a><script>alert(1)</script></p>',
+      sms: " ",
+    });
+    expect(c).toEqual({ text: "Hi", html: "<p>Hi <a>x</a></p>" });
   });
-  it("honours an explicit allow-list", () => {
-    expect(canUseTemplate({ ...app, allowedTemplates: ["hr.payslip"] }, "hr.payslip")).toBe(true);
-    expect(canUseTemplate({ ...app, allowedTemplates: ["hr.payslip"] }, "vms.visitor_arrived")).toBe(false);
+
+  it("needs a subject for email", () => {
+    expect(() => checkContent({ text: "Hi" }, [], { auto: true, email: true })).toThrow(/subject/);
+    expect(() => checkContent({ text: "Hi" }, [{ channel: "email", status: "skipped", reason: "no_content" }], { auto: false, email: true })).toThrow(
+      /subject/,
+    );
+    expect(() => checkContent({ text: "Hi" }, [], { auto: true, email: false })).not.toThrow();
+    expect(() => checkContent({ text: "Hi", subject: "S" }, [], { auto: true, email: true })).not.toThrow();
+  });
+
+  it("relays the app's HTML unchanged and renders text and Markdown in the layout", async () => {
+    const config = testDeps().config;
+    const own = await renderEmailContent(config, { subject: "S", text: "plain", html: "<p>mine</p>" });
+    expect(own).toEqual({ subject: "S", text: "plain", html: "<p>mine</p>" });
+    const md = await renderEmailContent(config, { subject: "S", text: "plain", markdown: "**bold** <script>x</script>" });
+    expect(md.html).toContain("<strong>bold</strong>");
+    expect(md.html).not.toContain("<script>x");
+    expect(md.html).toContain("Example");
+    expect(md.text).toBe("plain");
+    const dv = await renderEmailContent(config, { subject: "\u0790\u07a8\u0793\u07a9", text: "\u0783\u07a6\u0790\u07b0\u0789\u07a9" });
+    expect(dv.html).toContain('dir="rtl"');
   });
   it("checks the admin claim", () => {
     expect(hasAdminClaim({ groups: ["a", "b"] }, "groups", "b")).toBe(true);

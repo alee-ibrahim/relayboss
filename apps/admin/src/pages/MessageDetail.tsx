@@ -2,11 +2,9 @@ import { useMutation, useQuery } from "@tanstack/react-query";
 import { ArrowLeftIcon, ChevronDown, Download } from "lucide-react";
 import type { ReactNode } from "react";
 import { Link, useParams } from "react-router";
-import { messageTitle } from "@/components/message-table";
 import { PageHeader } from "@/components/page-header";
 import { CHANNEL_LABEL, StatusBadge } from "@/components/status-badge";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
-import { Badge } from "@/components/ui/badge";
 import { Button, buttonVariants } from "@/components/ui/button";
 import { Card, CardAction, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible";
@@ -61,7 +59,7 @@ function JsonPanel({ title, value }: { title: string; value: unknown }) {
   );
 }
 
-/** The body as sent. Thaana runs right to left and is set a little larger, like the email template does. */
+/** The body as sent. Thaana runs right to left and is set a little larger, like the email layout does. */
 function Body({ text, lang }: { text: string; lang: string }) {
   const dv = lang === "dv";
   return (
@@ -197,16 +195,15 @@ export function MessageDetailPage() {
   if (!m) return <Skeleton className="h-64 w-full" />;
 
   const sent = m.deliveries.filter((d) => d.status !== "skipped" && d.status !== "cancelled");
+  // Dhivehi (Thaana) content is shown right to left, a little larger.
+  const lang = /\p{Script=Thaana}/u.test(m.content?.text ?? "") ? "dv" : "en";
 
   return (
     <div className="flex flex-col gap-6">
       <PageHeader
         title={
           <span className="flex flex-wrap items-center gap-2">
-            {messageTitle(m)}
-            <Badge variant="outline" className="uppercase">
-              {m.lang}
-            </Badge>
+            {m.content?.subject ?? (m.content ? m.content.text.slice(0, 80) : "(redacted)")}
             <StatusBadge status={m.status} />
           </span>
         }
@@ -269,7 +266,7 @@ export function MessageDetailPage() {
             </TabsList>
             {sent.map((d) => (
               <TabsContent key={d.id} value={d.id}>
-                <SentContentView d={d} lang={m.lang} />
+                <SentContentView d={d} lang={lang} />
               </TabsContent>
             ))}
           </Tabs>
@@ -362,9 +359,9 @@ export function MessageDetailPage() {
       <section className="flex flex-col gap-1">
         <h2 className="font-medium">Raw data</h2>
         {m.redacted ? (
-          <p className="text-sm text-muted-foreground">Vars were redacted.</p>
+          <p className="text-sm text-muted-foreground">The content was redacted.</p>
         ) : (
-          <JsonPanel title="Vars" value={m.vars} />
+          <JsonPanel title="Content (as the app sent it)" value={m.content} />
         )}
         <JsonPanel
           title="Provider ids and responses"

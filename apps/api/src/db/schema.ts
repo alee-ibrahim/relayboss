@@ -1,4 +1,4 @@
-import type { PlanEntry } from "@relayboss/shared";
+import type { MessageContent, PlanEntry } from "@relayboss/shared";
 import { sql } from "drizzle-orm";
 import {
   bigserial,
@@ -40,7 +40,7 @@ export interface SentContent {
 const createdAt = () => timestamp("created_at", { withTimezone: true }).notNull().defaultNow();
 const updatedAt = () => timestamp("updated_at", { withTimezone: true }).notNull().defaultNow();
 
-/** A calling application (e.g. "vms"). Its id is the template namespace. */
+/** A calling application (e.g. "vms"). */
 export const apps = pgTable("apps", {
   id: text("id").primaryKey(),
   name: text("name").notNull(),
@@ -49,8 +49,6 @@ export const apps = pgTable("apps", {
   /** HMAC secret for signing status webhooks to this app. */
   webhookSecret: text("webhook_secret").notNull(),
   rateLimitPerMinute: integer("rate_limit_per_minute").notNull().default(120),
-  /** Template keys this app may use. Null = every template in its own namespace. */
-  allowedTemplates: text("allowed_templates").array(),
   /** WhatsApp sending identity (Evolution instance or Meta phone_number_id). Null = the global one. */
   whatsappSender: text("whatsapp_sender"),
   disabled: boolean("disabled").notNull().default(false),
@@ -137,7 +135,7 @@ export const adminAudit = pgTable(
     /** OIDC subject or admin token id. */
     actorId: text("actor_id").notNull(),
     actorName: text("actor_name"),
-    /** e.g. "PUT /templates/:id/variants" or "mcp:update_template". */
+    /** e.g. "POST /opt-outs" or "mcp:add_opt_out". */
     action: text("action").notNull(),
     target: text("target"),
     status: integer("status"),
@@ -145,42 +143,6 @@ export const adminAudit = pgTable(
     at: timestamp("at", { withTimezone: true }).notNull().defaultNow(),
   },
   (t) => [index("admin_audit_at_idx").on(t.at)],
-);
-
-export const templates = pgTable("templates", {
-  id: uuid("id").primaryKey().defaultRandom(),
-  /** Namespaced key: "<app>.<name>", e.g. "vms.visitor_arrived". */
-  key: text("key").notNull().unique(),
-  appId: text("app_id")
-    .notNull()
-    .references(() => apps.id, { onDelete: "cascade" }),
-  description: text("description").notNull().default(""),
-  /** Pinned email from-address; used when the sending app has it among its senders. */
-  emailSender: text("email_sender"),
-  /** Pinned SMS sender ID; used when the sending app has it among its senders. */
-  smsSender: text("sms_sender"),
-  createdAt: createdAt(),
-  updatedAt: updatedAt(),
-});
-
-export const templateVariants = pgTable(
-  "template_variants",
-  {
-    id: uuid("id").primaryKey().defaultRandom(),
-    templateId: uuid("template_id")
-      .notNull()
-      .references(() => templates.id, { onDelete: "cascade" }),
-    channel: text("channel", { enum: ["whatsapp", "sms", "email"] }).notNull(),
-    lang: text("lang", { enum: ["dv", "en"] }).notNull(),
-    subject: text("subject"),
-    body: text("body").notNull(),
-    html: text("html"),
-    metaTemplateName: text("meta_template_name"),
-    metaLanguage: text("meta_language"),
-    metaParams: text("meta_params").array(),
-    updatedAt: updatedAt(),
-  },
-  (t) => [uniqueIndex("template_variants_unique_idx").on(t.templateId, t.channel, t.lang)],
 );
 
 export const messages = pgTable(
@@ -195,11 +157,10 @@ export const messages = pgTable(
     requestHash: text("request_hash"),
     /** Routing plan with a reason per channel, as decided when the message was accepted. */
     plan: jsonb("plan").$type<PlanEntry[]>(),
-    templateKey: text("template_key").notNull(),
-    lang: text("lang", { enum: ["dv", "en"] }).notNull(),
+    /** The content the app sent (HTML sanitized). Cleared by the retention job (redacted_at). */
+    content: jsonb("content").$type<MessageContent>(),
     toPhone: text("to_phone"),
     toEmail: text("to_email"),
-    vars: jsonb("vars").$type<Record<string, unknown>>().notNull().default({}),
     /** "auto" or an explicit channel list. */
     requestedChannels: jsonb("requested_channels").$type<"auto" | string[]>().notNull(),
     smsFallback: boolean("sms_fallback").notNull().default(false),
@@ -210,14 +171,14 @@ export const messages = pgTable(
       .$type<Array<{ id: string; filename: string; sha256: string; size: number; contentType: string }>>()
       .notNull()
       .default([]),
-    status: text("status", { enum: ["queued", "sending", "delivered", "partial", "failed"] })
+    status: text("status", { enum: ["queued", "sending", "sent", "delivered", "partial", "failed"] })
       .notNull()
       .default("queued"),
     /** API key the message was sent with (null for MCP test sends and rows from before this was recorded). */
     apiKeyId: uuid("api_key_id").references(() => apiKeys.id, { onDelete: "set null" }),
     /** Admin token that sent it through MCP (send_test_message). */
     adminTokenId: uuid("admin_token_id").references(() => adminTokens.id, { onDelete: "set null" }),
-    /** Set when vars and sent bodies were removed by the retention job. */
+    /** Set when the content and sent bodies were removed by the retention job. */
     redactedAt: timestamp("redacted_at", { withTimezone: true }),
     createdAt: createdAt(),
     updatedAt: updatedAt(),
@@ -227,7 +188,6 @@ export const messages = pgTable(
     // (created_at, id) is the cursor of the admin message list.
     index("messages_created_id_idx").on(t.createdAt, t.id),
     index("messages_app_created_idx").on(t.appId, t.createdAt),
-    index("messages_template_created_idx").on(t.templateKey, t.createdAt),
     index("messages_status_created_idx").on(t.status, t.createdAt),
     index("messages_phone_created_idx").on(t.toPhone, t.createdAt),
     index("messages_email_created_idx").on(t.toEmail, t.createdAt),

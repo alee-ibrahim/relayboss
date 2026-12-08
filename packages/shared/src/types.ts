@@ -67,7 +67,7 @@ export function overallStatus(statuses: PublicStatus[]): PublicStatus {
 }
 
 /** Aggregate status of a message across its deliveries. */
-export const MESSAGE_STATUSES = ["queued", "sending", "delivered", "partial", "failed"] as const;
+export const MESSAGE_STATUSES = ["queued", "sending", "sent", "delivered", "partial", "failed"] as const;
 export type MessageStatus = (typeof MESSAGE_STATUSES)[number];
 
 export const FINAL_DELIVERY_STATUSES: readonly DeliveryStatus[] = [
@@ -100,15 +100,23 @@ export function nextDeliveryStatus(current: DeliveryStatus, incoming: DeliverySt
   return RANK[incoming] > RANK[current] ? incoming : current;
 }
 
-/** Roll the deliveries of one message up to a single status. Skipped deliveries are ignored. */
+/**
+ * Roll the deliveries of one message up to a single status. Skipped deliveries are ignored.
+ * queued: nothing handed over yet; sending: some deliveries still waiting to be handed over; sent: every delivery
+ * was handed to its provider and none failed, but not all are confirmed delivered (email through Cloudflare has no
+ * delivery receipt, so it stays here unless a later event says otherwise); delivered: all delivered or read;
+ * partial: some failed, others got through; failed: all failed.
+ */
 export function aggregateMessageStatus(statuses: DeliveryStatus[]): MessageStatus {
   const relevant = statuses.filter((s) => s !== "skipped" && s !== "cancelled");
   if (relevant.length === 0) return "failed";
   const ok = relevant.filter((s) => s === "delivered" || s === "read").length;
   const failed = relevant.filter((s) => s === "failed").length;
-  const open = relevant.length - ok - failed;
-  if (open > 0) return relevant.some((s) => s === "sent") || ok > 0 ? "sending" : "queued";
+  const sent = relevant.filter((s) => s === "sent").length;
+  const pending = relevant.length - ok - failed - sent;
+  if (pending > 0) return sent > 0 || ok > 0 ? "sending" : "queued";
   if (ok === relevant.length) return "delivered";
-  if (ok > 0) return "partial";
+  if (failed === 0) return "sent";
+  if (ok > 0 || sent > 0) return "partial";
   return "failed";
 }

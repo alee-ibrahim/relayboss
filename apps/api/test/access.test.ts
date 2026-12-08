@@ -44,7 +44,6 @@ const senders: ResolveSendersInput["senders"] = [
 const base: ResolveSendersInput = {
   app: { id: "vms", whatsappSender: null },
   senders,
-  template: null,
   config,
 };
 
@@ -76,18 +75,6 @@ describe("sender resolution", () => {
     expect(err.status).toBe(403);
     expect(err.code).toBe("sender_not_allowed");
     expect(() => resolveSenders({ ...base, from: { sms: "Spoof" } })).toThrow(/may not send SMS/);
-  });
-
-  it("uses a template's pinned sender when the app has it", () => {
-    expect(resolveSenders({ ...base, template: { emailSender: "it@example.com", smsSender: "ExampleHR" } })).toMatchObject({
-      email: { address: "it@example.com" },
-      sms: "ExampleHR",
-    });
-    // Pinned sender the app does not have: app default.
-    expect(resolveSenders({ ...base, template: { emailSender: "x@example.com", smsSender: "Nope" } })).toMatchObject({
-      email: { address: "hr@example.com" },
-      sms: "Example",
-    });
   });
 
   it("refuses an email sender whose domain is no longer allowed", () => {
@@ -149,7 +136,6 @@ const appRow = {
   statusWebhookUrl: null,
   webhookSecret: "x",
   rateLimitPerMinute: 100,
-  allowedTemplates: null,
   whatsappSender: null,
   disabled: false,
   createdAt: new Date(),
@@ -244,9 +230,10 @@ describe("MCP endpoint", () => {
   it("offers tools by scope and never key creation", () => {
     const tools = mcpTools(testDeps());
     const read = toolsFor(tools, ["admin:read"]).map((t) => t.name);
-    expect(read).toEqual(["search_messages", "get_message", "analytics_summary", "list_templates", "get_template", "list_apps", "whatsapp_status"]);
+    expect(read).toEqual(["search_messages", "get_message", "analytics_summary", "list_apps", "whatsapp_status"]);
     const all = toolsFor(tools, ["admin:read", "admin:write"]).map((t) => t.name);
-    expect(all).toEqual(expect.arrayContaining(["update_template", "add_opt_out", "remove_opt_out", "send_test_message"]));
+    expect(all).toEqual(expect.arrayContaining(["add_opt_out", "remove_opt_out", "send_test_message"]));
+    expect(all.some((n) => /template/.test(n))).toBe(false);
     expect(all.some((n) => /key|token/.test(n))).toBe(false);
   });
 

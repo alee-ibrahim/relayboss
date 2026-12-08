@@ -6,13 +6,13 @@ const base: PlanInput = {
   requested: "auto",
   phone: "9607111111",
   email: "someone@example.com",
-  variants: all,
+  withContent: all,
   optedOut: { phone: false, email: false },
   onWhatsapp: null,
 };
 const checkedAt = new Date("2026-12-05T08:00:00Z");
 const explain = (input: PlanInput, lookup: Date | null = null) =>
-  explainPlan(input, planDeliveries(input), { fallbackMinutes: 10, lookupCheckedAt: lookup, template: "vms.visit", lang: "dv" });
+  explainPlan(input, planDeliveries(input), { fallbackMinutes: 10, lookupCheckedAt: lookup });
 
 describe("explainPlan", () => {
   it("auto: on WhatsApp, SMS as fallback, email given", () => {
@@ -51,14 +51,14 @@ describe("explainPlan", () => {
     expect(plan[2]?.reason).toBe("No email address given.");
   });
 
-  it("auto: opt-outs, missing variants, key limits and missing providers", () => {
+  it("auto: opt-outs, no subject, key limits and missing providers", () => {
     expect(explain({ ...base, optedOut: { phone: true, email: true } }).map((e) => e.reason)).toEqual([
       "The recipient opted out of SMS and WhatsApp.",
       "The recipient opted out of SMS and WhatsApp.",
       "The recipient opted out of email.",
     ]);
-    const noEmailVariant = explain({ ...base, variants: new Set<Channel>(["whatsapp", "sms"]) });
-    expect(noEmailVariant[2]).toMatchObject({ decision: "skip", reason: 'The template vms.visit has no email version in "dv".' });
+    const noSubject = explain({ ...base, withContent: new Set<Channel>(["whatsapp", "sms"]) });
+    expect(noSubject[2]).toMatchObject({ decision: "skip", reason_code: "no_content", reason: "Email needs content.subject." });
     const keyLimited = explain({ ...base, allowed: new Set<Channel>(["sms", "email"]) });
     expect(keyLimited.map((e) => [e.decision, e.reason_code])).toEqual([
       ["skip", "channel_not_allowed"],
@@ -102,6 +102,18 @@ describe("explainPlan", () => {
       { channel: "sms", decision: "send", reason_code: "requested", reason: 'SMS was requested in "channels".' },
       { channel: "email", decision: "skip", reason_code: "no_address", reason: "No email address given." },
     ]);
+  });
+
+  it("WhatsApp through Meta is skipped and SMS goes instead", () => {
+    const plan = explain({ ...base, onWhatsapp: true, email: null, blocked: { whatsapp: "meta_template_required" } }, checkedAt);
+    expect(plan.map((e) => [e.channel, e.decision, e.reason_code])).toEqual([
+      ["whatsapp", "skip", "meta_template_required"],
+      ["sms", "send", "sms_instead_of_whatsapp"],
+      ["email", "skip", "no_address"],
+    ]);
+    expect(plan[0]?.reason).toMatch(/^whatsapp skipped: Meta requires an approved template/);
+    const explicit = planDeliveries({ ...base, requested: ["whatsapp"], blocked: { whatsapp: "meta_template_required" } });
+    expect(explicit.deliveries).toEqual([{ channel: "whatsapp", status: "skipped", reason: "meta_template_required" }]);
   });
 
   it("explicit channel without a provider is skipped", () => {
