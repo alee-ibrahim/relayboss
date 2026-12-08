@@ -1,5 +1,6 @@
 import { createHmac } from "node:crypto";
 import { MetaProvider } from "@relayboss/providers";
+import { resolveEmailLayout } from "@relayboss/shared";
 import { describe, expect, it } from "vitest";
 import { createApp } from "../src/app";
 import { loadConfig } from "../src/config";
@@ -116,18 +117,46 @@ describe("message content", () => {
     expect(() => checkContent({ text: "Hi", subject: "S" }, [], { auto: true, email: true })).not.toThrow();
   });
 
-  it("relays the app's HTML unchanged and renders text and Markdown in the layout", async () => {
-    const config = testDeps().config;
-    const own = await renderEmailContent(config, { subject: "S", text: "plain", html: "<p>mine</p>" });
+  it("relays the app's HTML unchanged and renders text and Markdown in the layout, unbranded", async () => {
+    const own = await renderEmailContent({ subject: "S", text: "plain", html: "<p>mine</p>" });
     expect(own).toEqual({ subject: "S", text: "plain", html: "<p>mine</p>" });
-    const md = await renderEmailContent(config, { subject: "S", text: "plain", markdown: "**bold** <script>x</script>" });
+    const md = await renderEmailContent({ subject: "S", text: "plain", markdown: "**bold** <script>x</script>" });
     expect(md.html).toContain("<strong>bold</strong>");
     expect(md.html).not.toContain("<script>x");
-    expect(md.html).toContain("Example");
+    expect(md.html).not.toContain('class="rb-hr"');
+    expect(md.html).not.toContain("<img");
     expect(md.text).toBe("plain");
-    const dv = await renderEmailContent(config, { subject: "\u0790\u07a8\u0793\u07a9", text: "\u0783\u07a6\u0790\u07b0\u0789\u07a9" });
+    const dv = await renderEmailContent({ subject: "ސިޓީ", text: "ރަސްމީ" });
     expect(dv.html).toContain('dir="rtl"');
   });
+
+  it("puts only the app's header and footer around the email, or no layout at all", async () => {
+    const out = await renderEmailContent({
+      subject: "S",
+      text: "plain",
+      email_layout: { header: { name: "Example Shop", href: "https://shop.example.com" }, footer: "Example Org <script>x</script>" },
+    });
+    expect(out.html).toContain("Example Shop");
+    expect(out.html).toContain('href="https://shop.example.com"');
+    expect(out.html).toContain("Example Org");
+    expect(out.html).not.toContain("<script>x");
+    const rawMd = await renderEmailContent({ subject: "S", text: "plain", markdown: "**bold**", email_layout: false });
+    expect(rawMd.html).toContain("<strong>bold</strong>");
+    expect(rawMd.html).not.toContain("<html");
+    const rawText = await renderEmailContent({ subject: "S", text: "plain", email_layout: false });
+    expect(rawText).toEqual({ subject: "S", text: "plain", html: undefined });
+  });
+
+  it("resolves the message's layout over the app's default, field by field", () => {
+    const app = { header: { name: "App" }, footer: "App footer" };
+    expect(resolveEmailLayout(null, undefined)).toBeUndefined();
+    expect(resolveEmailLayout(app, undefined)).toEqual(app);
+    expect(resolveEmailLayout(app, { footer: "Mine" })).toEqual({ header: { name: "App" }, footer: "Mine" });
+    expect(resolveEmailLayout(app, { header: null })).toEqual({ footer: "App footer" });
+    expect(resolveEmailLayout(app, false)).toBe(false);
+    expect(resolveEmailLayout(null, { header: { href: "https://x.example" } })).toBeUndefined();
+  });
+
   it("checks the admin claim", () => {
     expect(hasAdminClaim({ groups: ["a", "b"] }, "groups", "b")).toBe(true);
     expect(hasAdminClaim({ groups: ["a"] }, "groups", "b")).toBe(false);

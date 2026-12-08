@@ -45,9 +45,29 @@ export type DeliveryErrorCode =
   | "unknown_provider_error";
 
 /**
+ * Header, footer and preheader around a text/Markdown email. RelayBoss adds none of its own; these override the
+ * app's default layout (set by an admin) field by field, and `null` removes a field the default sets.
+ */
+export interface EmailLayout {
+  header?: {
+    /** Shown at the top, and as the logo's alt text. */
+    name?: string;
+    /** HTTPS logo, shown instead of the name (at most 160 x 32 px). */
+    logoUrl?: string;
+    /** Where the name or logo links to. */
+    href?: string;
+  } | null;
+  /** Markdown, small and muted below a hairline. */
+  footer?: string | null;
+  /** Inbox preview line. Default: the first line of `text`. */
+  preheader?: string;
+}
+
+/**
  * What to send. `text` is the fallback for every channel and always the plain-text part of an email.
- * Email needs `subject`; its body is `html` as given (sanitized), else `markdown` or `text` in RelayBoss's
- * React Email layout (right to left with Thaana fonts for Dhivehi). Build your own HTML with @relayboss/email.
+ * Email needs `subject`; its body is `html` as given (sanitized), else `markdown` or `text` in a clean, unbranded
+ * layout (right to left with Thaana fonts for Dhivehi): no header or footer unless the app gives one in
+ * `email.layout`. Build your own HTML with @relayboss/email.
  */
 export interface MessageContent {
   subject?: string;
@@ -58,6 +78,8 @@ export interface MessageContent {
   sms?: string;
   /** WhatsApp text (default: text); WhatsApp formatting passes through. */
   whatsapp?: string;
+  /** Email-only options. `layout: false` sends Markdown as plain HTML and text as a text-only email. */
+  email?: { layout?: EmailLayout | false };
 }
 
 /** A WhatsApp Cloud API template object exactly as Meta defines it; relayed unchanged. */
