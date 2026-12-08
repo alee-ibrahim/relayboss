@@ -5,11 +5,19 @@ import { ApiError } from "../lib/errors";
 import { problemResponse } from "../lib/problem-schema";
 import { zodHook } from "../lib/validate";
 import { getBreakdown, getChannelStats, getVolume } from "../services/analytics";
+import { getRatesView, recalculateEstimates, resetRates, saveRates } from "../services/cost";
+import { costMonthCsv, getCostSummary } from "../services/cost-analytics";
 import { getMessageLogDetail, listMessages } from "../services/message-log";
 import {
   AnalyticsQuery,
   BreakdownSchema,
   ChannelStatsSchema,
+  CostExportQuery,
+  CostRatesSchema,
+  CostRatesViewSchema,
+  CostSummarySchema,
+  RecalculateInput,
+  RecalculateResultSchema,
   MessageDetailSchema,
   MessageListQuery,
   MessageListSchema,
@@ -76,8 +84,74 @@ const breakdownRoute = createRoute({
   responses: { 200: json(BreakdownSchema, "Breakdown"), ...errors },
 });
 
+const costRoute = createRoute({
+  method: "get",
+  path: "/analytics/cost",
+  tags: ["admin"],
+  summary: "Cost over time by channel, by app and sender, per message, month to date with projection, SMS balance burn",
+  security,
+  request: { query: AnalyticsQuery },
+  responses: { 200: json(CostSummarySchema, "Cost analytics in the display currency"), ...errors },
+});
+
+const costExportRoute = createRoute({
+  method: "get",
+  path: "/analytics/cost/export.csv",
+  tags: ["admin"],
+  summary: "Monthly cost per app as CSV (for billing)",
+  security,
+  request: { query: CostExportQuery },
+  responses: {
+    200: { description: "CSV: one row per app plus a TOTAL row, costs in the display currency", content: { "text/csv": { schema: z.string() } } },
+    ...errors,
+  },
+});
+
+const writeErrors = {
+  ...errors,
+  403: problemResponse("The admin token lacks admin:write", [["insufficient_scope", "This key or token lacks the \"admin:write\" scope.", { required_scope: "admin:write" }]]),
+};
+
+const ratesRoute = createRoute({
+  method: "get",
+  path: "/settings/cost-rates",
+  tags: ["admin"],
+  summary: "Cost rate table in effect, and the environment defaults",
+  security,
+  responses: { 200: json(CostRatesViewSchema, "Rates"), ...errors },
+});
+
+const putRatesRoute = createRoute({
+  method: "put",
+  path: "/settings/cost-rates",
+  tags: ["admin"],
+  summary: "Change the cost rates (new deliveries only; recorded costs change only on recalculation)",
+  security,
+  request: { body: { content: { "application/json": { schema: CostRatesSchema } }, required: true } },
+  responses: { 200: json(CostRatesViewSchema, "Rates"), ...writeErrors },
+});
+
+const resetRatesRoute = createRoute({
+  method: "delete",
+  path: "/settings/cost-rates",
+  tags: ["admin"],
+  summary: "Go back to the COST_* environment defaults",
+  security,
+  responses: { 200: json(CostRatesViewSchema, "Rates"), ...writeErrors },
+});
+
+const recalcRoute = createRoute({
+  method: "post",
+  path: "/costs/recalculate",
+  tags: ["admin"],
+  summary: "Re-price estimated costs with the current rates (whole calendar months); provider-reported costs are kept",
+  security,
+  request: { body: { content: { "application/json": { schema: RecalculateInput } }, required: false } },
+  responses: { 200: json(RecalculateResultSchema, "What changed"), ...writeErrors },
+});
+
 /**
- * Read-only admin endpoints (message log and analytics), documented in /openapi.json under "admin".
+ * Documented admin endpoints (message log, analytics, cost rates), documented in /openapi.json under "admin".
  * Mounted inside adminRoutes, so they share its authentication: a signed-in admin or an admin token with admin:read.
  */
 export function adminReadRoutes(deps: Deps) {
@@ -99,5 +173,21 @@ export function adminReadRoutes(deps: Deps) {
     })
     .openapi(volumeRoute, async (c) => c.json(await getVolume(deps, c.req.valid("query")), 200))
     .openapi(channelsRoute, async (c) => c.json(await getChannelStats(deps, c.req.valid("query")), 200))
-    .openapi(breakdownRoute, async (c) => c.json(await getBreakdown(deps, c.req.valid("query")), 200));
+    .openapi(breakdownRoute, async (c) => c.json(await getBreakdown(deps, c.req.valid("query")), 200))
+    .openapi(costRoute, async (c) => c.json(await getCostSummary(deps, c.req.valid("query")), 200))
+    .openapi(costExportRoute, async (c) => {
+      const { filename, csv } = await costMonthCsv(deps, c.req.valid("query"));
+      return c.body(csv, 200, {
+        "content-type": "text/csv; charset=utf-8",
+        "content-disposition": `attachment; filename="${filename}"`,
+        "cache-control": "private, no-store",
+      });
+    })
+    .openapi(ratesRoute, async (c) => c.json(await getRatesView(deps), 200))
+    .openapi(putRatesRoute, async (c) => c.json(await saveRates(deps, c.req.valid("json"), c.var.admin.name ?? c.var.admin.sub), 200))
+    .openapi(resetRatesRoute, async (c) => c.json(await resetRates(deps), 200))
+    .openapi(recalcRoute, async (c) => {
+      const body = c.req.valid("json") ?? {};
+      return c.json(await recalculateEstimates(deps, body), 200);
+    });
 }

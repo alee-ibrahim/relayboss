@@ -5,6 +5,7 @@ import type {
   ConnectionStatus,
   FetchLike,
   MediaFile,
+  ProviderCost,
   ProviderStatus,
   SendResult,
   StatusUpdate,
@@ -85,6 +86,33 @@ function mediaType(contentType: string): MetaMediaType {
   if (contentType === "video/mp4" || contentType === "video/3gpp") return "video";
   if (contentType.startsWith("audio/")) return "audio";
   return "document";
+}
+
+/** The `pricing` object of a Meta status webhook (sent, delivered and read statuses). */
+export interface MetaPricing {
+  billable?: boolean;
+  /** marketing, utility, authentication, authentication_international, service, referral_conversion, ... */
+  category?: string;
+  /** "CBP" (conversation-based, before July 2025) or "PMP" (per-message). */
+  pricing_model?: string;
+  /** PMP: "regular", "free_customer_service" or "free_entry_point". */
+  type?: string;
+}
+
+/**
+ * Billing information from a status's `pricing` object. A message is free when `billable` is false or its PMP
+ * `type` starts with "free"; otherwise it is one billed unit (a message under PMP, a conversation under CBP).
+ */
+export function metaPricingCost(p: MetaPricing | undefined): ProviderCost | undefined {
+  if (!p || typeof p !== "object") return undefined;
+  const free = p.billable === false || (typeof p.type === "string" && p.type.startsWith("free"));
+  return {
+    billable: !free,
+    units: free ? 0 : 1,
+    ...(p.category ? { category: p.category } : {}),
+    ...(p.pricing_model ? { pricing_model: p.pricing_model } : {}),
+    ...(p.type ? { type: p.type } : {}),
+  };
 }
 
 const STATUS_MAP: Record<string, ProviderStatus> = {
@@ -203,6 +231,7 @@ export class MetaProvider implements WhatsAppProvider {
               timestamp?: string;
               recipient_id?: string;
               errors?: Array<{ code?: number; title?: string; message?: string; error_data?: { details?: string } }>;
+              pricing?: MetaPricing;
             }>;
           };
         }>;
@@ -220,8 +249,10 @@ export class MetaProvider implements WhatsAppProvider {
             status,
             recipient: s.recipient_id,
             error: status === "failed" ? metaStatusError(s.errors?.[0]) : undefined,
-            raw: { status: s.status, errors: s.errors ?? null },
+            raw: { status: s.status, errors: s.errors ?? null, ...(s.pricing ? { pricing: s.pricing } : {}) },
             at: s.timestamp ? new Date(Number(s.timestamp) * 1000) : undefined,
+            // Meta does not charge for messages that fail.
+            cost: status === "failed" ? { billable: false, units: 0 } : metaPricingCost(s.pricing),
           });
         }
       }

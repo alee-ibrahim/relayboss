@@ -13,7 +13,7 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { api, downloadAttachment, unwrap, type DeliveryDetail, type MessageDetail } from "@/lib/api";
-import { fmtBytes, fmtDuration, fmtTime, secondsBetween } from "@/lib/format";
+import { fmtBytes, fmtDuration, fmtMoney, fmtTime, secondsBetween } from "@/lib/format";
 import { stickyColPage } from "@/lib/responsive";
 
 type Event = MessageDetail["events"][number];
@@ -133,6 +133,17 @@ function SentContentView({ d, lang }: { d: DeliveryDetail; lang: string }) {
   );
 }
 
+/** "MVR 0.40 (estimated, 2 × 0.20)" or "USD 0.00035 ≈ MVR 0.01 (estimated)". */
+function costLabel(d: DeliveryDetail): string | null {
+  const c = d.cost;
+  if (!c) return null;
+  const native = fmtMoney(c.amount, c.currency, { precise: true });
+  const shown = c.display_currency && c.display_currency !== c.currency && c.display_amount !== null ? ` ≈ ${fmtMoney(c.display_amount, c.display_currency, { precise: true })}` : "";
+  const detail = c.detail as { free_tier?: boolean; category?: string };
+  const notes = [c.source === "provider" ? "reported by provider" : "estimated", detail.free_tier ? "free tier" : null, detail.category ?? null].filter(Boolean);
+  return `${native}${shown} (${notes.join(", ")})`;
+}
+
 function DeliveryCard({ d, all }: { d: DeliveryDetail; all: DeliveryDetail[] }) {
   const replaced = d.superseded_by ? all.find((x) => x.id === d.superseded_by) : null;
   return (
@@ -149,6 +160,8 @@ function DeliveryCard({ d, all }: { d: DeliveryDetail; all: DeliveryDetail[] }) 
         <Field label="Delivered">{fmtTime(d.delivered_at)}</Field>
         <Field label="Time to deliver">{fmtDuration(secondsBetween(d.created_at, d.delivered_at))}</Field>
         <Field label="Attempts">{d.attempts}</Field>
+        <Field label="Cost">{costLabel(d)}</Field>
+        <Field label={d.channel === "sms" ? "Segments" : d.channel === "email" ? "Emails" : "Billed messages"}>{d.cost ? d.cost.units : null}</Field>
         <div className="col-span-2">
           <Field label="Provider message id">
             <code>{d.provider_message_id ?? "-"}</code>

@@ -12,7 +12,37 @@ export interface MsgOwlConfig {
 interface MsgOwlMessage {
   id: number | string;
   status?: number;
-  recipients?: Array<{ phone_number?: string; delivery_status?: number; sms_status?: number; delivered_on?: string | null }>;
+  recipients?: Array<
+    { phone_number?: string; delivery_status?: number; sms_status?: number; delivered_on?: string | null } & Record<string, unknown>
+  >;
+  [key: string]: unknown;
+}
+
+const COST_KEYS = ["cost", "price", "charge", "amount", "credits", "credits_used"];
+const PART_KEYS = ["parts", "segments", "sms_count", "message_parts", "sms_parts"];
+
+function firstNumber(sources: Array<Record<string, unknown> | undefined>, keys: string[]): number | undefined {
+  for (const src of sources) {
+    for (const k of keys) {
+      const v = src?.[k];
+      const n = typeof v === "number" ? v : typeof v === "string" && v.trim() !== "" ? Number(v) : NaN;
+      if (Number.isFinite(n) && n >= 0) return n;
+    }
+  }
+  return undefined;
+}
+
+/**
+ * Cost of a message as MsgOwl reports it. The documented message record (GET /messages/{id}) has no cost, credit or
+ * part count today, so this normally returns undefined and RelayBoss estimates from the segment count; if MsgOwl
+ * adds such a field (on the recipient or the message), it is used instead.
+ */
+export function msgOwlCost(res: MsgOwlMessage | null | undefined): { amount?: number; units?: number } | undefined {
+  const sources = [res?.recipients?.[0], res ?? undefined];
+  const amount = firstNumber(sources, COST_KEYS);
+  const units = firstNumber(sources, PART_KEYS);
+  if (amount === undefined && units === undefined) return undefined;
+  return { ...(amount !== undefined ? { amount } : {}), ...(units !== undefined ? { units } : {}) };
 }
 
 /**
@@ -186,6 +216,7 @@ export class MsgOwlProvider implements SmsProvider {
       error: status === "failed" ? msgOwlStatusError(r?.delivery_status, r?.sms_status) : undefined,
       raw: { status: res?.status ?? null, delivery_status: r?.delivery_status ?? null, sms_status: r?.sms_status ?? null },
       at: r?.delivered_on ? new Date(r.delivered_on) : undefined,
+      cost: msgOwlCost(res),
     };
   }
 }
