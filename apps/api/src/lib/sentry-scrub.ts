@@ -26,7 +26,7 @@ export function redact(value: string): string {
   return out;
 }
 
-const SENSITIVE_KEY = /authorization|cookie|token|secret|password|api[-_]?key|signature|^to$|^vars$|^body$|phone|email/i;
+const SENSITIVE_KEY = /authorization|cookie|token|secret|password|api[-_]?key|signature|^to$|^content$|^body$|phone|email/i;
 
 function scrub(value: unknown, depth = 0): unknown {
   if (depth > 8) return "[truncated]";

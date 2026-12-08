@@ -4,19 +4,24 @@ export type RequestedChannels = "auto" | Channel[];
 
 export type SkipReason =
   | "no_address"
-  | "no_template_variant"
+  | "no_content"
+  | "meta_template_required"
   | "opted_out"
   | "not_on_whatsapp"
   | "channel_not_allowed"
   | "provider_not_configured"
-  | "whatsapp_disconnected";
+  | "whatsapp_disconnected"
+  /** Only on messages from before RelayBoss dropped templates. */
+  | "no_template_variant";
 
 export interface PlanInput {
   requested: RequestedChannels;
   phone?: string | null;
   email?: string | null;
-  /** Channels that have a template variant in the requested language. */
-  variants: ReadonlySet<Channel>;
+  /** Channels the message content can go out on (email needs a subject). */
+  withContent: ReadonlySet<Channel>;
+  /** Channels that cannot carry this message for another reason (e.g. WhatsApp through Meta). */
+  blocked?: Partial<Record<Channel, SkipReason>>;
   optedOut: { phone: boolean; email: boolean };
   /** Cached WhatsApp lookup: true/false, or null when unknown or stale. */
   onWhatsapp: boolean | null;
@@ -55,8 +60,10 @@ function optedOutFor(channel: Channel, input: PlanInput): boolean {
 export function blockReason(channel: Channel, input: PlanInput, ignoreOptOut = false): SkipReason | null {
   if (!addressFor(channel, input)) return "no_address";
   if (input.allowed && !input.allowed.has(channel)) return "channel_not_allowed";
-  if (!input.variants.has(channel)) return "no_template_variant";
+  if (!input.withContent.has(channel)) return "no_content";
   if (input.available && !input.available.has(channel)) return "provider_not_configured";
+  const blocked = input.blocked?.[channel];
+  if (blocked) return blocked;
   if (!ignoreOptOut && optedOutFor(channel, input)) return "opted_out";
   return null;
 }
@@ -75,7 +82,7 @@ function planExplicit(channel: Channel, input: PlanInput): PlannedDelivery {
  *
  * auto: a phone on WhatsApp gets WhatsApp (with SMS as a timed fallback);
  * a phone known not to be on WhatsApp gets SMS; an email address gets email
- * when the template has an email variant. Explicit channel lists are honoured
+ * when the content has an email subject. Explicit channel lists are honoured
  * as given. Opt-outs are respected on every channel. Channels the API key may
  * not use, or without a configured provider, are treated as unavailable. While the WhatsApp instance is
  * disconnected (`whatsappDownSince`), auto mode skips WhatsApp and sends SMS straight away when it can.
@@ -102,7 +109,7 @@ export function planDeliveries(input: PlanInput): Plan {
       } else if (canSms) {
         deliveries.push({ channel: "sms", status: "pending" });
       } else {
-        deliveries.push({ channel: "sms", status: "skipped", reason: blockReason("sms", input) ?? "no_template_variant" });
+        deliveries.push({ channel: "sms", status: "skipped", reason: blockReason("sms", input) ?? "no_content" });
       }
     }
   }
@@ -148,8 +155,6 @@ export interface ExplainOptions {
   /** Date of the cached WhatsApp lookup behind `onWhatsapp`. */
   lookupCheckedAt?: Date | null;
   fallbackMinutes: number;
-  template?: string;
-  lang?: string;
 }
 
 const CHANNEL_NAMES: Record<Channel, string> = { whatsapp: "WhatsApp", sms: "SMS", email: "email" };
@@ -170,7 +175,7 @@ function lowerFirst(s: string): string {
 export function skipReasonText(
   channel: Channel,
   reason: SkipReason,
-  opts: Pick<ExplainOptions, "template" | "lang" | "lookupCheckedAt"> & { downSince?: Date | null } = {},
+  opts: Pick<ExplainOptions, "lookupCheckedAt"> & { downSince?: Date | null } = {},
 ): string {
   const name = CHANNEL_NAMES[channel];
   switch (reason) {
@@ -179,7 +184,7 @@ export function skipReasonText(
     case "channel_not_allowed":
       return `This API key may not send ${name}.`;
     case "no_template_variant":
-      return `The template${opts.template ? ` ${opts.template}` : ""} has no ${name} version${opts.lang ? ` in "${opts.lang}"` : ""}.`;
+      return `The template had no ${name} version.`;
     case "provider_not_configured":
       return `No ${name} provider is configured on this RelayBoss.`;
     case "opted_out":
@@ -188,6 +193,10 @@ export function skipReasonText(
       return `The number is not on WhatsApp${opts.lookupCheckedAt ? ` (checked ${day(opts.lookupCheckedAt)})` : ""}.`;
     case "whatsapp_disconnected":
       return `WhatsApp skipped: the instance has been disconnected${opts.downSince ? ` since ${minute(opts.downSince)}` : ""}.`;
+    case "no_content":
+      return channel === "email" ? "Email needs content.subject." : `The content has no ${name} text.`;
+    case "meta_template_required":
+      return "whatsapp skipped: Meta requires an approved template for business-initiated messages, and RelayBoss relays the app's own content.";
   }
 }
 
@@ -215,7 +224,7 @@ export function explainPlan(input: PlanInput, plan: Plan, opts: ExplainOptions):
   if (input.requested !== "auto") {
     return [...new Set(input.requested)].map((channel): PlanEntry => {
       const d = byChannel.get(channel);
-      if (d?.status === "skipped") return skip(channel, d.reason ?? "no_template_variant");
+      if (d?.status === "skipped") return skip(channel, d.reason ?? "no_content");
       return { channel, decision: "send", reason_code: "requested", reason: `${CHANNEL_NAMES[channel]} was requested in "channels".` };
     });
   }
@@ -245,7 +254,7 @@ export function explainPlan(input: PlanInput, plan: Plan, opts: ExplainOptions):
     waEntry = skip(
       "whatsapp",
       blockReason("whatsapp", input) ??
-        (input.onWhatsapp === false ? "not_on_whatsapp" : downSince ? "whatsapp_disconnected" : "no_template_variant"),
+        (input.onWhatsapp === false ? "not_on_whatsapp" : downSince ? "whatsapp_disconnected" : "no_content"),
     );
   }
 
@@ -259,7 +268,7 @@ export function explainPlan(input: PlanInput, plan: Plan, opts: ExplainOptions):
           reason: `Sent only if WhatsApp fails, or is not delivered within ${opts.fallbackMinutes} minutes of being sent.`,
           fallback_after_minutes: opts.fallbackMinutes,
         }
-      : skip("sms", blockReason("sms", input) ?? "no_template_variant");
+      : skip("sms", blockReason("sms", input) ?? "no_content");
   } else if (sms?.status === "pending") {
     smsEntry = {
       channel: "sms",
@@ -273,13 +282,13 @@ export function explainPlan(input: PlanInput, plan: Plan, opts: ExplainOptions):
       ...(waEntry.reason_code === "whatsapp_disconnected" ? down : {}),
     };
   } else {
-    smsEntry = skip("sms", sms?.reason ?? blockReason("sms", input) ?? "no_template_variant");
+    smsEntry = skip("sms", sms?.reason ?? blockReason("sms", input) ?? "no_content");
   }
 
   const emailEntry: PlanEntry =
     em?.status === "pending"
       ? { channel: "email", decision: "send", reason_code: "email_given", reason: "An email address was given." }
-      : skip("email", em?.reason ?? blockReason("email", input) ?? "no_template_variant");
+      : skip("email", em?.reason ?? blockReason("email", input) ?? "no_content");
 
   return [waEntry, smsEntry, emailEntry];
 }

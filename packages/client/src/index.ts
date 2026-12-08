@@ -4,7 +4,6 @@
  */
 
 export type Channel = "whatsapp" | "sms" | "email";
-export type Lang = "dv" | "en";
 export type Status =
   | "queued"
   | "sending"
@@ -41,12 +40,25 @@ export type DeliveryErrorCode =
   | "template_missing"
   | "unknown_provider_error";
 
+/**
+ * What to send. `text` is the fallback for every channel and always the plain-text part of an email.
+ * Email needs `subject`; its body is `html` as given (sanitized), else `markdown` or `text` in RelayBoss's
+ * React Email layout (right to left with Thaana fonts for Dhivehi). Build your own HTML with @relayboss/email.
+ */
+export interface MessageContent {
+  subject?: string;
+  text: string;
+  html?: string;
+  markdown?: string;
+  /** SMS text (default: text). */
+  sms?: string;
+  /** WhatsApp text (default: text); WhatsApp formatting passes through. */
+  whatsapp?: string;
+}
+
 export interface SendMessageRequest {
   to: { phone?: string; email?: string };
-  /** Namespaced template key: <app>.<name> */
-  template: string;
-  lang?: Lang;
-  vars?: Record<string, string | number | boolean | null>;
+  content: MessageContent;
   /** "auto" (default) or a forced list. */
   channels?: "auto" | Channel[];
   /** Ids from uploadAttachment(). */
@@ -96,8 +108,8 @@ export interface Message {
   id: string;
   object: "message";
   app: string;
-  template: string;
-  lang: Lang;
+  /** The email subject, when one was given (null once redacted). */
+  subject: string | null;
   status: Status;
   to: { phone: string | null; email: string | null };
   plan: PlanEntry[];

@@ -23,12 +23,12 @@ Every error is `application/problem+json` ([RFC 9457](https://www.rfc-editor.org
   "title": "Request validation failed",
   "status": 400,
   "code": "validation_failed",
-  "detail": "2 fields are invalid: body.to, body.template.",
+  "detail": "2 fields are invalid: body.to, body.content.text.",
   "hint": "Fix the fields listed in `errors` and send the request again.",
   "request_id": "req_6c0c5b7e-5d4f-4a51-9a39-2f1f4a3b9c10",
   "errors": [
     { "field": "body.to", "code": "custom", "message": "Give to.phone, to.email or both." },
-    { "field": "body.template", "code": "invalid_format", "message": "Must look like \"<app>.<name>\" in lower case, e.g. \"vms.visitor_arrived\"." }
+    { "field": "body.content.text", "code": "required", "message": "Required." }
   ]
 }
 ```
@@ -92,10 +92,6 @@ The admin API and `/mcp` use the same code for missing or expired admin tokens.
 
 `403` — admin API: the signed-in user is not an administrator, or the action needs a signed-in administrator instead of a token.
 
-### template_not_allowed
-
-`403` — the app may only use templates in its own namespace (`<app>.<name>`) or on its allow-list.
-
 ### channel_not_allowed
 
 `403` — the key is limited to some channels and the request forces another one. `channels` lists the refused ones.
@@ -109,10 +105,6 @@ With `"channels": "auto"` the limits are applied silently and show up in the pla
 
 `404` — no such message for your app (messages of other apps are never visible), or no such route.
 
-### unknown_template
-
-`404` — the template key does not exist.
-
 ### idempotency_conflict
 
 `409` — the `Idempotency-Key` was already used by your app for a different request body. `message_id` is the
@@ -123,7 +115,7 @@ in its current state, and `Idempotent-Replayed: true`.
 
 ### exists
 
-`409` — admin API: an app, template or sender with that id already exists.
+`409` — admin API: an app or sender with that id already exists.
 
 ### gone
 
@@ -147,15 +139,15 @@ of `LOCAL_NUMBER_LENGTH` digits.
 
 `422` — neither `to.phone` nor `to.email` was given.
 
-### missing_variables
-
-`422` — the template needs variables that are not in `vars`. `missing` lists them; `errors` has one entry per
-variable (`body.vars.<name>`).
-
 ### sms_too_long
 
-`422` — the rendered SMS needs more parts than `SMS_MAX_SEGMENTS`. `sms` has `encoding` (`gsm7` or `ucs2`), `units`, `segments`,
+`422` — the SMS text (`content.sms`, else `content.text`) needs more parts than `SMS_MAX_SEGMENTS`. `sms` has `encoding` (`gsm7` or `ucs2`), `units`, `segments`,
 `remaining` and `max_segments`. Thaana is UCS-2: 70 characters (67 per part when split).
+
+### invalid_content
+
+`422` — the message would go out by email (an email address was given with `"channels": "auto"`, or `email` was
+listed in `channels`) but `content.subject` is missing. Add a subject, or leave `to.email` out.
 
 ### unknown_attachment
 
@@ -163,7 +155,7 @@ variable (`body.vars.<name>`).
 
 ### unknown_app
 
-`422` — admin API: create the app before its templates.
+`422` — admin API: create the app first.
 
 ### app_disabled
 
@@ -230,6 +222,11 @@ The message `status` is the furthest any live channel got (`read` > `delivered` 
 It is `failed` only when every live channel failed, and `skipped` when nothing could be sent. A WhatsApp delivery
 replaced by an SMS fallback keeps its own status and `replaced_by`, but no longer counts toward the message status.
 
+The admin message log rolls a message up as `queued`, `sending` (something still waiting to be handed over), `sent`
+(everything handed to its provider, nothing failed, not all confirmed delivered), `delivered`, `partial` (some
+failed) or `failed`. Email through Cloudflare has no delivery receipt, so an email-only message ends at `sent`; a
+later delivered or bounce event moves it on.
+
 Each channel has `timestamps` (`queued_at`, `sent_at`, `delivered_at`, `read_at`, `failed_at`, `skipped_at`) and a
 `timeline` of every transition. `provider_response` holds the provider's raw answer and status codes, apart from the
 normalized fields, for debugging.
@@ -245,10 +242,11 @@ or `skip`, with a `reason_code` and a plain `reason`.
 | `whatsapp_unchecked` | send | Not checked yet: checked just before sending; SMS is used if it is not on WhatsApp. |
 | `sms_fallback` | fallback | SMS goes out if WhatsApp fails or is not delivered within `fallback_after_minutes` of being sent. |
 | `sms_instead_of_whatsapp` | send | WhatsApp cannot be used (see the reason); SMS straight away. |
-| `email_given` | send | An email address was given and the template has an email version. |
+| `email_given` | send | An email address was given and the content has a subject. |
 | `requested` | send | Forced in `channels`. |
 | `no_address` | skip | No phone number / email address for this channel. |
-| `no_template_variant` | skip | The template has no version for this channel and language. |
+| `no_content` | skip | The content cannot go out on this channel (email without `content.subject`). |
+| `meta_template_required` | skip | WhatsApp through Meta: business-initiated messages need a Meta-approved template, and RelayBoss relays the app's own content, so SMS is used instead. |
 | `opted_out` | skip | The recipient is on the opt-out list. |
 | `not_on_whatsapp` | skip | The number is known not to be on WhatsApp. |
 | `channel_not_allowed` | skip | The API key may not send on this channel. |
@@ -304,8 +302,8 @@ The email bounced permanently.
 
 ### outside_service_window
 
-WhatsApp only allows approved templates more than 24 hours after the recipient's last reply. Give the WhatsApp
-variant a Meta template name.
+WhatsApp only allows approved templates more than 24 hours after the recipient's last reply. RelayBoss does not
+send WhatsApp through Meta at all (see `meta_template_required`); this only comes from messages sent before that.
 
 ### provider_auth_failed
 
@@ -369,7 +367,7 @@ The provider or the operator reported the message as failed without saying more.
 
 ### template_missing
 
-The template's version for this channel and language was removed after the message was accepted.
+The message has no content to send: it was redacted before it went out, or it was accepted before RelayBoss became content-only.
 
 ### unknown_provider_error
 

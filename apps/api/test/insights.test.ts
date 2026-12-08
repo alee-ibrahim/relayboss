@@ -148,11 +148,9 @@ const messageRow = {
   id: msgId,
   appId: "vms",
   idempotencyKey: "order-42",
-  templateKey: "vms.visitor_arrived",
-  lang: "dv",
+  content: { subject: "Visitor", text: "Aisha is at Gate 1." },
   toPhone: "9607771234",
   toEmail: null,
-  vars: { visitor: "Aisha" },
   requestedChannels: "auto",
   smsFallback: true,
   senders: { sms: "Example" },
@@ -226,17 +224,17 @@ describe("admin read endpoints", () => {
     const res = await createApp(testDeps({ db })).request(`/admin/api/messages/${msgId}`);
     expect(res.status).toBe(200);
     const m = (await res.json()) as Record<string, unknown> & { deliveries: Array<Record<string, unknown>>; events: unknown[] };
-    expect(m).toMatchObject({ idempotency_key: "order-42", api_key: { name: "vms prod" }, vars: { visitor: "Aisha" }, redacted: false });
+    expect(m).toMatchObject({ idempotency_key: "order-42", api_key: { name: "vms prod" }, content: { text: "Aisha is at Gate 1." }, redacted: false });
     expect(m.deliveries[0]).toMatchObject({ display_status: "fallback", superseded_by: smsId });
     expect(m.deliveries[1]).toMatchObject({ fallback_for: waId, delivered_at: "2026-03-01T10:11:00.000Z", content: { text: content.text } });
     expect(m.events).toEqual([expect.objectContaining({ channel: "whatsapp" }), expect.objectContaining({ channel: "sms" })]);
   });
 
-  it("hides vars when content redaction is on", async () => {
+  it("hides the content when content redaction is on", async () => {
     const deps = testDeps();
     const { db } = fakeDb([[{ m: messageRow, key: null, token: null }], []]);
     const res = await createApp({ ...deps, db, config: { ...deps.config, MESSAGE_CONTENT_REDACT: true } }).request(`/admin/api/messages/${msgId}`);
-    expect(await res.json()).toMatchObject({ vars: null, redacted: true, api_key: null });
+    expect(await res.json()).toMatchObject({ content: null, redacted: true, api_key: null });
   });
 
   it("404s an unknown message", async () => {
@@ -282,18 +280,16 @@ describe("admin read endpoints", () => {
     ]);
   });
 
-  it("returns totals, top apps and templates and failures", async () => {
+  it("returns totals, top apps and failures", async () => {
     const { db } = fakeDb([
       [{ total: 9, delivered: 6, partial: 1, failed: 1, inFlight: 1 }],
       [{ app: "vms", total: 9, delivered: 6, partial: 1, failed: 1 }],
-      [{ template: "vms.visitor_arrived", total: 9, delivered: 6, partial: 1, failed: 1 }],
       [{ channel: "whatsapp", reason: "not_on_whatsapp", n: 2 }],
     ]);
     const res = await createApp(testDeps({ db })).request("/admin/api/analytics/breakdown?app=vms");
     expect(await res.json()).toMatchObject({
       totals: { total: 9, in_flight: 1 },
       apps: [{ app: "vms", delivered: 6 }],
-      templates: [{ template: "vms.visitor_arrived" }],
       failures: [{ channel: "whatsapp", reason: "not_on_whatsapp", count: 2 }],
     });
   });

@@ -21,7 +21,7 @@ import { api, unwrap } from "@/lib/api";
 import { localDayIso } from "@/lib/format";
 
 const CHANNELS = ["whatsapp", "sms", "email"] as const;
-const STATUSES = ["queued", "sending", "delivered", "partial", "failed"] as const;
+const STATUSES = ["queued", "sending", "sent", "delivered", "partial", "failed"] as const;
 const DELIVERY_STATUSES = ["queued", "sent", "delivered", "read", "failed", "fallback", "skipped", "cancelled"] as const;
 const PAGE_SIZE = 50;
 
@@ -39,6 +39,20 @@ const FACET_LABEL: Record<FacetKey, string> = {
   status: "Status",
   delivery_status: "Delivery",
 };
+
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const PHONE = /^\+?[\d\s()-]{5,}$/;
+
+/**
+ * One search box for both kinds of search: a message id, email address or phone number is an exact
+ * lookup (q); anything else is a case-insensitive match on the subject or text (search).
+ */
+function searchQuery(value: string): { q?: string; search?: string } {
+  const v = value.trim();
+  if (!v) return {};
+  if (UUID.test(v) || v.includes("@") || PHONE.test(v)) return { q: v };
+  return v.length >= 2 ? { search: v } : {};
+}
 
 /** Every message sent, newest first: filters live in the URL, pages are cursor-based. */
 export function MessagesPage() {
@@ -86,7 +100,7 @@ export function MessagesPage() {
             ...(f.delivery_status ? { delivery_status: f.delivery_status as DeliveryStatus } : {}),
             ...(f.from ? { from: localDayIso(f.from) } : {}),
             ...(f.to ? { to: localDayIso(f.to, 1) } : {}),
-            ...(f.q ? { q: f.q } : {}),
+            ...searchQuery(f.q),
             ...(cursor ? { cursor } : {}),
           },
         }),

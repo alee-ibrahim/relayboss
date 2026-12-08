@@ -1,42 +1,27 @@
 import { OpenAPIHono } from "@hono/zod-openapi";
 import { zValidator } from "@hono/zod-validator";
-import { CHANNELS, LANGS, renderVariant, smsInfo, TemplateError } from "@relayboss/shared";
+import { CHANNELS } from "@relayboss/shared";
 import { and, desc, eq, isNull, lt } from "drizzle-orm";
 import { randomBytes } from "node:crypto";
 import { z } from "zod";
-import { adminAudit, adminTokens, apiKeys, apps, optOuts, templates, templateVariants } from "../db/schema";
+import { adminAudit, adminTokens, apiKeys, apps, optOuts } from "../db/schema";
 import type { Deps } from "../deps";
 import { adminAuth, userOnly, type AdminEnv } from "../lib/auth";
 import { generateAdminToken, generateApiKey } from "../lib/crypto";
 import { ApiError } from "../lib/errors";
 import { zodHook } from "../lib/validate";
 import { ADMIN_SCOPES, API_KEY_SCOPES } from "../lib/scopes";
-import { addOptOut, listAppsWithSenders, listTemplates, removeOptOut, updateTemplate, upsertVariant } from "../services/admin";
+import { addOptOut, listAppsWithSenders, removeOptOut } from "../services/admin";
 import { messageAttachment } from "../services/message-log";
-import { toVariant } from "../services/messages";
 import { addSender, allowedEmailDomains, removeSender, senderView, setDefaultSender } from "../services/senders";
 import { getWhatsappStatus } from "../services/whatsapp-connection";
 import { adminReadRoutes } from "./reads";
 
 const appIdSchema = z.string().regex(/^[a-z0-9][a-z0-9_-]{1,31}$/, "lowercase letters, digits, _ and -");
-const templateKeySchema = z.string().regex(/^[a-z0-9_-]+\.[a-z0-9_.-]+$/, "use <app>.<name>");
-
-export const variantSchema = z.object({
-  channel: z.enum(CHANNELS),
-  lang: z.enum(LANGS),
-  subject: z.string().max(300).nullable().optional(),
-  body: z.string().min(1).max(10_000),
-  html: z.string().max(200_000).nullable().optional(),
-  metaTemplateName: z.string().max(200).nullable().optional(),
-  metaLanguage: z.string().max(20).nullable().optional(),
-  metaParams: z.array(z.string()).nullable().optional(),
-});
-
 const appSchema = z.object({
   name: z.string().min(1).max(100),
   statusWebhookUrl: z.url().nullable().optional(),
   rateLimitPerMinute: z.number().int().min(1).max(100_000).optional(),
-  allowedTemplates: z.array(templateKeySchema).nullable().optional(),
   disabled: z.boolean().optional(),
 });
 
@@ -82,71 +67,6 @@ export function adminRoutes(deps: Deps) {
       },
     )
 
-    .get("/templates", async (c) => c.json({ items: await listTemplates(deps) }))
-
-    .post(
-      "/templates",
-      zValidator("json", z.object({ key: templateKeySchema, description: z.string().max(500).default("") }), zodHook),
-      async (c) => {
-        const { key, description } = c.req.valid("json");
-        const appId = key.split(".")[0]!;
-        const [app] = await db.select().from(apps).where(eq(apps.id, appId));
-        if (!app) throw new ApiError(422, "unknown_app", `create app "${appId}" first`);
-        const [row] = await db.insert(templates).values({ key, appId, description }).onConflictDoNothing().returning();
-        if (!row) throw new ApiError(409, "exists", "template already exists");
-        return c.json({ id: row.id, key: row.key }, 201);
-      },
-    )
-
-    .patch(
-      "/templates/:id",
-      zValidator("param", z.object({ id: z.uuid() }), zodHook),
-      zValidator(
-        "json",
-        z.object({
-          description: z.string().max(500).optional(),
-          emailSender: z.string().max(320).nullable().optional(),
-          smsSender: z.string().max(11).nullable().optional(),
-        }),
-        zodHook,
-      ),
-      async (c) => c.json(await updateTemplate(deps, c.req.valid("param").id, c.req.valid("json"))),
-    )
-
-    .put("/templates/:id/variants", zValidator("param", z.object({ id: z.uuid() }), zodHook), zValidator("json", variantSchema, zodHook), async (c) =>
-      c.json(await upsertVariant(deps, c.req.valid("param").id, c.req.valid("json"))),
-    )
-
-    .delete("/templates/:id/variants/:variantId", async (c) => {
-      await db
-        .delete(templateVariants)
-        .where(and(eq(templateVariants.id, c.req.param("variantId")), eq(templateVariants.templateId, c.req.param("id"))));
-      return c.json({ ok: true });
-    })
-
-    .post(
-      "/templates/:id/preview",
-      zValidator("json", z.object({ lang: z.enum(LANGS), vars: z.record(z.string(), z.string()).default({}) }), zodHook),
-      async (c) => {
-        const { lang, vars } = c.req.valid("json");
-        const vs = await db
-          .select()
-          .from(templateVariants)
-          .where(and(eq(templateVariants.templateId, c.req.param("id")), eq(templateVariants.lang, lang)));
-        return c.json({
-          items: vs.map((v) => {
-            try {
-              const r = renderVariant(toVariant(v), vars);
-              return { ...r, ok: true as const, sms: v.channel === "sms" ? smsInfo(r.text) : null };
-            } catch (err) {
-              if (err instanceof TemplateError) return { channel: v.channel, ok: false as const, missing: err.missing };
-              throw err;
-            }
-          }),
-        });
-      },
-    )
-
     .get("/apps", async (c) => c.json({ items: await listAppsWithSenders(deps) }))
 
     .post("/apps", userOnly, zValidator("json", appSchema.extend({ id: appIdSchema }), zodHook), async (c) => {
@@ -154,7 +74,7 @@ export function adminRoutes(deps: Deps) {
       const webhookSecret = randomBytes(32).toString("base64url");
       const [row] = await db
         .insert(apps)
-        .values({ ...a, statusWebhookUrl: a.statusWebhookUrl ?? null, allowedTemplates: a.allowedTemplates ?? null, webhookSecret })
+        .values({ ...a, statusWebhookUrl: a.statusWebhookUrl ?? null, webhookSecret })
         .onConflictDoNothing()
         .returning();
       if (!row) throw new ApiError(409, "exists", "app already exists");

@@ -21,9 +21,9 @@ const schema = z.object({
   SMS_MAX_SEGMENTS: z.coerce.number().int().positive().default(3),
   DOWNLOAD_LINK_DAYS: z.coerce.number().int().positive().default(7),
   ATTACHMENT_RETENTION_DAYS: z.coerce.number().int().positive().default(30),
-  /** Days the admin message log keeps vars and sent bodies (email HTML, SMS/WhatsApp text); metadata stays. */
+  /** Days the admin message log keeps message content and sent bodies (email HTML, SMS/WhatsApp text); metadata stays. */
   MESSAGE_CONTENT_RETENTION_DAYS: z.coerce.number().int().positive().default(90),
-  /** Never store sent bodies, and hide vars in the admin views (recipients, senders and statuses are still logged). */
+  /** Never store sent bodies, and hide the message content in the admin views (recipients, senders and statuses are still logged). */
   MESSAGE_CONTENT_REDACT: bool.default(false),
   ATTACHMENT_MAX_BYTES: z.coerce.number().int().positive().default(25 * 1024 * 1024),
   /** Comma-separated hostnames attachments may be fetched from by URL. Empty = URL fetch disabled. */
@@ -66,6 +66,26 @@ const schema = z.object({
   EMAIL_REPLY_TO: z.string().optional(),
   /** Comma-separated domains app email senders may use. Empty = only the domain of EMAIL_FROM. */
   EMAIL_ALLOWED_DOMAINS: z.string().default(""),
+  /** Built-in email layout (text and Markdown messages): brand name, logo, accent colour and footer. */
+  /** Empty values count as unset. */
+  EMAIL_BRAND_NAME: z
+    .string()
+    .max(100)
+    .optional()
+    .transform((v) => v?.trim() || undefined),
+  EMAIL_BRAND_LOGO_URL: z
+    .union([z.literal(""), z.url({ protocol: /^https$/, error: "an https:// URL" })])
+    .optional()
+    .transform((v) => v || undefined),
+  EMAIL_BRAND_ACCENT: z
+    .union([z.literal(""), z.string().regex(/^#(?:[0-9a-fA-F]{3}){1,2}$/, "a hex colour such as #2563eb")])
+    .optional()
+    .transform((v) => v || "#2563eb"),
+  EMAIL_BRAND_FOOTER: z
+    .string()
+    .max(500)
+    .optional()
+    .transform((v) => v?.trim() || undefined),
 
   OIDC_ISSUER: z.string().optional(),
   OIDC_CLIENT_ID: z.string().optional(),

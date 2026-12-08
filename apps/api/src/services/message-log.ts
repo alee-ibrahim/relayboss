@@ -56,7 +56,10 @@ export function messageListConditions(deps: Pick<Deps, "config">, q: MessageList
   const conds: SQL[] = [];
   if (q.app) conds.push(eq(messages.appId, q.app));
   if (q.status) conds.push(eq(messages.status, q.status));
-  if (q.template) conds.push(eq(messages.templateKey, q.template));
+  if (q.search) {
+    const like = `%${q.search.replace(/[\\%_]/g, (c) => `\\${c}`)}%`;
+    conds.push(sql`(${messages.content}->>'subject' ilike ${like} or ${messages.content}->>'text' ilike ${like})`);
+  }
   if (q.from) conds.push(gte(messages.createdAt, new Date(q.from)));
   if (q.to) conds.push(lt(messages.createdAt, new Date(q.to)));
   if (q.q) conds.push(searchFilter(deps, q.q));
@@ -79,8 +82,7 @@ export function messageListQuery(db: Db, deps: Pick<Deps, "config">, q: MessageL
       // Full microsecond precision for the cursor (a JS Date keeps only milliseconds).
       cursorAt: sql<string>`to_char(${messages.createdAt} at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"')`,
       appId: messages.appId,
-      templateKey: messages.templateKey,
-      lang: messages.lang,
+      subject: sql<string | null>`coalesce(${messages.content}->>'subject', left(${messages.content}->>'text', 80))`,
       status: messages.status,
       toPhone: messages.toPhone,
       toEmail: messages.toEmail,
@@ -119,8 +121,7 @@ export async function listMessages(deps: Pick<Deps, "db" | "config">, q: Message
       id: m.id,
       created_at: m.createdAt.toISOString(),
       app: m.appId,
-      template: m.templateKey,
-      lang: m.lang,
+      subject: m.subject,
       status: m.status,
       to_phone: m.toPhone,
       to_email: m.toEmail,
@@ -170,8 +171,7 @@ export async function getMessageLogDetail(deps: Pick<Deps, "db" | "config">, id:
   return {
     id: m.id,
     app: m.appId,
-    template: m.templateKey,
-    lang: m.lang,
+    content: redacted ? null : (m.content ?? null),
     status: m.status,
     created_at: m.createdAt.toISOString(),
     updated_at: m.updatedAt.toISOString(),
@@ -180,7 +180,6 @@ export async function getMessageLogDetail(deps: Pick<Deps, "db" | "config">, id:
     requested_channels: m.requestedChannels,
     sms_fallback: m.smsFallback,
     senders: m.senders,
-    vars: redacted ? null : m.vars,
     redacted,
     redacted_at: m.redactedAt?.toISOString() ?? null,
     idempotency_key: m.idempotencyKey,

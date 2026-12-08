@@ -40,7 +40,6 @@ const appRow = {
   statusWebhookUrl: null,
   webhookSecret: "x",
   rateLimitPerMinute: 100,
-  allowedTemplates: null,
   whatsappSender: null,
   disabled: false,
   createdAt: new Date(),
@@ -52,24 +51,22 @@ const waId = "6f1c2b9e-0000-4000-8000-0000000000a1";
 const smsId = "6f1c2b9e-0000-4000-8000-0000000000a2";
 const t0 = new Date("2026-12-07T09:30:00Z");
 
-const body = { to: { phone: "+9607771234" }, template: "vms.visitor_arrived" };
-const parsedBody = { ...body, lang: "en", vars: {}, channels: "auto", attachments: [] } as const;
+const body = { to: { phone: "+9607771234" }, content: { text: "Aisha is at Gate 1." } };
+const parsedBody = { ...body, channels: "auto", attachments: [] } as const;
 
 const message = (over: Partial<MessageRow> = {}): MessageRow => ({
   id: msgId,
   appId: "vms",
   idempotencyKey: "visit-1",
-  requestHash: requestHash({ ...parsedBody, vars: {}, attachments: [], channels: "auto" }),
+  requestHash: requestHash({ ...parsedBody, attachments: [], channels: "auto" }),
   plan: [
     { channel: "whatsapp", decision: "send", reason_code: "on_whatsapp", reason: "The number is on WhatsApp (checked 2026-12-05)." },
     { channel: "sms", decision: "fallback", reason_code: "sms_fallback", reason: "Sent only if WhatsApp fails.", fallback_after_minutes: 10 },
     { channel: "email", decision: "skip", reason_code: "no_address", reason: "No email address given." },
   ],
-  templateKey: "vms.visitor_arrived",
-  lang: "en",
+  content: { text: "Aisha is at Gate 1." },
   toPhone: "9607771234",
   toEmail: null,
-  vars: {},
   requestedChannels: "auto",
   smsFallback: true,
   senders: { sms: "Example" },
@@ -108,16 +105,16 @@ const viewConfig = { ...testDeps().config, MSGOWL_SENDER_ID: "Default", WHATSAPP
 
 describe("problem details", () => {
   it("serializes an ApiError as RFC 9457 with code, hint and request id", () => {
-    const p = new ApiError(422, "missing_variables", "The sms template needs: gate.", { missing: ["gate"] }).toProblem("req_1");
+    const p = new ApiError(422, "invalid_content", "Email needs a subject.", { errors: [] }).toProblem("req_1");
     expect(p).toEqual({
-      type: `${ERROR_DOCS_URL}#missing_variables`,
-      title: "Template variables missing",
+      type: `${ERROR_DOCS_URL}#invalid_content`,
+      title: "Content cannot be sent",
       status: 422,
-      code: "missing_variables",
-      detail: "The sms template needs: gate.",
-      hint: API_ERRORS.missing_variables.hint,
+      code: "invalid_content",
+      detail: "Email needs a subject.",
+      hint: API_ERRORS.invalid_content.hint,
       request_id: "req_1",
-      missing: ["gate"],
+      errors: [],
     });
   });
 
@@ -187,14 +184,14 @@ describe("HTTP responses", () => {
     const res = await app.request("/v1/messages", {
       method: "POST",
       headers: { authorization: "Bearer rb_vms_x", "content-type": "application/json" },
-      body: JSON.stringify({ to: {}, template: "Bad Key", channels: ["fax"] }),
+      body: JSON.stringify({ to: {}, content: { text: "" }, channels: ["fax"] }),
     });
     expect(res.status).toBe(400);
     expect(res.headers.get("ratelimit-limit")).toBe("100");
     expect(res.headers.get("ratelimit-remaining")).toBe("99");
     const p = (await res.json()) as { code: string; errors: Array<{ field: string }> };
     expect(p.code).toBe("validation_failed");
-    expect(p.errors.map((e) => e.field)).toEqual(expect.arrayContaining(["body.to", "body.template", "body.channels"]));
+    expect(p.errors.map((e) => e.field)).toEqual(expect.arrayContaining(["body.to", "body.content.text", "body.channels"]));
   });
 
   it("refuses malformed JSON and non-JSON bodies", async () => {
@@ -214,7 +211,7 @@ describe("HTTP responses", () => {
 
   it("refuses bodies over 1 MiB", async () => {
     const app = createApp(testDeps({ db: fakeDb([[authRow]]) }));
-    const payload = JSON.stringify({ ...body, vars: { big: "x".repeat(1024 * 1024) } });
+    const payload = JSON.stringify({ ...body, content: { text: "x".repeat(1024 * 1024) } });
     const res = await app.request("/v1/messages", {
       method: "POST",
       headers: { authorization: "Bearer rb_vms_x", "content-type": "application/json", "content-length": String(payload.length) },
@@ -268,7 +265,7 @@ describe("idempotency", () => {
   });
 
   it("refuses the same key with a different body (409)", async () => {
-    const res = await post(fakeDb([[authRow], [message()]]), { ...body, vars: { visitor: "Someone else" } });
+    const res = await post(fakeDb([[authRow], [message()]]), { ...body, content: { text: "Someone else is at Gate 1." } });
     expect(res.status).toBe(409);
     expect(await res.json()).toMatchObject({ code: "idempotency_conflict", message_id: msgId });
   });

@@ -197,16 +197,6 @@ export function topAppsQuery(db: Db, r: Range) {
     .limit(TOP_LIMIT);
 }
 
-export function topTemplatesQuery(db: Db, r: Range) {
-  return db
-    .select({ template: messages.templateKey, ...messageCounts })
-    .from(messages)
-    .where(inRange(r))
-    .groupBy(messages.templateKey)
-    .orderBy(sql`count(*) desc`)
-    .limit(TOP_LIMIT);
-}
-
 export function failuresQuery(db: Db, r: Range) {
   // Skip reasons and normalized error codes are short codes; older rows only have free-text errors, so group on
   // their first 120 characters.
@@ -233,10 +223,9 @@ const counts = (row: { total: unknown; delivered: unknown; partial: unknown; fai
 
 export async function getBreakdown(deps: Pick<Deps, "db">, q: AnalyticsInput, now = new Date()): Promise<Breakdown> {
   const r = resolveRange(q, now);
-  const [totals, appRows, templateRows, failureRows] = await Promise.all([
+  const [totals, appRows, failureRows] = await Promise.all([
     totalsQuery(deps.db, r),
     topAppsQuery(deps.db, r),
-    topTemplatesQuery(deps.db, r),
     failuresQuery(deps.db, r),
   ]);
   return {
@@ -244,7 +233,6 @@ export async function getBreakdown(deps: Pick<Deps, "db">, q: AnalyticsInput, no
     to: r.to.toISOString(),
     totals: { ...counts(totals[0]), in_flight: num(totals[0]?.inFlight) },
     apps: appRows.map((a) => ({ app: a.app, ...counts(a) })),
-    templates: templateRows.map((t) => ({ template: t.template, ...counts(t) })),
     failures: failureRows.map((f) => ({ channel: f.channel, reason: f.reason, count: num(f.n) })),
   };
 }

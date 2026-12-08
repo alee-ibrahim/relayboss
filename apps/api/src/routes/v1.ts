@@ -1,6 +1,6 @@
 import { createRoute, OpenAPIHono, z } from "@hono/zod-openapi";
 import { DELIVERY_ERROR_CODES } from "@relayboss/providers";
-import { CHANNELS, LANGS, PUBLIC_STATUSES } from "@relayboss/shared";
+import { CHANNELS, PUBLIC_STATUSES } from "@relayboss/shared";
 import type { MiddlewareHandler } from "hono";
 import { bodyLimit } from "hono/body-limit";
 import type { Deps } from "../deps";
@@ -15,6 +15,39 @@ import { createMessage, getMessage, viewMessage, WEBHOOK_EVENTS } from "../servi
 /** JSON bodies of /v1 requests are small; files go through POST /v1/attachments. */
 export const JSON_BODY_LIMIT = 1024 * 1024;
 
+const ContentBody = z
+  .object({
+    subject: z.string().min(1).max(300).optional().openapi({ description: "Email subject. Required when the message goes out by email." }),
+    text: z
+      .string()
+      .trim()
+      .min(1)
+      .max(10_000)
+      .openapi({ description: "Plain text: the fallback for every channel, and always the plain-text part of an email" }),
+    html: z
+      .string()
+      .max(200_000)
+      .optional()
+      .openapi({ description: "Email HTML, relayed as given after sanitizing (scripts, event handlers, forms and javascript: links are removed)" }),
+    markdown: z
+      .string()
+      .max(50_000)
+      .optional()
+      .openapi({ description: "Email body as Markdown, rendered in the built-in layout (ignored when html is given)" }),
+    sms: z.string().min(1).max(2_000).optional().openapi({ description: "SMS text (default: text). Counted against SMS_MAX_SEGMENTS." }),
+    whatsapp: z
+      .string()
+      .min(1)
+      .max(4_096)
+      .optional()
+      .openapi({ description: "WhatsApp text (default: text). WhatsApp formatting (*bold*, _italic_) passes through." }),
+  })
+  .openapi("MessageContent", {
+    description:
+      "What to send. `text` is the fallback for every channel. Email: `html` is sent as given (sanitized); otherwise `markdown` " +
+      "or `text` is rendered in RelayBoss's React Email layout (right to left with Thaana fonts for Dhivehi).",
+  });
+
 const SendMessageBody = z
   .object({
     to: z
@@ -23,15 +56,7 @@ const SendMessageBody = z
         email: z.email().optional().openapi({ example: "someone@example.com" }),
       })
       .refine((t) => t.phone || t.email, { message: "Give to.phone, to.email or both." }),
-    template: z
-      .string()
-      .regex(/^[a-z0-9_-]+\.[a-z0-9_.-]+$/, { message: 'Must look like "<app>.<name>" in lower case, e.g. "vms.visitor_arrived".' })
-      .openapi({ example: "vms.visitor_arrived", description: "Namespaced template key: <app>.<name>" }),
-    lang: z.enum(LANGS).default("en"),
-    vars: z
-      .record(z.string(), z.union([z.string(), z.number(), z.boolean(), z.null()]))
-      .default({})
-      .openapi({ example: { visitor: "Aisha", gate: "Gate 1" } }),
+    content: ContentBody,
     channels: z
       .union([z.literal("auto"), z.array(z.enum(CHANNELS)).min(1).max(3)], {
         error: 'Must be "auto" or a list of channels from: "whatsapp", "sms", "email".',
@@ -59,7 +84,7 @@ const PlanEntrySchema = z
     reason_code: z.string().openapi({
       description:
         "requested, on_whatsapp, whatsapp_unchecked, sms_fallback, sms_instead_of_whatsapp, email_given, no_address, " +
-        "no_template_variant, opted_out, not_on_whatsapp, channel_not_allowed, provider_not_configured, whatsapp_disconnected",
+        "no_content, meta_template_required, opted_out, not_on_whatsapp, channel_not_allowed, provider_not_configured, whatsapp_disconnected",
     }),
     reason: z.string(),
     sender: z.string().nullable().optional().openapi({ description: "Sender used when the channel sends" }),
@@ -119,8 +144,7 @@ const EXAMPLE_MESSAGE = {
   id: "6f1c2b9e-3a7d-4c1e-9b0a-5d2e8f4a1c3b",
   object: "message",
   app: "vms",
-  template: "vms.visitor_arrived",
-  lang: "dv",
+  subject: "Visitor at Gate 1",
   status: "queued",
   to: { phone: "9607771234", email: "host@example.com" },
   plan: [
@@ -230,8 +254,7 @@ const MessageSchema = z
     id: z.string(),
     object: z.literal("message"),
     app: z.string(),
-    template: z.string(),
-    lang: z.enum(LANGS),
+    subject: z.string().nullable().openapi({ description: "The email subject, when one was given (null once redacted)" }),
     status: z.enum(PUBLIC_STATUSES).openapi({
       description: "Overall: the furthest any live channel got (read > delivered > sent > sending > queued); failed when all failed",
     }),
@@ -325,7 +348,39 @@ const sendRoute = createRoute({
         .optional()
         .openapi({ description: "Repeat a request safely: the same key and body return the original message" }),
     }),
-    body: { required: true, content: { "application/json": { schema: SendMessageBody } } },
+    body: {
+      required: true,
+      content: {
+        "application/json": {
+          schema: SendMessageBody,
+          examples: {
+            text: {
+              summary: "Text everywhere (email in the built-in layout)",
+              value: {
+                to: { phone: "+960 7771234", email: "host@example.com" },
+                content: { subject: "Visitor at Gate 1", text: "Aisha is waiting for you at Gate 1." },
+              },
+            },
+            dhivehi: {
+              summary: "Dhivehi (email right to left, larger Thaana font)",
+              value: { to: { phone: "+960 7771234" }, content: { text: "ފޮނުވިއްޖެ" } },
+            },
+            html: {
+              summary: "Per-channel text and the app's own HTML",
+              value: {
+                to: { phone: "+960 7771234", email: "someone@example.com" },
+                content: {
+                  subject: "Your order has shipped",
+                  text: "Your order 4711 has shipped. Track it at https://shop.example.com/t/4711",
+                  html: "<p>Your order <b>4711</b> has shipped.</p><p><a href=\"https://shop.example.com/t/4711\">Track it</a></p>",
+                  sms: "Order 4711 shipped: https://shop.example.com/t/4711",
+                },
+              },
+            },
+          },
+        },
+      },
+    },
   },
   responses: {
     202: {
@@ -340,24 +395,22 @@ const sendRoute = createRoute({
     400: problemResponse("The request is malformed or fails validation", [
       [
         "validation_failed",
-        "2 fields are invalid: body.to, body.template.",
+        "2 fields are invalid: body.to, body.content.text.",
         {
           errors: [
             { field: "body.to", code: "custom", message: "Give to.phone, to.email or both." },
-            { field: "body.template", code: "invalid_format", message: 'Must look like "<app>.<name>" in lower case, e.g. "vms.visitor_arrived".' },
+            { field: "body.content.text", code: "required", message: "Required." },
           ],
         },
       ],
       ["malformed_json", "The request body is not valid JSON."],
     ]),
     ...commonErrors,
-    403: problemResponse("The key lacks a scope or channel, or the template or sender is not allowed for this app", [
+    403: problemResponse("The key lacks a scope or channel, or the sender is not allowed for this app", [
       ["insufficient_scope", 'This key or token lacks the "messages:send" scope.', { required_scope: "messages:send" }],
-      ["template_not_allowed", 'App "vms" may not use template "hr.payslip".'],
       ["channel_not_allowed", "This API key may not send on whatsapp.", { channels: ["whatsapp"] }],
       ["sender_not_allowed", 'email sender "ceo@example.com" is not one of app "vms"\'s senders.'],
     ]),
-    404: problemResponse("Unknown template", [["unknown_template", 'Template "vms.visitor_arived" does not exist.']]),
     409: problemResponse("Idempotency-Key reused with a different body", [
       [
         "idempotency_conflict",
@@ -369,14 +422,14 @@ const sendRoute = createRoute({
     415: problemResponse("Not JSON", [["unsupported_media_type", 'Send the body as JSON with "Content-Type: application/json".']]),
     422: problemResponse("Valid JSON, but the message cannot be sent as asked", [
       [
-        "missing_variables",
-        "The sms template needs: gate.",
-        { missing: ["gate"], errors: [{ field: "body.vars.gate", code: "required", message: "Required by the template." }] },
-      ],
-      [
         "sms_too_long",
         "The SMS needs 4 parts; the limit is 3.",
         { sms: { encoding: "ucs2", units: 260, segments: 4, remaining: 8, max_segments: 3 } },
+      ],
+      [
+        "invalid_content",
+        "Email needs a subject: give content.subject, or leave to.email out.",
+        { errors: [{ field: "body.content.subject", code: "required", message: "Required to send email." }] },
       ],
       ["invalid_phone", '"12" is not a valid phone number.'],
       ["no_recipient", "Give to.phone, to.email or both."],
@@ -589,7 +642,8 @@ export function v1Routes(deps: Deps) {
   app.openAPIRegistry.registerComponent("securitySchemes", "bearer", {
     type: "http",
     scheme: "bearer",
-    description: "App API key (rb_<app>_...). Scopes: messages:send, messages:read, attachments:write.",
+    description:
+      "App API key (rb_<app>_...). Scopes: messages:send, messages:read, attachments:write.",
   });
   app.openAPIRegistry.register("WebhookEvent", WebhookEventSchema);
 

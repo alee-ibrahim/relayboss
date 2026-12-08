@@ -26,11 +26,11 @@
 ## Why RelayBoss?
 
 Every internal app ends up needing "send this person a message". Without a shared service, each one grows its own
-WhatsApp bridge, SMS client, email setup, retry logic and templates — and nobody can say what was sent to whom.
+WhatsApp bridge, SMS client, email setup and retry logic — and nobody can say what was sent to whom.
 
 RelayBoss is that shared service. Your apps call **one HTTP API**; RelayBoss picks the channel — WhatsApp, SMS or
-email — renders the right template in Dhivehi or English, sends it, falls back to SMS when WhatsApp does not
-deliver, and keeps an audit log of everything. It runs as a single container next to Postgres and any
+email — relays the content your app sends (in a branded email layout when you send plain text or Markdown), falls
+back to SMS when WhatsApp does not deliver, and keeps an audit log of everything. It runs as a single container next to Postgres and any
 S3-compatible store.
 
 > **Status:** early MVP. See the [roadmap](ROADMAP.md) for what is next.
@@ -42,7 +42,7 @@ S3-compatible store.
 <td width="50%" valign="top">
 
 **Smart routing** — `channels: "auto"` sends WhatsApp first and falls back to SMS if it is not delivered in
-time; email goes out alongside when the template has an email variant. Or force specific channels.
+time; email goes out alongside when the message has a subject. Or force specific channels.
 
 </td>
 <td width="50%" valign="top">
@@ -57,8 +57,9 @@ Switching is configuration only.
 <tr>
 <td valign="top">
 
-**Templates** — one template per message type, namespaced per app (`vms.visitor_arrived`), with WhatsApp / SMS /
-email variants in Dhivehi (Thaana, right-to-left) and English.
+**Your content, every channel** — send `text` once, override it per channel (`sms`, `whatsapp`), and send email as
+your own `html` or as `text`/Markdown in a [React Email](https://react.email) layout with your brand. Dhivehi is
+detected and set right-to-left with Thaana fonts.
 
 </td>
 <td valign="top">
@@ -85,14 +86,14 @@ number, and API keys limited by scope and channel.
 <tr>
 <td valign="top">
 
-**Admin UI** — React + [shadcn/ui](https://ui.shadcn.com) behind any OIDC provider: message log, templates with
-live preview, apps and keys, opt-outs, WhatsApp status, admin tokens and audit log.
+**Admin UI** — React + [shadcn/ui](https://ui.shadcn.com) behind any OIDC provider: message log with the
+content as sent, apps and keys, opt-outs, WhatsApp status, admin tokens and audit log.
 
 </td>
 <td valign="top">
 
 **Built for AI agents** — scoped, expiring admin tokens and a [Model Context Protocol](https://modelcontextprotocol.io)
-endpoint, so agents can search the log, edit templates and send tests.
+endpoint, so agents can search the log, read analytics and send tests.
 
 </td>
 </tr>
@@ -125,7 +126,7 @@ flowchart LR
     WA --> D{Delivered within<br/>SMS_FALLBACK_MINUTES?}
     D -- yes --> OK([delivered / read])
     D -- "no, or provider failure" --> SMS
-    A --> E{Email address and<br/>email variant?}
+    A --> E{Email address and<br/>subject?}
     E -- yes --> EM[Send email too]
 ```
 
@@ -134,7 +135,7 @@ flowchart LR
 | Phone known to be on WhatsApp, or not yet checked | WhatsApp. If it is not **delivered** within `SMS_FALLBACK_MINUTES` (default 10), or the provider reports a failure, the same message goes out by SMS. |
 | Phone known **not** to be on WhatsApp | SMS straight away. |
 | WhatsApp instance disconnected (Evolution) | SMS straight away while it is down (WhatsApp is still queued if SMS cannot be used). |
-| Email address given and the template has an email variant | Email as well. |
+| Email address given (the content needs a `subject`) | Email as well. |
 | Recipient on the opt-out list | Nothing on that channel (recorded as `skipped: opted_out`). |
 
 - WhatsApp lookups (Evolution) are cached for `WHATSAPP_LOOKUP_TTL_DAYS` (default 30). The Meta Cloud API has no
@@ -143,10 +144,14 @@ flowchart LR
   such as "The number is on WhatsApp (checked 2026-12-05)." or "No email address given."). Channels the API key
   may not use, or with no provider configured, are routed around.
 - Apps can force channels, e.g. `"channels": ["sms"]` or `["whatsapp", "email"]`. A forced channel that cannot be
-  used (no address, no template variant, opted out) is recorded as `skipped` with the reason. Forced channels have
+  used (no address, opted out, no provider) is recorded as `skipped` with the reason. Forced channels have
   no fallback.
 - SMS length is checked before queueing: GSM-7 fits 160 characters per SMS (153 per part when split); anything else,
   including all Thaana, is UCS-2 with 70 (67). Messages over `SMS_MAX_SEGMENTS` are rejected with `422 sms_too_long`.
+- WhatsApp through the **Meta Cloud API** only takes business-initiated messages as Meta-approved templates. RelayBoss
+  relays your own content and does not track the 24-hour reply window, so with `WHATSAPP_PROVIDER=meta` WhatsApp is
+  skipped (`whatsapp skipped: Meta requires an approved template`) and the phone gets SMS. Evolution sends the content
+  as is.
 
 ## Architecture
 
@@ -248,9 +253,11 @@ curl -X POST http://localhost:8080/v1/messages \
   -H "Content-Type: application/json" \
   -d '{
     "to": { "phone": "+960 7xx xxxx", "email": "host@example.com" },
-    "template": "vms.visitor_arrived",
-    "lang": "dv",
-    "vars": { "visitor": "Aisha", "gate": "Gate 1" },
+    "content": {
+      "subject": "Visitor at Gate 1",
+      "text": "Aisha is waiting for you at Gate 1.",
+      "sms": "Aisha is at Gate 1."
+    },
     "channels": "auto",
     "attachments": []
   }'
@@ -265,8 +272,7 @@ message with `Idempotent-Replayed: true`; the same key with a different body is 
   "id": "6f1c…",
   "object": "message",
   "app": "vms",
-  "template": "vms.visitor_arrived",
-  "lang": "dv",
+  "subject": "Visitor at Gate 1",
   "status": "queued",
   "to": { "phone": "9607771234", "email": "host@example.com" },
   "plan": [
@@ -284,6 +290,34 @@ message with `Idempotent-Replayed: true`; the same key with a different body is 
   ],
   "links": { "self": "https://relay.example.com/v1/messages/6f1c…" }
 }
+```
+
+**Content.** `content.text` is required and is the fallback everywhere:
+
+| Field | Used for |
+| --- | --- |
+| `text` | WhatsApp and SMS unless overridden; the email body (in the layout) when there is no `html`/`markdown`; always the email's plain-text part. |
+| `sms`, `whatsapp` | That channel's own text. WhatsApp formatting (`*bold*`, `_italic_`) passes through. |
+| `subject` | Email subject. Required when the message goes out by email (`422 invalid_content` otherwise). |
+| `html` | Your own email HTML, relayed as is after sanitizing (scripts, event handlers, forms, `javascript:` links removed; 200 KB max). |
+| `markdown` | Email body as Markdown, rendered in the built-in layout. |
+
+The built-in layout is a [React Email](https://react.email) layout with your brand (`EMAIL_BRAND_NAME`,
+`EMAIL_BRAND_LOGO_URL`, `EMAIL_BRAND_ACCENT`, `EMAIL_BRAND_FOOTER`). Dhivehi content (mostly Thaana) is set right to
+left with Thaana fonts about 1.3× the English size. To build your own HTML with the same components, use
+[`packages/email`](packages/email/src/index.ts) (`@relayboss/email`: `EmailLayout`, `TextBody`, `renderEmail`, and
+every React Email component) and send the result as `content.html`:
+
+```tsx
+import { EmailLayout, Heading, Text, render } from "@relayboss/email";
+
+const html = await render(
+  <EmailLayout brand={{ name: "Example Shop", accentColor: "#0f766e" }}>
+    <Heading>Your order has shipped</Heading>
+    <Text>Order 4711 is on its way.</Text>
+  </EmailLayout>,
+);
+await rb.sendMessage({ to: { email: "someone@example.com" }, content: { subject: "Shipped", text: "Order 4711 is on its way.", html } });
 ```
 
 **Check status** — the same shape, with per-channel `status`, `error`, `timestamps` and `timeline`:
@@ -328,7 +362,7 @@ import { RelayBoss, RelayBossError } from "@relayboss/client";
 const rb = new RelayBoss({ baseUrl: "https://relay.example.com", apiKey: process.env.RELAYBOSS_KEY! });
 try {
   const { message, replayed } = await rb.sendMessage(
-    { to: { phone: "+960 7xx xxxx" }, template: "vms.visitor_arrived", lang: "dv", vars: { visitor: "Aisha" } },
+    { to: { phone: "+960 7xx xxxx" }, content: { text: "Aisha is waiting for you at Gate 1." } },
     { idempotencyKey: "visit-4711-arrived" },
   );
   console.log(message.status, message.plan.map((p) => `${p.channel}: ${p.decision} (${p.reason})`));
@@ -361,11 +395,11 @@ Each app has its own senders, managed on the **Apps & keys** page:
 One sender per channel is the default. A message can pick another of its app's senders:
 
 ```json
-{ "template": "hr.payslip", "to": { "email": "staff@example.com" }, "from": { "email": "hr@example.com", "sms": "ExampleHR" } }
+{ "to": { "email": "staff@example.com" }, "content": { "subject": "Payslip", "text": "Your payslip is ready." }, "from": { "email": "hr@example.com" } }
 ```
 
-A `from` that is not on the app's list is refused with `403 sender_not_allowed`. Templates can pin a sender (used
-when the sending app has it). Order: request `from`, template pin, app default, then the global `EMAIL_FROM` /
+A `from` that is not on the app's list is refused with `403 sender_not_allowed`. Order: request `from`, app
+default, then the global `EMAIL_FROM` /
 `MSGOWL_SENDER_ID` / WhatsApp settings.
 
 </details>
@@ -434,6 +468,11 @@ All settings are environment variables; [`.env.example`](.env.example) is a comp
 | `OIDC_ADMIN_CLAIM`, `OIDC_ADMIN_VALUE` | `groups`, empty | Claim and value an admin must have. Empty value = any signed-in user. |
 | `ADMIN_AUTH_DISABLED` | `false` | Local development only. |
 | `ADMIN_TOKEN_MAX_DAYS` | `90` | Longest lifetime of an admin token. |
+| **Email layout** | | |
+| `EMAIL_BRAND_NAME` | empty | Shown at the top of text/Markdown emails (and the logo's alt text). |
+| `EMAIL_BRAND_LOGO_URL` | empty | HTTPS logo shown instead of the name (max 160 × 48 px). |
+| `EMAIL_BRAND_ACCENT` | `#2563eb` | Accent colour (links, header rule), `#rgb` or `#rrggbb`. |
+| `EMAIL_BRAND_FOOTER` | empty | Small print at the bottom. |
 | **Error tracking** (optional) | | |
 | `SENTRY_DSN` | empty | Any Sentry-compatible server (Sentry, GlitchTip). Empty = off. |
 | `SENTRY_ENVIRONMENT`, `SENTRY_TRACES_SAMPLE_RATE` | `production`, `0` | Environment name and trace sampling. |
@@ -461,8 +500,8 @@ tokens and keys are redacted.
   notice when it is back; meanwhile auto routing sends SMS instead of WhatsApp
   (`reason_code: whatsapp_disconnected`). The Meta Cloud API has no equivalent session state, so this is Evolution only.
 - **Meta Cloud API:** subscribe the app's webhook to `messages` at `https://<public host>/webhooks/meta`;
-  `META_APP_SECRET` verifies `X-Hub-Signature-256`. Business-initiated messages need an approved template: set
-  the Meta template name, language and parameter order on the WhatsApp variant.
+  `META_APP_SECRET` verifies `X-Hub-Signature-256`. Business-initiated messages need a Meta-approved template,
+  and RelayBoss relays your own content, so messages go by SMS instead (see [How routing works](#how-routing-works)).
 - **MsgOwl:** no delivery webhook, so RelayBoss polls each message. Sends are throttled under MsgOwl's 50
   requests/minute limit, and a `429` is retried after its `Retry-After`.
 - **Cloudflare Email Service:** REST API with an `Email Sending` API token, on a domain set up for Email Sending.
@@ -480,7 +519,6 @@ Authentik, ...):
 | Page | What you can do |
 | --- | --- |
 | Message log | Search messages and follow each delivery, its provider id, fallback and errors. |
-| Templates | Edit WhatsApp / SMS / email variants per language and preview them. |
 | Apps & keys | Apps, their senders, status webhooks and scoped API keys. |
 | Opt-outs | Phone numbers and email addresses that must not be contacted. |
 | Agents & audit | Admin tokens for AI agents and scripts, and the audit log of every admin change. |
@@ -493,14 +531,14 @@ are stored hashed, expire (at most `ADMIN_TOKEN_MAX_DAYS`) and can be revoked.
 
 | Scope | Allows |
 | --- | --- |
-| `admin:read` | message log and delivery status, templates, apps and senders, opt-outs, audit log, WhatsApp connection status |
-| `admin:write` | edit templates and senders, add/remove opt-outs, send test messages |
+| `admin:read` | message log and delivery status, apps and senders, opt-outs, audit log, WhatsApp connection status |
+| `admin:write` | edit senders, add/remove opt-outs, send test messages |
 
 Tokens can never create API keys, apps or other admin tokens. Every token request goes to the audit log.
 
 `POST /mcp` is a stateless [Model Context Protocol](https://modelcontextprotocol.io) endpoint (Streamable HTTP)
-authenticated with an admin token. Tools: `search_messages`, `get_message`, `list_templates`, `get_template`,
-`update_template`, `list_apps`, `whatsapp_status`, `add_opt_out`, `remove_opt_out`, `send_test_message` — a token only sees the
+authenticated with an admin token. Tools: `search_messages`, `get_message`, `analytics_summary`,
+`list_apps`, `whatsapp_status`, `add_opt_out`, `remove_opt_out`, `send_test_message` — a token only sees the
 tools its scopes allow.
 
 ```json
@@ -512,10 +550,10 @@ tools its scopes allow.
 
 RelayBoss was built for a Dhivehi-speaking audience, so Thaana is a first-class language, not an afterthought:
 
-- every template variant exists in Dhivehi (`dv`) and English (`en`), chosen per message with `lang`;
-- Dhivehi emails are rendered right-to-left with a larger (about 1.3×) font for readability;
+- Dhivehi content is detected (mostly Thaana letters) and emails in the built-in layout are rendered right-to-left
+  with Thaana fonts about 1.3× the English size;
 - SMS length accounting knows Thaana is UCS-2 (70 characters per SMS);
-- the admin template editor and preview render Dhivehi right-to-left.
+- the admin message view renders Dhivehi right-to-left.
 
 Phone numbers default to the Maldives (`DEFAULT_COUNTRY_CODE=960`, 7-digit local numbers); change both for
 other countries.
@@ -524,7 +562,7 @@ other countries.
 
 | Credential | Prefix | Used for | Limits |
 | --- | --- | --- | --- |
-| App API key | `rb_<app>_…` | `/v1/*` | Scopes `messages:send`, `messages:read`, `attachments:write`; optional channel list; per-app senders and templates. Missing scope → `403 insufficient_scope`, channel → `403 channel_not_allowed`. |
+| App API key | `rb_<app>_…` | `/v1/*` | Scopes `messages:send`, `messages:read`, `attachments:write`; optional channel list; per-app senders. Missing scope → `403 insufficient_scope`, channel → `403 channel_not_allowed`. |
 | Admin session | OIDC token | Admin UI, `/admin/api/*` | Must carry `OIDC_ADMIN_CLAIM` = `OIDC_ADMIN_VALUE`. |
 | Admin token | `rba_…` | `/admin/api/*`, `/mcp` | `admin:read` / `admin:write`, expiring, revocable, audited; cannot mint credentials. |
 
@@ -560,7 +598,9 @@ pnpm monorepo:
 apps/api            Hono + zod-openapi API, pg-boss workers, Drizzle schema + migrations, MCP endpoint
 apps/admin          React + Vite + shadcn/ui admin UI (hono/client typed RPC)
 packages/providers  WhatsApp / SMS / email provider adapters
-packages/shared     Routing, templates, SMS length, phone numbers
+packages/shared     Routing, message content, SMS length, phone numbers
+packages/email      React Email layout for text/Markdown email (apps can use it to build their own HTML)
+packages/client     Typed API client and webhook verification
 ```
 
 `pnpm lint`, `pnpm typecheck`, `pnpm test`, `pnpm build`. After changing `apps/api/src/db/schema.ts`, run
@@ -568,7 +608,7 @@ packages/shared     Routing, templates, SMS length, phone numbers
 
 ## Roadmap
 
-Planned work — Meta template media, email bounce events, scheduled and bulk sends, quiet hours, metrics, a Helm
+Planned work — email bounce events, scheduled and bulk sends, quiet hours, metrics, a Helm
 chart and more — is tracked in [ROADMAP.md](ROADMAP.md).
 
 ## Contributing

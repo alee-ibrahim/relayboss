@@ -1,15 +1,14 @@
 import { createMcpHandler, McpServer, type CallToolResult } from "@modelcontextprotocol/server";
-import { CHANNELS, LANGS, MESSAGE_STATUSES } from "@relayboss/shared";
+import { CHANNELS, MESSAGE_STATUSES } from "@relayboss/shared";
 import { eq } from "drizzle-orm";
 import { z } from "zod";
-import { variantSchema } from "../admin/routes";
 import { DISPLAY_STATUSES } from "../admin/schemas";
 import { apps } from "../db/schema";
 import type { Deps } from "../deps";
 import { audit, bearer, isAdminToken, verifyAdminToken, type AdminPrincipal } from "../lib/auth";
 import { ApiError, problemResponse } from "../lib/errors";
 import { hasScope, type AdminScope } from "../lib/scopes";
-import { addOptOut, findTemplate, listAppsWithSenders, listTemplates, removeOptOut, updateTemplate, upsertVariant } from "../services/admin";
+import { addOptOut, listAppsWithSenders, removeOptOut } from "../services/admin";
 import { getAnalyticsSummary } from "../services/analytics";
 import { getMessageLogDetail, listMessages } from "../services/message-log";
 import { createMessage } from "../services/messages";
@@ -32,8 +31,6 @@ function tool<S extends z.ZodObject>(def: Omit<McpTool, "run" | "inputSchema"> &
   return { ...def, run: (args, who) => def.run(def.inputSchema.parse(args), who) };
 }
 
-const templateRef = z.string().min(1).max(200).describe("Template id (uuid) or key, e.g. vms.visitor_arrived");
-
 /** Every MCP tool. Each needs one admin scope; tools the token lacks are not offered. */
 export function mcpTools(deps: Deps): McpTool[] {
   return [
@@ -41,7 +38,7 @@ export function mcpTools(deps: Deps): McpTool[] {
       name: "search_messages",
       title: "Search messages",
       description:
-        "Search the message log (newest first) by app, channel, status, template and date range, or find one recipient, " +
+        "Search the message log (newest first) by app, channel, status, subject/text and date range, or find one recipient, " +
         "message id or idempotency key. Each item has per-channel delivery badges. Page with next_cursor.",
       scope: "admin:read",
       readOnly: true,
@@ -50,7 +47,7 @@ export function mcpTools(deps: Deps): McpTool[] {
         channel: z.enum(CHANNELS).optional().describe("Only messages with a delivery on this channel"),
         status: z.enum(MESSAGE_STATUSES).optional().describe("Message status"),
         delivery_status: z.enum(DISPLAY_STATUSES).optional().describe("Only messages with a delivery in this state, e.g. failed or fallback"),
-        template: z.string().max(200).optional().describe("Exact template key"),
+        search: z.string().trim().min(2).max(200).optional().describe("Words in the subject or text (case-insensitive)"),
         from: z.iso.datetime({ offset: true }).optional().describe("Created at or after (ISO 8601)"),
         to: z.iso.datetime({ offset: true }).optional().describe("Created before (ISO 8601)"),
         q: z.string().trim().max(200).optional().describe("Exact message id, phone number, email address or idempotency key"),
@@ -64,7 +61,7 @@ export function mcpTools(deps: Deps): McpTool[] {
       title: "Get message",
       description:
         "One message: per-channel deliveries with the content as sent (email subject/HTML, SMS and WhatsApp text), " +
-        "status history (events), raw provider responses, vars, senders, attachments and the API key used.",
+        "status history (events), raw provider responses, the content the app sent, senders, attachments and the API key used.",
       scope: "admin:read",
       readOnly: true,
       inputSchema: z.object({ id: z.uuid() }),
@@ -79,7 +76,7 @@ export function mcpTools(deps: Deps): McpTool[] {
       title: "Analytics summary",
       description:
         "Totals, deliveries over time by channel, delivery/failure rates and median time to deliver per channel, " +
-        "WhatsApp-to-SMS fallback rate, top apps and templates, and failures by reason, for a date range (default: last 30 days).",
+        "WhatsApp-to-SMS fallback rate, top apps, and failures by reason, for a date range (default: last 30 days).",
       scope: "admin:read",
       readOnly: true,
       inputSchema: z.object({
@@ -89,53 +86,6 @@ export function mcpTools(deps: Deps): McpTool[] {
         tz: z.string().max(64).optional().describe("IANA time zone for the time buckets. Default UTC"),
       }),
       run: async (args) => getAnalyticsSummary(deps, args),
-    }),
-    tool({
-      name: "list_templates",
-      title: "List templates",
-      description: "Templates with their WhatsApp/SMS/email variants per language, variables and pinned senders.",
-      scope: "admin:read",
-      readOnly: true,
-      inputSchema: z.object({ app: z.string().max(32).optional().describe("Only this app's templates") }),
-      run: async ({ app }) => ({ items: await listTemplates(deps, { app }) }),
-    }),
-    tool({
-      name: "get_template",
-      title: "Get template",
-      description: "One template with all variants.",
-      scope: "admin:read",
-      readOnly: true,
-      inputSchema: z.object({ template: templateRef }),
-      run: async ({ template }) => {
-        const t = await findTemplate(deps, template);
-        if (!t) throw new ApiError(404, "not_found", "template not found");
-        return t;
-      },
-    }),
-    tool({
-      name: "update_template",
-      title: "Update template",
-      description:
-        "Change a template's description or pinned senders, and create or replace variants (one per channel and language). " +
-        "Variables are written as {{name}}.",
-      scope: "admin:write",
-      readOnly: false,
-      inputSchema: z.object({
-        template: templateRef,
-        description: z.string().max(500).optional(),
-        emailSender: z.string().max(320).nullable().optional().describe("Pinned email from-address (one of the app's senders), null to unpin"),
-        smsSender: z.string().max(11).nullable().optional().describe("Pinned SMS sender ID (one of the app's senders), null to unpin"),
-        variants: z.array(variantSchema).max(6).optional(),
-      }),
-      run: async ({ template, variants, ...patch }) => {
-        const t = await findTemplate(deps, template);
-        if (!t) throw new ApiError(404, "not_found", "template not found");
-        if (patch.description !== undefined || patch.emailSender !== undefined || patch.smsSender !== undefined) {
-          await updateTemplate(deps, t.id, patch);
-        }
-        for (const v of variants ?? []) await upsertVariant(deps, t.id, v);
-        return findTemplate(deps, t.id);
-      },
     }),
     tool({
       name: "list_apps",
@@ -187,16 +137,21 @@ export function mcpTools(deps: Deps): McpTool[] {
       name: "send_test_message",
       title: "Send test message",
       description:
-        "Send a real message through RelayBoss as an app (same routing, templates, senders and opt-outs as the API). " +
+        "Send a real message through RelayBoss as an app (same routing, senders and opt-outs as the API). " +
         "Use a test recipient.",
       scope: "admin:write",
       readOnly: false,
       inputSchema: z.object({
         app: z.string().min(1).max(32),
-        template: z.string().regex(/^[a-z0-9_-]+\.[a-z0-9_.-]+$/),
-        lang: z.enum(LANGS).default("en"),
         to: z.object({ phone: z.string().min(3).max(32).optional(), email: z.email().optional() }),
-        vars: z.record(z.string(), z.union([z.string(), z.number(), z.boolean(), z.null()])).default({}),
+        content: z.object({
+          subject: z.string().min(1).max(300).optional(),
+          text: z.string().min(1).max(10_000),
+          html: z.string().max(200_000).optional(),
+          markdown: z.string().max(50_000).optional(),
+          sms: z.string().min(1).max(2_000).optional(),
+          whatsapp: z.string().min(1).max(4_096).optional(),
+        }),
         channels: z.union([z.literal("auto"), z.array(z.enum(CHANNELS)).min(1).max(3)]).default("auto"),
         from: z.object({ email: z.string().max(320).optional(), sms: z.string().max(11).optional() }).optional(),
       }),

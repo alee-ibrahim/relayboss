@@ -2,17 +2,15 @@ import { describe, expect, it } from "vitest";
 import {
   aggregateMessageStatus,
   checkSmsLength,
-  extractVariables,
+  contentChannels,
   isLookupFresh,
   maskRecipient,
   needsSmsFallback,
   nextDeliveryStatus,
   normalizePhone,
   planDeliveries,
-  renderText,
-  renderVariant,
+  phoneText,
   smsInfo,
-  TemplateError,
   type Channel,
   type PlanInput,
 } from "../src/index";
@@ -67,31 +65,16 @@ describe("normalizePhone", () => {
   });
 });
 
-describe("templates", () => {
-  it("extracts and renders variables", () => {
-    expect(extractVariables("Hi {{ name }}, room {{room}} {{name}}")).toEqual(["name", "room"]);
-    expect(renderText("Hi {{name}}", { name: "Aisha" })).toBe("Hi Aisha");
+describe("message content", () => {
+  it("falls back to text on phone channels", () => {
+    expect(phoneText({ text: "Hi", sms: "Hi by SMS" }, "sms")).toBe("Hi by SMS");
+    expect(phoneText({ text: "Hi", sms: " " }, "sms")).toBe("Hi");
+    expect(phoneText({ text: "Hi", whatsapp: "*Hi*" }, "whatsapp")).toBe("*Hi*");
   });
 
-  it("throws on missing variables", () => {
-    expect(() => renderText("Hi {{name}}", {})).toThrow(TemplateError);
-  });
-
-  it("renders Dhivehi email right-to-left at a larger size", () => {
-    const out = renderVariant(
-      { channel: "email", lang: "dv", subject: "{{name}}", body: "<b>{{name}}</b>" },
-      { name: "<x>" },
-    );
-    expect(out.subject).toBe("<x>");
-    expect(out.html).toContain('dir="rtl"');
-    expect(out.html).toContain("font-size:21px");
-    expect(out.html).toContain("&lt;b&gt;&lt;x&gt;&lt;/b&gt;");
-  });
-
-  it("renders English email left-to-right", () => {
-    const out = renderVariant({ channel: "email", lang: "en", subject: "s", body: "b", html: "<p>{{v}}</p>" }, { v: "&" });
-    expect(out.html).toContain('dir="ltr"');
-    expect(out.html).toContain("<p>&amp;</p>");
+  it("can go by email only with a subject", () => {
+    expect([...contentChannels({ text: "Hi" })]).toEqual(["whatsapp", "sms"]);
+    expect(contentChannels({ text: "Hi", subject: "Hello" }).has("email")).toBe(true);
   });
 });
 
@@ -101,7 +84,7 @@ describe("planDeliveries", () => {
     requested: "auto",
     phone: "9607111111",
     email: "someone@example.com",
-    variants: all,
+    withContent: all,
     optedOut: { phone: false, email: false },
     onWhatsapp: null,
   };
@@ -121,8 +104,8 @@ describe("planDeliveries", () => {
     expect(plan).toEqual({ deliveries: [{ channel: "sms", status: "pending" }], smsFallback: false });
   });
 
-  it("auto: no email variant means no email", () => {
-    const plan = planDeliveries({ ...base, variants: new Set<Channel>(["whatsapp", "sms"]) });
+  it("auto: no email subject means no email", () => {
+    const plan = planDeliveries({ ...base, withContent: new Set<Channel>(["whatsapp", "sms"]) });
     expect(plan.deliveries.map((d) => d.channel)).toEqual(["whatsapp"]);
   });
 
@@ -150,9 +133,9 @@ describe("planDeliveries", () => {
     });
   });
 
-  it("explicit WhatsApp without a variant is skipped", () => {
-    const plan = planDeliveries({ ...base, requested: ["whatsapp"], variants: new Set<Channel>(["sms"]) });
-    expect(plan.deliveries[0]).toEqual({ channel: "whatsapp", status: "skipped", reason: "no_template_variant" });
+  it("explicit email without a subject is skipped", () => {
+    const plan = planDeliveries({ ...base, requested: ["email"], withContent: new Set<Channel>(["sms", "whatsapp"]) });
+    expect(plan.deliveries[0]).toEqual({ channel: "email", status: "skipped", reason: "no_content" });
   });
 
   it("fallback fires unless WhatsApp was delivered or read", () => {
@@ -185,5 +168,16 @@ describe("statuses", () => {
     expect(aggregateMessageStatus(["delivered", "failed"])).toBe("partial");
     expect(aggregateMessageStatus(["failed", "skipped"])).toBe("failed");
     expect(aggregateMessageStatus(["skipped"])).toBe("failed");
+  });
+
+  it("does not leave an email-only message sending once the provider accepted it", () => {
+    // Cloudflare Email accepts the send ("sent") and has no delivery receipt.
+    expect(aggregateMessageStatus(["sent"])).toBe("sent");
+    expect(aggregateMessageStatus(["sent", "skipped"])).toBe("sent");
+    expect(aggregateMessageStatus(["sent", "delivered"])).toBe("sent");
+    expect(aggregateMessageStatus(["sent", "failed"])).toBe("partial");
+    // A later delivered or bounced event moves it on.
+    expect(aggregateMessageStatus([nextDeliveryStatus("sent", "delivered")])).toBe("delivered");
+    expect(aggregateMessageStatus([nextDeliveryStatus("sent", "failed")])).toBe("failed");
   });
 });
