@@ -62,6 +62,8 @@ export interface PlanEntry {
   sender?: string | null;
   checked_at?: string;
   fallback_after_minutes?: number;
+  /** WhatsApp skipped because its instance is disconnected: since when. */
+  disconnected_since?: string;
 }
 
 export interface ChannelError {

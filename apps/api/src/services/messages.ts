@@ -27,6 +27,7 @@ import { ApiError } from "../lib/errors";
 import { getAppAttachments } from "./attachments";
 import { buildMessageView, type MessageView } from "./message-view";
 import { listSenders, resolveSenders } from "./senders";
+import { whatsappDownSince, whatsappInstanceFor } from "./whatsapp-connection";
 
 export type AppRow = typeof apps.$inferSelect;
 export type MessageRow = typeof messages.$inferSelect;
@@ -42,6 +43,7 @@ export const QUEUES = {
   pollSms: "poll-sms",
   cleanup: "cleanup-attachments",
   redact: "redact-message-content",
+  whatsappConnection: "whatsapp-connection",
 } as const;
 
 /** Status webhook event types. */
@@ -238,6 +240,9 @@ export async function createMessage(deps: Deps, app: AppRow, input: SendInput, o
   const variants = loaded.variants.filter((v) => v.lang === input.lang);
   const optedOut = await isOptedOut(deps, phone, email);
   const lookup = phone ? await readCachedLookup(deps, phone) : { onWhatsapp: null, checkedAt: null };
+  // Auto mode routes around a disconnected WhatsApp instance.
+  const whatsappDown =
+    phone && input.channels === "auto" ? await whatsappDownSince(deps, whatsappInstanceFor(deps, senders)) : null;
   const planInput = {
     requested: input.channels,
     phone,
@@ -247,6 +252,7 @@ export async function createMessage(deps: Deps, app: AppRow, input: SendInput, o
     onWhatsapp: lookup.onWhatsapp,
     allowed,
     available: availableChannels(deps),
+    whatsappDownSince: whatsappDown,
   };
   const plan = planDeliveries(planInput);
   const planEntries = explainPlan(planInput, plan, {
