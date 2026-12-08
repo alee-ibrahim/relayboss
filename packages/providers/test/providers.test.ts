@@ -66,6 +66,43 @@ describe("EvolutionProvider", () => {
     expect(await down.connection()).toMatchObject({ connected: false, state: "unreachable" });
   });
 
+  it("checks the state of another instance", async () => {
+    const { p, calls } = make({ body: { instance: { instanceName: "hr", state: "close" } } });
+    expect(await p.connection("hr")).toMatchObject({ connected: false, state: "close", detail: { instance: "hr" } });
+    expect(calls[0]?.url).toBe("http://evolution.test/instance/connectionState/hr");
+  });
+
+  it("parses CONNECTION_UPDATE webhooks", () => {
+    const { p } = make();
+    expect(p.parseConnectionUpdate({ event: "connection.update", instance: "main", data: { instance: "main", state: "open", statusReason: 200 } })).toEqual({
+      instance: "main",
+      state: "open",
+      statusReason: 200,
+    });
+    expect(p.parseConnectionUpdate({ event: "CONNECTION_UPDATE", instance: "hr", data: { state: "close", statusReason: 401 } })).toEqual({
+      instance: "hr",
+      state: "close",
+      statusReason: 401,
+      reason: "logged_out",
+    });
+    expect(p.parseConnectionUpdate({ event: "connection.update", instance: "main", data: { state: "close", statusReason: "428" } })).toMatchObject({
+      reason: "connection_closed",
+      statusReason: 428,
+    });
+    expect(p.parseConnectionUpdate({ event: "connection.update", instance: "main", data: { state: "refused" } })).toEqual({
+      instance: "main",
+      state: "close",
+      reason: "qr_refused",
+    });
+    expect(p.parseConnectionUpdate({ event: "connection.update", instance: "main", data: { state: "connecting" } })).toEqual({
+      instance: "main",
+      state: "connecting",
+    });
+    expect(p.parseConnectionUpdate({ event: "connection.update", instance: "main", data: { state: "weird" } })).toBeNull();
+    expect(p.parseConnectionUpdate({ event: "messages.update", instance: "main", data: { state: "open" } })).toBeNull();
+    expect(p.parseConnectionUpdate(null)).toBeNull();
+  });
+
   it("parses MESSAGES_UPDATE webhooks", () => {
     const { p } = make();
     expect(

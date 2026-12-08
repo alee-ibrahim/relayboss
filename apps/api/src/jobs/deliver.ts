@@ -15,6 +15,7 @@ import {
   triggerSmsFallback,
   type DeliveryRow,
 } from "../services/messages";
+import { whatsappDownSince, whatsappInstanceFor } from "../services/whatsapp-connection";
 
 export const DELIVER_RETRY_LIMIT = 5;
 
@@ -87,6 +88,19 @@ export async function runDelivery(deps: Deps, deliveryId: string, retryCount: nu
       if (!wa) return fail(deps, d, notConfigured("WhatsApp"));
       providerName = wa.name;
       const phone = m.toPhone!;
+      if (m.requestedChannels === "auto" && m.smsFallback) {
+        // Instance went down after the message was queued: hand over to SMS now instead of a send that will fail.
+        const downSince = await whatsappDownSince(deps, whatsappInstanceFor(deps, m.senders));
+        if (downSince) {
+          await triggerSmsFallback(deps, d);
+          await deps.db.update(deliveries).set({ reason: "whatsapp_disconnected" }).where(eq(deliveries.id, d.id));
+          await applyDeliveryStatus(deps, d, "skipped", {
+            provider: wa.name,
+            detail: { reason: "whatsapp_disconnected", down_since: downSince.toISOString() },
+          });
+          return;
+        }
+      }
       if (m.requestedChannels === "auto") {
         const lookup = (await wa.checkNumbers([phone]))[phone] ?? null;
         if (lookup !== null) await cacheLookup(deps, phone, lookup, wa.name);

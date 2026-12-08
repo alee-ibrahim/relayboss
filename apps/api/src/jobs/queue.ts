@@ -4,6 +4,7 @@ import type { Deps } from "../deps";
 import { cleanupAttachments } from "../services/attachments";
 import { QUEUES, type NotifyJob } from "../services/messages";
 import { redactExpiredContent } from "../services/retention";
+import { pollWhatsappConnections } from "../services/whatsapp-connection";
 import { checkSmsBalance, DELIVER_RETRY_LIMIT, pollSmsStatuses, runDelivery, runSmsFallback } from "./deliver";
 import { notifyApp } from "./notify";
 
@@ -29,6 +30,7 @@ export async function createQueues(boss: PgBoss) {
   await boss.createQueue(QUEUES.pollSms, { retryLimit: 0, expireInSeconds: 120 });
   await boss.createQueue(QUEUES.cleanup, { retryLimit: 1 });
   await boss.createQueue(QUEUES.redact, { retryLimit: 1, expireInSeconds: 3600 });
+  await boss.createQueue(QUEUES.whatsappConnection, { retryLimit: 0, expireInSeconds: 120 });
 }
 
 function each<T>(fn: (job: Job<T>) => Promise<void>) {
@@ -81,7 +83,15 @@ export async function startWorkers(boss: PgBoss, deps: Deps) {
       if (n) console.info(`message log: redacted content of ${n} messages`);
     }),
   );
+  await boss.work(
+    QUEUES.whatsappConnection,
+    each(async () => {
+      await pollWhatsappConnections(deps);
+    }),
+  );
   await boss.schedule(QUEUES.pollSms, "* * * * *");
+  // Safety net for missed CONNECTION_UPDATE webhooks.
+  await boss.schedule(QUEUES.whatsappConnection, "*/5 * * * *");
   await boss.schedule(QUEUES.cleanup, "17 3 * * *");
   await boss.schedule(QUEUES.redact, "47 3 * * *");
 }
