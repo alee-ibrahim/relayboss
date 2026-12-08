@@ -5,12 +5,13 @@ import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardAction, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
-import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import { ResponsiveDialog, ResponsiveDialogFooter } from "@/components/responsive-dialog";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { NativeSelect, NativeSelectOption } from "@/components/ui/native-select";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { api, unwrap, type AppItem } from "@/lib/api";
+import { cardActionStack, cardHeaderStack, pageIntro, stickyCol } from "@/lib/responsive";
 
 const KEY_SCOPES = ["messages:send", "messages:read", "attachments:write"] as const;
 const CHANNELS = ["whatsapp", "sms", "email"] as const;
@@ -26,7 +27,7 @@ export function AppsPage() {
 
   return (
     <div className="flex flex-col gap-4">
-      <div className="flex items-center justify-between">
+      <div className={pageIntro}>
         <p className="text-muted-foreground">
           Apps call the API with their own keys and send as their own senders. Templates are namespaced by app id.
         </p>
@@ -47,15 +48,15 @@ export function AppsPage() {
 
       {list.data?.items.map((a) => (
         <Card key={a.id}>
-          <CardHeader>
-            <CardTitle>
+          <CardHeader className={cardHeaderStack}>
+            <CardTitle className="wrap-anywhere">
               {a.name} <Badge variant="outline">{a.id}</Badge> {a.disabled && <Badge variant="destructive">disabled</Badge>}
             </CardTitle>
-            <CardDescription>
+            <CardDescription className="wrap-anywhere">
               {a.rateLimitPerMinute}/min · webhook: {a.statusWebhookUrl ?? "none"} · templates:{" "}
               {a.allowedTemplates?.length ? a.allowedTemplates.join(", ") : `${a.id}.*`}
             </CardDescription>
-            <CardAction className="flex gap-2">
+            <CardAction className={cardActionStack}>
               <Button variant="outline" size="sm" onClick={() => setSenderFor(a.id)}>
                 Add sender
               </Button>
@@ -103,8 +104,8 @@ function SendersTable({ app }: { app: AppItem }) {
       <Table>
         <TableHeader>
           <TableRow>
+            <TableHead className={stickyCol}>Sender</TableHead>
             <TableHead>Channel</TableHead>
-            <TableHead>Sender</TableHead>
             <TableHead>Display name</TableHead>
             <TableHead>Reply-to</TableHead>
             <TableHead />
@@ -113,10 +114,10 @@ function SendersTable({ app }: { app: AppItem }) {
         <TableBody>
           {app.senders.map((s) => (
             <TableRow key={s.id}>
-              <TableCell>{s.channel}</TableCell>
-              <TableCell className="font-mono">
+              <TableCell className={`font-mono ${stickyCol}`}>
                 {s.value} {s.isDefault && <Badge variant="secondary">default</Badge>}
               </TableCell>
+              <TableCell>{s.channel}</TableCell>
               <TableCell>{s.displayName ?? ""}</TableCell>
               <TableCell>{s.replyTo ?? ""}</TableCell>
               <TableCell className="text-right">
@@ -133,7 +134,9 @@ function SendersTable({ app }: { app: AppItem }) {
           ))}
           {app.senders.length === 0 && (
             <TableRow>
-              <TableCell colSpan={5}>No senders: the global EMAIL_FROM and MSGOWL_SENDER_ID are used.</TableCell>
+              <TableCell colSpan={5} className="whitespace-normal">
+                No senders: the global EMAIL_FROM and MSGOWL_SENDER_ID are used.
+              </TableCell>
             </TableRow>
           )}
         </TableBody>
@@ -165,7 +168,7 @@ function WhatsAppSenderForm({ app }: { app: AppItem }) {
     >
       <Label htmlFor={`wa-${app.id}`}>WhatsApp sender (Evolution instance or Meta phone number id; empty = global)</Label>
       <div className="flex gap-2">
-        <Input id={`wa-${app.id}`} className="max-w-sm" value={value} onChange={(e) => setValue(e.target.value)} />
+        <Input id={`wa-${app.id}`} className="sm:max-w-sm" value={value} onChange={(e) => setValue(e.target.value)} />
         <Button type="submit" variant="outline" disabled={save.isPending || value === (app.whatsappSender ?? "")}>
           Save
         </Button>
@@ -191,7 +194,7 @@ function KeysTable({ app }: { app: AppItem }) {
       <Table>
         <TableHeader>
           <TableRow>
-            <TableHead>Key</TableHead>
+            <TableHead className={stickyCol}>Key</TableHead>
             <TableHead>Name</TableHead>
             <TableHead>Scopes</TableHead>
             <TableHead>Channels</TableHead>
@@ -202,7 +205,7 @@ function KeysTable({ app }: { app: AppItem }) {
         <TableBody>
           {app.keys.map((k) => (
             <TableRow key={k.id}>
-              <TableCell className="font-mono">{k.prefix}…</TableCell>
+              <TableCell className={`font-mono ${stickyCol}`}>{k.prefix}…</TableCell>
               <TableCell>{k.name}</TableCell>
               <TableCell>
                 <div className="flex flex-wrap gap-1">
@@ -258,11 +261,7 @@ function NewKeyDialog({ appId, onClose, onCreated }: { appId: string; onClose: (
   });
 
   return (
-    <Dialog open onOpenChange={(o) => !o && onClose()}>
-      <DialogContent>
-        <DialogHeader>
-          <DialogTitle>New API key for {appId}</DialogTitle>
-        </DialogHeader>
+    <ResponsiveDialog open onClose={onClose} title={`New API key for ${appId}`}>
         <form
           className="flex flex-col gap-4"
           onSubmit={(e) => {
@@ -287,14 +286,13 @@ function NewKeyDialog({ appId, onClose, onCreated }: { appId: string; onClose: (
               <AlertDescription>{create.error.message}</AlertDescription>
             </Alert>
           )}
-          <DialogFooter>
+          <ResponsiveDialogFooter>
             <Button type="submit" disabled={create.isPending || !name.trim() || scopes.length === 0}>
               Create key
             </Button>
-          </DialogFooter>
+          </ResponsiveDialogFooter>
         </form>
-      </DialogContent>
-    </Dialog>
+    </ResponsiveDialog>
   );
 }
 
@@ -325,11 +323,7 @@ function NewSenderDialog({ appId, onClose }: { appId: string; onClose: () => voi
   const smsIds = options.data?.smsSenderIds ?? null;
 
   return (
-    <Dialog open onOpenChange={(o) => !o && onClose()}>
-      <DialogContent>
-        <DialogHeader>
-          <DialogTitle>Add sender to {appId}</DialogTitle>
-        </DialogHeader>
+    <ResponsiveDialog open onClose={onClose} title={`Add sender to ${appId}`}>
         <form
           className="flex flex-col gap-4"
           onSubmit={(e) => {
@@ -404,14 +398,13 @@ function NewSenderDialog({ appId, onClose }: { appId: string; onClose: () => voi
               <AlertDescription>{create.error.message}</AlertDescription>
             </Alert>
           )}
-          <DialogFooter>
+          <ResponsiveDialogFooter>
             <Button type="submit" disabled={create.isPending || !value.trim()}>
               Add sender
             </Button>
-          </DialogFooter>
+          </ResponsiveDialogFooter>
         </form>
-      </DialogContent>
-    </Dialog>
+    </ResponsiveDialog>
   );
 }
 
@@ -433,11 +426,7 @@ function NewAppDialog({ open, onClose, onCreated }: { open: boolean; onClose: ()
   });
 
   return (
-    <Dialog open={open} onOpenChange={(o) => !o && onClose()}>
-      <DialogContent>
-        <DialogHeader>
-          <DialogTitle>New app</DialogTitle>
-        </DialogHeader>
+    <ResponsiveDialog open={open} onClose={onClose} title="New app">
         <form
           className="flex flex-col gap-4"
           onSubmit={(e) => {
@@ -462,13 +451,12 @@ function NewAppDialog({ open, onClose, onCreated }: { open: boolean; onClose: ()
               <AlertDescription>{create.error.message}</AlertDescription>
             </Alert>
           )}
-          <DialogFooter>
+          <ResponsiveDialogFooter>
             <Button type="submit" disabled={create.isPending}>
               Create
             </Button>
-          </DialogFooter>
+          </ResponsiveDialogFooter>
         </form>
-      </DialogContent>
-    </Dialog>
+    </ResponsiveDialog>
   );
 }

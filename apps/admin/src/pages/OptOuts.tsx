@@ -6,6 +6,7 @@ import { Input } from "@/components/ui/input";
 import { NativeSelect, NativeSelectOption } from "@/components/ui/native-select";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { api, unwrap } from "@/lib/api";
+import { stickyColPage } from "@/lib/responsive";
 
 export function OptOutsPage() {
   const qc = useQueryClient();
@@ -31,18 +32,18 @@ export function OptOutsPage() {
     <div className="flex flex-col gap-4">
       <p className="text-muted-foreground">Numbers and addresses here never get messages on any channel.</p>
       <form
-        className="flex flex-wrap items-end gap-2"
+        className="flex flex-col gap-2 sm:flex-row sm:flex-wrap sm:items-end"
         onSubmit={(e) => {
           e.preventDefault();
           add.mutate();
         }}
       >
-        <NativeSelect value={kind} onChange={(e) => setKind(e.target.value as "phone" | "email")}>
+        <NativeSelect aria-label="Type" className="max-sm:w-full" value={kind} onChange={(e) => setKind(e.target.value as "phone" | "email")}>
           <NativeSelectOption value="phone">Phone</NativeSelectOption>
           <NativeSelectOption value="email">Email</NativeSelectOption>
         </NativeSelect>
-        <Input className="w-64" placeholder={kind === "phone" ? "+960 7xx xxxx" : "someone@example.com"} value={value} onChange={(e) => setValue(e.target.value)} />
-        <Input className="w-64" placeholder="Reason (optional)" value={reason} onChange={(e) => setReason(e.target.value)} />
+        <Input aria-label="Phone or email" className="sm:w-64" placeholder={kind === "phone" ? "+960 7xx xxxx" : "someone@example.com"} value={value} onChange={(e) => setValue(e.target.value)} />
+        <Input aria-label="Reason" className="sm:w-64" placeholder="Reason (optional)" value={reason} onChange={(e) => setReason(e.target.value)} />
         <Button type="submit" disabled={!value || add.isPending}>
           Add
         </Button>
@@ -55,8 +56,8 @@ export function OptOutsPage() {
       <Table>
         <TableHeader>
           <TableRow>
+            <TableHead className={stickyColPage}>Value</TableHead>
             <TableHead>Type</TableHead>
-            <TableHead>Value</TableHead>
             <TableHead>Reason</TableHead>
             <TableHead>Added</TableHead>
             <TableHead />
@@ -65,8 +66,8 @@ export function OptOutsPage() {
         <TableBody>
           {list.data?.items.map((o) => (
             <TableRow key={`${o.kind}:${o.value}`}>
+              <TableCell className={stickyColPage}>{o.value}</TableCell>
               <TableCell>{o.kind}</TableCell>
-              <TableCell>{o.value}</TableCell>
               <TableCell>{o.reason ?? "-"}</TableCell>
               <TableCell>{new Date(o.createdAt).toLocaleString()}</TableCell>
               <TableCell className="text-right">

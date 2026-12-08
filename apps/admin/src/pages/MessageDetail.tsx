@@ -14,6 +14,7 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { api, downloadAttachment, unwrap, type DeliveryDetail, type MessageDetail } from "@/lib/api";
 import { fmtBytes, fmtDuration, fmtTime, secondsBetween } from "@/lib/format";
+import { stickyColPage } from "@/lib/responsive";
 
 type Event = MessageDetail["events"][number];
 
@@ -41,7 +42,7 @@ function Field({ label, children }: { label: string; children: ReactNode }) {
 }
 
 function Json({ value }: { value: unknown }) {
-  return <pre className="max-h-96 overflow-auto rounded-lg bg-muted p-3 text-xs">{JSON.stringify(value, null, 2)}</pre>;
+  return <pre className="max-h-96 max-w-full overflow-auto rounded-lg bg-muted p-3 text-xs">{JSON.stringify(value, null, 2)}</pre>;
 }
 
 function JsonPanel({ title, value }: { title: string; value: unknown }) {
@@ -112,7 +113,7 @@ function SentContentView({ d, lang }: { d: DeliveryDetail; lang: string }) {
               sandbox=""
               referrerPolicy="no-referrer"
               srcDoc={c.html}
-              className="h-[32rem] w-full rounded-lg border bg-white"
+              className="h-[65svh] w-full max-w-full rounded-lg border bg-white md:h-[32rem]"
             />
           </TabsContent>
           <TabsContent value="text">{c.text && <Body text={c.text} lang={lang} />}</TabsContent>
@@ -199,15 +200,15 @@ export function MessageDetailPage() {
     <div className="flex flex-col gap-6">
       <div className="flex flex-wrap items-start justify-between gap-4">
         <div className="flex flex-col gap-1">
-          <Link to="/messages" className="text-sm text-muted-foreground">
+          <Link to="/messages" className="-my-2 self-start py-2 text-sm text-muted-foreground">
             ← Messages
           </Link>
-          <h1 className="flex items-center gap-2 text-xl font-semibold">
+          <h1 className="flex flex-wrap items-center gap-2 text-xl font-semibold wrap-anywhere">
             {m.template}
             <Badge variant="outline">{m.lang}</Badge>
             <StatusBadge status={m.status} />
           </h1>
-          <p className="text-sm text-muted-foreground">
+          <p className="text-sm break-all text-muted-foreground">
             <code>{m.id}</code> · {fmtTime(m.created_at)}
           </p>
         </div>
@@ -249,7 +250,7 @@ export function MessageDetailPage() {
         <section className="flex flex-col gap-3">
           <h2 className="font-medium">Content as sent</h2>
           <Tabs defaultValue={sent[0]!.id}>
-            <TabsList>
+            <TabsList className="max-w-full justify-start overflow-x-auto">
               {sent.map((d) => (
                 <TabsTrigger key={d.id} value={d.id}>
                   {CHANNEL_LABEL[d.channel] ?? d.channel}
@@ -268,7 +269,20 @@ export function MessageDetailPage() {
 
       <section className="flex flex-col gap-3">
         <h2 className="font-medium">Timeline</h2>
-        <Table>
+        {/* Phones: one entry per event, detail under the status. */}
+        <ol className="flex flex-col divide-y md:hidden">
+          {m.events.map((e) => (
+            <li key={e.id} className="flex flex-col gap-1 py-2">
+              <div className="flex flex-wrap items-center gap-2">
+                <StatusBadge status={e.status === "pending" ? "queued" : e.status} />
+                <span className="font-medium">{e.channel ? (CHANNEL_LABEL[e.channel] ?? e.channel) : "Message"}</span>
+                <span className="ml-auto text-xs text-muted-foreground">{fmtTime(e.at)}</span>
+              </div>
+              {describeEvent(e) && <p className="text-sm wrap-anywhere text-muted-foreground">{describeEvent(e)}</p>}
+            </li>
+          ))}
+        </ol>
+        <Table className="max-md:hidden">
           <TableHeader>
             <TableRow>
               <TableHead>Time</TableHead>
@@ -298,7 +312,7 @@ export function MessageDetailPage() {
           <Table>
             <TableHeader>
               <TableRow>
-                <TableHead>File</TableHead>
+                <TableHead className={stickyColPage}>File</TableHead>
                 <TableHead>Type</TableHead>
                 <TableHead>Size</TableHead>
                 <TableHead>SHA-256</TableHead>
@@ -308,7 +322,7 @@ export function MessageDetailPage() {
             <TableBody>
               {m.attachments.map((a) => (
                 <TableRow key={a.id}>
-                  <TableCell>{a.filename}</TableCell>
+                  <TableCell className={stickyColPage}>{a.filename}</TableCell>
                   <TableCell>{a.content_type}</TableCell>
                   <TableCell>{fmtBytes(a.size)}</TableCell>
                   <TableCell className="font-mono">{a.sha256.slice(0, 16)}…</TableCell>

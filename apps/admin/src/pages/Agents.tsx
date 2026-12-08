@@ -5,11 +5,12 @@ import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardAction, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
-import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import { ResponsiveDialog, ResponsiveDialogFooter } from "@/components/responsive-dialog";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { api, unwrap } from "@/lib/api";
+import { cardActionStack, cardHeaderStack, stickyCol } from "@/lib/responsive";
 
 const ADMIN_SCOPES = ["admin:read", "admin:write"] as const;
 type AdminScope = (typeof ADMIN_SCOPES)[number];
@@ -43,10 +44,10 @@ export function AgentsPage() {
       )}
 
       <Card>
-        <CardHeader>
+        <CardHeader className={cardHeaderStack}>
           <CardTitle>Admin tokens</CardTitle>
           <CardDescription>Send as Authorization: Bearer rba_…</CardDescription>
-          <CardAction>
+          <CardAction className={cardActionStack}>
             <Button size="sm" onClick={() => setCreating(true)}>
               New token
             </Button>
@@ -61,8 +62,8 @@ export function AgentsPage() {
           <Table>
             <TableHeader>
               <TableRow>
+                <TableHead className={stickyCol}>Name</TableHead>
                 <TableHead>Token</TableHead>
-                <TableHead>Name</TableHead>
                 <TableHead>Scopes</TableHead>
                 <TableHead>Created by</TableHead>
                 <TableHead>Expires</TableHead>
@@ -75,8 +76,8 @@ export function AgentsPage() {
                 const expired = new Date(t.expiresAt).getTime() < now;
                 return (
                   <TableRow key={t.id}>
+                    <TableCell className={stickyCol}>{t.name}</TableCell>
                     <TableCell className="font-mono">{t.prefix}…</TableCell>
-                    <TableCell>{t.name}</TableCell>
                     <TableCell>
                       <div className="flex flex-wrap gap-1">
                         {t.scopes.map((s) => (
@@ -122,7 +123,7 @@ export function AgentsPage() {
           <Table>
             <TableHeader>
               <TableRow>
-                <TableHead>When</TableHead>
+                <TableHead className={stickyCol}>When</TableHead>
                 <TableHead>Who</TableHead>
                 <TableHead>Action</TableHead>
                 <TableHead>Status</TableHead>
@@ -131,7 +132,7 @@ export function AgentsPage() {
             <TableBody>
               {auditLog.data?.items.map((e) => (
                 <TableRow key={e.id}>
-                  <TableCell>{new Date(e.at).toLocaleString()}</TableCell>
+                  <TableCell className={stickyCol}>{new Date(e.at).toLocaleString()}</TableCell>
                   <TableCell>
                     <Badge variant="outline">{e.actorKind}</Badge> {e.actorName ?? e.actorId}
                   </TableCell>
@@ -170,11 +171,7 @@ function NewTokenDialog({ onClose, onCreated }: { onClose: () => void; onCreated
   });
 
   return (
-    <Dialog open onOpenChange={(o) => !o && onClose()}>
-      <DialogContent>
-        <DialogHeader>
-          <DialogTitle>New admin token</DialogTitle>
-        </DialogHeader>
+    <ResponsiveDialog open onClose={onClose} title="New admin token">
         <form
           className="flex flex-col gap-4"
           onSubmit={(e) => {
@@ -199,13 +196,12 @@ function NewTokenDialog({ onClose, onCreated }: { onClose: () => void; onCreated
               <AlertDescription>{create.error.message}</AlertDescription>
             </Alert>
           )}
-          <DialogFooter>
+          <ResponsiveDialogFooter>
             <Button type="submit" disabled={create.isPending || !name.trim() || scopes.length === 0}>
               Create token
             </Button>
-          </DialogFooter>
+          </ResponsiveDialogFooter>
         </form>
-      </DialogContent>
-    </Dialog>
+    </ResponsiveDialog>
   );
 }
