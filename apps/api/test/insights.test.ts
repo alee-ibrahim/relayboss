@@ -290,8 +290,8 @@ describe("admin read endpoints", () => {
   it("derives per-channel rates, fallback rate and medians", async () => {
     const { db } = fakeDb([
       [
-        { channel: "whatsapp", total: 10, delivered: 6, read: 3, failed: 1, inFlight: 1, skipped: 2, fallback: 2, median: 4.24, p90: 30 },
-        { channel: "sms", total: 4, delivered: 3, read: 0, failed: 1, inFlight: 0, skipped: 0, fallback: 0, median: 12, p90: 20 },
+        { channel: "whatsapp", total: 10, delivered: 6, read: 3, accepted: 3, settled: 10, failed: 1, inFlight: 1, skipped: 2, fallback: 2, median: 4.24, p90: 30 },
+        { channel: "sms", total: 4, delivered: 3, read: 0, accepted: 0, settled: 4, failed: 1, inFlight: 0, skipped: 0, fallback: 0, median: 12, p90: 20 },
       ],
     ]);
     const res = await createApp(testDeps({ db })).request("/admin/api/analytics/channels");
@@ -305,7 +305,7 @@ describe("admin read endpoints", () => {
 
   it("returns totals, top apps and failures", async () => {
     const { db } = fakeDb([
-      [{ total: 9, delivered: 6, partial: 1, failed: 1, inFlight: 1 }],
+      [{ total: 9, delivered: 6, sent: 0, partial: 1, failed: 1, inFlight: 1 }],
       [{ app: "vms", total: 9, delivered: 6, partial: 1, failed: 1 }],
       [{ channel: "whatsapp", reason: "not_on_whatsapp", n: 2 }],
     ]);
