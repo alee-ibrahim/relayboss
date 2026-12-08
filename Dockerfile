@@ -24,6 +24,10 @@ RUN pnpm install --frozen-lockfile --prod --filter @relayboss/api
 FROM node:26.14.0-alpine3.25
 ENV NODE_ENV=production \
     ADMIN_STATIC_DIR=/app/apps/api/public
+# The base image bundles npm, npx, corepack and yarn; nothing uses them at run time (pnpm is build-time only), and
+# their own dependencies (e.g. npm's bundled tar) only add CVEs to the scan.
+RUN rm -rf /usr/local/lib/node_modules/npm /usr/local/lib/node_modules/corepack /opt/yarn-* \
+      /usr/local/bin/npm /usr/local/bin/npx /usr/local/bin/corepack /usr/local/bin/yarn /usr/local/bin/yarnpkg
 WORKDIR /app
 COPY --from=prod-deps /src/node_modules ./node_modules
 COPY --from=prod-deps /src/apps/api/node_modules ./apps/api/node_modules
