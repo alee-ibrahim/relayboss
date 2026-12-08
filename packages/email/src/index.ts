@@ -24,7 +24,7 @@ export interface Brand {
   logoUrl?: string;
   /** Link colour, as #rgb or #rrggbb. */
   accentColor?: string;
-  /** Small print at the bottom (e.g. the organisation and why the recipient gets this). */
+  /** Small print at the bottom, shown as given (e.g. the organisation name and address). Nothing else is added. */
   footerText?: string;
 }
 

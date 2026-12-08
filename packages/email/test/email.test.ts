@@ -61,6 +61,16 @@ describe("clean layout", () => {
     expect(out.html).toContain("1px solid #eaeaea");
   });
 
+  it("shows only the configured footer text, and no footer when none is set", async () => {
+    const out = await renderEmail({ subject: "S", text: "Hello", brand: { name: "Example", footerText: "Example Org, Male" } });
+    const footer = out.html.slice(out.html.indexOf('class="rb-hr"'));
+    expect(footer).toContain("Example Org, Male");
+    expect(footer.replace(/<[^>]*>/g, "").trim()).toBe("Example Org, Male");
+    const none = await renderEmail({ subject: "S", text: "Hello", brand: { name: "Example" } });
+    expect(none.html).not.toContain('class="rb-hr"');
+    expect(none.text).not.toMatch(/because|unsubscribe/i);
+  });
+
   it("uses the first line of the text as the preview", () => {
     expect(previewOf("\n  First line\nSecond")).toBe("First line");
     expect(previewOf("x".repeat(200))).toHaveLength(140);
