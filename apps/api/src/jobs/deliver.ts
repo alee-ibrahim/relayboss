@@ -1,5 +1,5 @@
 import { deliveryError, ProviderError, type DeliveryError, type SendResult } from "@relayboss/providers";
-import { needsSmsFallback, phoneText } from "@relayboss/shared";
+import { needsSmsFallback, phoneText, type MetaTemplatePayload } from "@relayboss/shared";
 import { and, eq, gt, lt } from "drizzle-orm";
 import { deliveries, messages, type SentContent } from "../db/schema";
 import type { Deps } from "../deps";
@@ -48,6 +48,18 @@ export function sentContent(
     whatsapp_template: redact || !c.whatsapp_template ? null : c.whatsapp_template,
     redacted: redact,
   };
+}
+
+/** Name, language and body text parameters of a Meta template, for the admin message view. */
+export function templateSummary(t: MetaTemplatePayload): NonNullable<SentContent["whatsapp_template"]> {
+  const params: string[] = [];
+  for (const c of t.components ?? []) {
+    if (String(c.type).toLowerCase() !== "body" || !Array.isArray(c.parameters)) continue;
+    for (const p of c.parameters as Array<{ text?: unknown }>) {
+      if (typeof p?.text === "string") params.push(p.text);
+    }
+  }
+  return { name: t.name, language: t.language.code, params };
 }
 
 async function saveContent(deps: Deps, deliveryId: string, content: SentContent) {
@@ -112,10 +124,22 @@ export async function runDelivery(deps: Deps, deliveryId: string, retryCount: nu
         }
       }
       const text = phoneText(content, "whatsapp");
-      await saveContent(deps, d.id, sentContent(deps.config, { to: phone, from: m.senders.whatsapp ?? null, text }));
+      // Meta: the app's own Cloud API template, relayed unchanged. Evolution ignores it and sends the text.
+      const meta = wa.name === "meta" && content.whatsapp_meta?.template ? content.whatsapp_meta : undefined;
+      await saveContent(
+        deps,
+        d.id,
+        sentContent(deps.config, {
+          to: phone,
+          from: m.senders.whatsapp ?? null,
+          text: meta ? null : text,
+          whatsapp_template: meta?.template ? templateSummary(meta.template) : null,
+        }),
+      );
       result = await wa.send({
         to: phone,
         text,
+        meta,
         media: await loadMedia(deps, attachmentIds),
         from: m.senders.whatsapp,
       });

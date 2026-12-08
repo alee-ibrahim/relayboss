@@ -15,6 +15,7 @@ import {
   type MessageContent,
   type PlanInput,
   type RequestedChannels,
+  type WhatsAppMetaPayload,
 } from "@relayboss/shared";
 import { randomUUID } from "node:crypto";
 import { and, asc, eq, inArray, isNull, or } from "drizzle-orm";
@@ -61,6 +62,8 @@ export interface SendInput {
   to: { phone?: string; email?: string };
   /** What to send; `text` is the fallback for every channel. */
   content: MessageContent;
+  /** Provider-specific WhatsApp payloads, relayed as given: `meta` goes to the Meta Cloud API unchanged. */
+  whatsapp?: { meta?: WhatsAppMetaPayload };
   channels: RequestedChannels;
   attachments: string[];
   idempotencyKey?: string;
@@ -83,6 +86,7 @@ export function cleanContent(c: MessageContent): MessageContent {
     const v = c[k];
     if (typeof v === "string" && v.trim()) out[k] = v;
   }
+  if (c.whatsapp_meta?.template) out.whatsapp_meta = c.whatsapp_meta;
   if (c.html?.trim()) {
     const html = sanitizeEmailHtml(c.html);
     if (html.trim()) out.html = html;
@@ -201,7 +205,7 @@ export async function createMessage(deps: Deps, app: AppRow, input: SendInput, o
     if (existing) return replay(deps, existing, hash);
   }
 
-  const content = cleanContent(input.content);
+  const content = cleanContent({ ...input.content, whatsapp_meta: input.whatsapp?.meta ?? null });
 
   const allowed = options.allowedChannels?.length ? new Set<Channel>(options.allowedChannels) : null;
   if (allowed && input.channels !== "auto") {
@@ -238,9 +242,6 @@ export async function createMessage(deps: Deps, app: AppRow, input: SendInput, o
     phone,
     email,
     withContent: contentChannels(content),
-    // Business-initiated WhatsApp through Meta needs a Meta-approved template, and RelayBoss relays the app's own
-    // content. RelayBoss does not track the 24-hour customer service window, so this never goes to Meta WhatsApp.
-    blocked: deps.providers.whatsapp?.name === "meta" ? { whatsapp: "meta_template_required" } : undefined,
     optedOut,
     onWhatsapp: lookup.onWhatsapp,
     allowed,

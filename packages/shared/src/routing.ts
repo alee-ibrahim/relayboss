@@ -5,14 +5,15 @@ export type RequestedChannels = "auto" | Channel[];
 export type SkipReason =
   | "no_address"
   | "no_content"
-  | "meta_template_required"
   | "opted_out"
   | "not_on_whatsapp"
   | "channel_not_allowed"
   | "provider_not_configured"
   | "whatsapp_disconnected"
   /** Only on messages from before RelayBoss dropped templates. */
-  | "no_template_variant";
+  | "no_template_variant"
+  /** Only on messages from before RelayBoss relayed WhatsApp through Meta as given. */
+  | "meta_template_required";
 
 export interface PlanInput {
   requested: RequestedChannels;
@@ -20,8 +21,6 @@ export interface PlanInput {
   email?: string | null;
   /** Channels the message content can go out on (email needs a subject). */
   withContent: ReadonlySet<Channel>;
-  /** Channels that cannot carry this message for another reason (e.g. WhatsApp through Meta). */
-  blocked?: Partial<Record<Channel, SkipReason>>;
   optedOut: { phone: boolean; email: boolean };
   /** Cached WhatsApp lookup: true/false, or null when unknown or stale. */
   onWhatsapp: boolean | null;
@@ -62,8 +61,6 @@ export function blockReason(channel: Channel, input: PlanInput, ignoreOptOut = f
   if (input.allowed && !input.allowed.has(channel)) return "channel_not_allowed";
   if (!input.withContent.has(channel)) return "no_content";
   if (input.available && !input.available.has(channel)) return "provider_not_configured";
-  const blocked = input.blocked?.[channel];
-  if (blocked) return blocked;
   if (!ignoreOptOut && optedOutFor(channel, input)) return "opted_out";
   return null;
 }
@@ -134,6 +131,8 @@ export type PlanReasonCode =
   | "whatsapp_unchecked"
   | "sms_fallback"
   | "sms_instead_of_whatsapp"
+  /** The SMS fallback went out because the WhatsApp provider rejected or failed the message (see whatsapp_error). */
+  | "whatsapp_failed"
   | "email_given";
 
 /** One channel of the routing plan, with the reason for the decision. */
@@ -149,6 +148,8 @@ export interface PlanEntry {
   fallback_after_minutes?: number;
   /** WhatsApp skipped because its instance is disconnected: since when. */
   disconnected_since?: string;
+  /** whatsapp_failed: the normalized delivery error WhatsApp failed with, e.g. whatsapp_template_required. */
+  whatsapp_error?: string;
 }
 
 export interface ExplainOptions {

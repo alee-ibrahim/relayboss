@@ -241,12 +241,12 @@ or `skip`, with a `reason_code` and a plain `reason`.
 | `on_whatsapp` | send | The cached lookup says the number is on WhatsApp; `checked_at` says when. |
 | `whatsapp_unchecked` | send | Not checked yet: checked just before sending; SMS is used if it is not on WhatsApp. |
 | `sms_fallback` | fallback | SMS goes out if WhatsApp fails or is not delivered within `fallback_after_minutes` of being sent. |
+| `whatsapp_failed` | fallback | The SMS fallback went out because WhatsApp failed; `whatsapp_error` is the provider's actual error (e.g. `whatsapp_template_required`) and the reason quotes it. Replaces `sms_fallback` once WhatsApp has failed. |
 | `sms_instead_of_whatsapp` | send | WhatsApp cannot be used (see the reason); SMS straight away. |
 | `email_given` | send | An email address was given and the content has a subject. |
 | `requested` | send | Forced in `channels`. |
 | `no_address` | skip | No phone number / email address for this channel. |
 | `no_content` | skip | The content cannot go out on this channel (email without `content.subject`). |
-| `meta_template_required` | skip | WhatsApp through Meta: business-initiated messages need a Meta-approved template, and RelayBoss relays the app's own content, so SMS is used instead. |
 | `opted_out` | skip | The recipient is on the opt-out list. |
 | `not_on_whatsapp` | skip | The number is known not to be on WhatsApp. |
 | `channel_not_allowed` | skip | The API key may not send on this channel. |
@@ -254,6 +254,11 @@ or `skip`, with a `reason_code` and a plain `reason`.
 | `whatsapp_disconnected` | skip | Auto mode: the sending WhatsApp instance (Evolution) is disconnected; `disconnected_since` says since when. SMS goes out instead. A WhatsApp delivery already queued when the instance went down is also skipped with this reason and handed to SMS. |
 
 A channel can also show `skip_reason.code = "whatsapp_delivered"`: the SMS fallback was not needed.
+
+RelayBoss does not guess whether a provider will accept a message: WhatsApp through Meta is sent like any other
+WhatsApp (the app's `whatsapp.meta.template` when given, else the text), and if Meta refuses it the SMS fallback
+says why (`whatsapp_failed`). Messages from older versions may still show `meta_template_required` (WhatsApp
+through Meta skipped up front); it is no longer produced.
 
 ## Delivery errors
 
@@ -300,10 +305,22 @@ The email address (or sender) is on Cloudflare's suppression list.
 
 The email bounced permanently.
 
+### whatsapp_template_required
+
+WhatsApp (Meta) refused free-form text: the recipient has not replied in the last 24 hours, so only an approved
+template may be sent (Meta 131047, also 470). Not retryable; in auto mode the SMS fallback goes out at once. To
+reach WhatsApp outside the window, send the app's approved template in `whatsapp.meta.template`.
+
+### whatsapp_template_invalid
+
+WhatsApp (Meta) rejected the template the app sent in `whatsapp.meta.template`: it does not exist, is not approved,
+is paused or disabled, has no translation for the language, or the parameters do not match (Meta 132xxx). Not
+retryable; in auto mode the SMS fallback goes out at once. `provider_message` holds Meta's details. Fix the template
+or its parameters in the app.
+
 ### outside_service_window
 
-WhatsApp only allows approved templates more than 24 hours after the recipient's last reply. RelayBoss does not
-send WhatsApp through Meta at all (see `meta_template_required`); this only comes from messages sent before that.
+*Legacy.* Recorded before `whatsapp_template_required` replaced it; no longer produced.
 
 ### provider_auth_failed
 
@@ -335,11 +352,11 @@ configured, WhatsApp display name not approved).
 
 ### template_not_approved
 
-*Alert.* The WhatsApp template is missing for the language, paused, disabled or rejected.
+*Legacy.* Recorded before `whatsapp_template_invalid` replaced it; no longer produced.
 
 ### template_params_invalid
 
-The template parameters do not match the approved WhatsApp template (count or format).
+*Legacy.* Recorded before `whatsapp_template_invalid` replaced it; no longer produced.
 
 ### content_rejected
 
@@ -408,15 +425,14 @@ MsgOwl's API is thin, so most of the mapping is defensive:
 | 368, 130497, 131031, 131048, 131064 | `provider_account_restricted` |
 | 131026 | `recipient_not_on_whatsapp` |
 | 131049, 131030 | `recipient_unreachable` |
-| 131047 | `outside_service_window` |
+| 131047, 470 | `whatsapp_template_required` |
 | 131050, 130403 | `recipient_opted_out` |
 | 131021 | `recipient_invalid` |
 | 1, 2, 131000, 131016, 133004, 131057, 2494100 | `provider_unavailable` |
 | 33, 131045, 133006, 133010 | `provider_not_configured` |
 | 131037 | `sender_not_approved` |
 | 131042 | `provider_balance_low` |
-| 132001, 132007, 132015, 132016 | `template_not_approved` |
-| 132000, 132005, 132012, 132018 | `template_params_invalid` |
+| 132000–132999 | `whatsapp_template_invalid` |
 | 131051 | `content_rejected` |
 | 131053 | `attachment_rejected` |
 | 100, 131008, 131009, 135000 | `provider_bad_request` |

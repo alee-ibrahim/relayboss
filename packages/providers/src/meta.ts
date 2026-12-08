@@ -33,15 +33,13 @@ const META_CODES: Array<[DeliveryErrorCode, number[], string?]> = [
   ["provider_account_restricted", [368, 130497, 131031, 131048, 131064]],
   ["recipient_not_on_whatsapp", [131026], "The number is not on WhatsApp (or its app is too old to receive the message)."],
   ["recipient_unreachable", [131049, 131030], "Meta did not deliver to this number (engagement limit, or not an allowed test number)."],
-  ["outside_service_window", [131047]],
+  ["whatsapp_template_required", [131047, 470], "More than 24 hours since the recipient last replied: WhatsApp only allows an approved template."],
   ["recipient_opted_out", [131050, 130403], "The recipient opted out of marketing messages or blocked the business."],
   ["recipient_invalid", [131021], "The recipient is the sending number itself."],
   ["provider_unavailable", [1, 2, 131000, 131016, 133004, 131057, 2494100]],
   ["provider_not_configured", [33, 131045, 133006, 133010], "The WhatsApp business number is not registered with the Cloud API."],
   ["sender_not_approved", [131037], "The WhatsApp business number has no approved display name."],
   ["provider_balance_low", [131042], "The WhatsApp Business Account has a payment problem."],
-  ["template_not_approved", [132001, 132007, 132015, 132016]],
-  ["template_params_invalid", [132000, 132005, 132012, 132018]],
   ["content_rejected", [131051]],
   ["attachment_rejected", [131053]],
   ["provider_bad_request", [100, 131008, 131009, 135000]],
@@ -57,6 +55,8 @@ export function classifyMetaError(code: number | undefined, httpStatus?: number)
     const hit = META_CODE_MAP.get(code);
     if (hit) return hit;
     if (code >= 200 && code <= 299) return { kind: "provider_auth_failed", reason: META_CODE_MAP.get(10)!.reason };
+    // 132xxx: template errors (does not exist, not approved, paused, wrong language, parameter mismatch).
+    if (code >= 132000 && code <= 132999) return { kind: "whatsapp_template_invalid" };
   }
   if (httpStatus === undefined) return { kind: code === undefined ? "delivery_failed" : "unknown_provider_error" };
   return { kind: classifyHttpStatus(httpStatus) };
@@ -153,18 +153,9 @@ export class MetaProvider implements WhatsAppProvider {
       await this.postMessage(from, { to: message.to, type, [type]: media });
     }
     let id: string;
-    if (message.template) {
-      id = await this.postMessage(from, {
-        to: message.to,
-        type: "template",
-        template: {
-          name: message.template.name,
-          language: { code: message.template.language },
-          components: message.template.params.length
-            ? [{ type: "body", parameters: message.template.params.map((text) => ({ type: "text", text })) }]
-            : [],
-        },
-      });
+    if (message.meta?.template) {
+      // Relayed exactly as the app gave it, in the Cloud API's own shape.
+      id = await this.postMessage(from, { to: message.to, type: "template", template: message.meta.template });
     } else {
       id = await this.postMessage(from, { to: message.to, type: "text", text: { body: message.text, preview_url: false } });
     }

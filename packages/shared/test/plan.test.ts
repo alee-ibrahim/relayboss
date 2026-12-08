@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { explainPlan, overallStatus, planDeliveries, publicStatus, type Channel, type PlanInput } from "../src/index";
+import { explainPlan, overallStatus, planDeliveries, publicStatus, skipReasonText, type Channel, type PlanInput } from "../src/index";
 
 const all = new Set<Channel>(["whatsapp", "sms", "email"]);
 const base: PlanInput = {
@@ -104,16 +104,15 @@ describe("explainPlan", () => {
     ]);
   });
 
-  it("WhatsApp through Meta is skipped and SMS goes instead", () => {
-    const plan = explain({ ...base, onWhatsapp: true, email: null, blocked: { whatsapp: "meta_template_required" } }, checkedAt);
+  it("relays WhatsApp whatever the provider: no pre-emptive skip, SMS only as the fallback", () => {
+    const plan = explain({ ...base, onWhatsapp: true, email: null }, checkedAt);
     expect(plan.map((e) => [e.channel, e.decision, e.reason_code])).toEqual([
-      ["whatsapp", "skip", "meta_template_required"],
-      ["sms", "send", "sms_instead_of_whatsapp"],
+      ["whatsapp", "send", "on_whatsapp"],
+      ["sms", "fallback", "sms_fallback"],
       ["email", "skip", "no_address"],
     ]);
-    expect(plan[0]?.reason).toMatch(/^whatsapp skipped: Meta requires an approved template/);
-    const explicit = planDeliveries({ ...base, requested: ["whatsapp"], blocked: { whatsapp: "meta_template_required" } });
-    expect(explicit.deliveries).toEqual([{ channel: "whatsapp", status: "skipped", reason: "meta_template_required" }]);
+    // Older messages may still carry the retired skip reason; it keeps its text.
+    expect(skipReasonText("whatsapp", "meta_template_required")).toMatch(/Meta requires an approved template/);
   });
 
   it("explicit channel without a provider is skipped", () => {

@@ -12,6 +12,23 @@ export interface MessageContent {
   markdown?: string | null;
   sms?: string | null;
   whatsapp?: string | null;
+  /**
+   * WhatsApp through Meta: the app's own Cloud API payload (`whatsapp.meta` on the request), relayed unchanged.
+   * Evolution ignores it.
+   */
+  whatsapp_meta?: WhatsAppMetaPayload | null;
+}
+
+/** A Meta Cloud API `template` object, exactly as Meta defines it. */
+export interface MetaTemplatePayload {
+  name: string;
+  language: { code: string; [k: string]: unknown };
+  components?: Array<Record<string, unknown>>;
+  [k: string]: unknown;
+}
+
+export interface WhatsAppMetaPayload {
+  template?: MetaTemplatePayload;
 }
 
 const has = (s: string | null | undefined): s is string => typeof s === "string" && s.trim().length > 0;

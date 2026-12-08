@@ -22,6 +22,9 @@ export type DeliveryErrorCode =
   | "recipient_unreachable"
   | "recipient_suppressed"
   | "recipient_bounced"
+  | "whatsapp_template_required"
+  | "whatsapp_template_invalid"
+  /** Legacy: deliveries from before whatsapp_template_required. */
   | "outside_service_window"
   | "provider_auth_failed"
   | "provider_balance_low"
@@ -29,6 +32,7 @@ export type DeliveryErrorCode =
   | "provider_account_restricted"
   | "provider_not_configured"
   | "sender_not_approved"
+  /** Legacy: deliveries from before whatsapp_template_invalid. */
   | "template_not_approved"
   | "template_params_invalid"
   | "content_rejected"
@@ -56,9 +60,22 @@ export interface MessageContent {
   whatsapp?: string;
 }
 
+/** A WhatsApp Cloud API template object exactly as Meta defines it; relayed unchanged. */
+export interface MetaTemplate {
+  name: string;
+  language: { code: string; [k: string]: unknown };
+  components?: Array<{ type: string; [k: string]: unknown }>;
+  [k: string]: unknown;
+}
+
 export interface SendMessageRequest {
   to: { phone?: string; email?: string };
   content: MessageContent;
+  /**
+   * Provider-specific WhatsApp payloads, relayed as given. `meta.template` is sent to the Meta Cloud API instead of
+   * the text (needed outside the 24-hour window); Evolution ignores it.
+   */
+  whatsapp?: { meta?: { template: MetaTemplate } };
   /** "auto" (default) or a forced list. */
   channels?: "auto" | Channel[];
   /** Ids from uploadAttachment(). */
@@ -76,6 +93,8 @@ export interface PlanEntry {
   fallback_after_minutes?: number;
   /** WhatsApp skipped because its instance is disconnected: since when. */
   disconnected_since?: string;
+  /** reason_code whatsapp_failed: the delivery error WhatsApp failed with, e.g. whatsapp_template_required. */
+  whatsapp_error?: string;
 }
 
 export interface ChannelError {
