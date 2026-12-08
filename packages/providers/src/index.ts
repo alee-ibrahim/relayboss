@@ -5,3 +5,4 @@ export * from "./evolution";
 export * from "./meta";
 export * from "./msgowl";
 export * from "./cloudflare-email";
+export * from "./cloudflare-email-events";

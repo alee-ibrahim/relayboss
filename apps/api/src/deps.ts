@@ -1,5 +1,6 @@
 import {
   CloudflareEmailProvider,
+  CloudflareQueueConsumer,
   EvolutionProvider,
   MetaProvider,
   MsgOwlProvider,
@@ -20,6 +21,8 @@ export interface Providers {
   meta?: MetaProvider;
   /** Set when WHATSAPP_PROVIDER=evolution; used by the internal webhook route. */
   evolution?: EvolutionProvider;
+  /** Cloudflare Queue with Email Sending delivery events (when CLOUDFLARE_EMAIL_EVENTS_QUEUE_ID is set). */
+  emailEvents?: CloudflareQueueConsumer;
 }
 
 /** The subset of pg-boss the app uses; lets tests pass a stub. */
@@ -62,6 +65,13 @@ export function createProviders(c: Config): Providers {
   }
   if (c.EMAIL_PROVIDER === "cloudflare") {
     p.email = new CloudflareEmailProvider({ accountId: c.CLOUDFLARE_ACCOUNT_ID!, apiToken: c.CLOUDFLARE_API_TOKEN! });
+    if (c.CLOUDFLARE_EMAIL_EVENTS_QUEUE_ID && c.CLOUDFLARE_QUEUES_API_TOKEN) {
+      p.emailEvents = new CloudflareQueueConsumer({
+        accountId: c.CLOUDFLARE_ACCOUNT_ID!,
+        queueId: c.CLOUDFLARE_EMAIL_EVENTS_QUEUE_ID,
+        apiToken: c.CLOUDFLARE_QUEUES_API_TOKEN,
+      });
+    }
   }
   return p;
 }

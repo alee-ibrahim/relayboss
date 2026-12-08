@@ -110,6 +110,14 @@ const schema = z.object({
     .trim()
     .default(DEFAULT_THAANA_FONT_CSS)
     .refine((v) => v === "" || /^https:\/\/[^\s"'<>]+$/i.test(v), "an https URL of a stylesheet, or empty for none"),
+  /**
+   * Delivery events from Cloudflare Email Service: the id of the Cloudflare Queue that an Email Sending event
+   * subscription publishes to (delivered, deferred, bounced, failed, rejected, complained). RelayBoss pulls it every
+   * minute over the Queues HTTP pull API. Unset = no events (email stays "sent" once Cloudflare accepted it).
+   */
+  CLOUDFLARE_EMAIL_EVENTS_QUEUE_ID: z.string().trim().optional(),
+  /** API token with Queues Read and Write on CLOUDFLARE_ACCOUNT_ID (pull and acknowledge). Required with the queue id. */
+  CLOUDFLARE_QUEUES_API_TOKEN: z.string().trim().optional(),
 
   OIDC_ISSUER: z.string().optional(),
   OIDC_CLIENT_ID: z.string().optional(),
@@ -150,6 +158,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
   need(c.WHATSAPP_PROVIDER === "meta", ["META_ACCESS_TOKEN", "META_PHONE_NUMBER_ID", "META_APP_SECRET", "META_VERIFY_TOKEN"]);
   need(c.SMS_PROVIDER === "msgowl", ["MSGOWL_ACCESS_KEY", "MSGOWL_SENDER_ID"]);
   need(c.EMAIL_PROVIDER === "cloudflare", ["CLOUDFLARE_ACCOUNT_ID", "CLOUDFLARE_API_TOKEN", "EMAIL_FROM"]);
+  need(c.EMAIL_PROVIDER === "cloudflare" && Boolean(c.CLOUDFLARE_EMAIL_EVENTS_QUEUE_ID), ["CLOUDFLARE_QUEUES_API_TOKEN"]);
   need(!c.ADMIN_AUTH_DISABLED, ["OIDC_ISSUER", "OIDC_CLIENT_ID"]);
   parseFxRates(c.COST_FX_RATES);
   const branding = DEPRECATED_EMAIL_BRAND.filter((k) => env[k]?.trim());

@@ -191,7 +191,7 @@ export function MessageDetailPage() {
   const detail = useQuery({
     queryKey: ["message", id],
     queryFn: async () => unwrap(await api.messages[":id"].$get({ param: { id } })),
-    refetchInterval: (q) => (q.state.data && ["queued", "sending"].includes(q.state.data.status) ? 10_000 : false),
+    refetchInterval: (q) => (q.state.data && ["queued", "sending", "sent"].includes(q.state.data.status) ? 10_000 : false),
   });
   const download = useMutation({
     mutationFn: async (a: { id: string; filename: string }) => downloadAttachment(id, a),

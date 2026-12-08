@@ -19,6 +19,7 @@ import { NativeSelect, NativeSelectOption } from "@/components/ui/native-select"
 import { Skeleton } from "@/components/ui/skeleton";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { api, unwrap } from "@/lib/api";
+import { deliveryTotals } from "@/lib/delivery";
 import { fmtDuration, fmtPercent, localDayIso } from "@/lib/format";
 import { stickyCol } from "@/lib/responsive";
 
@@ -98,6 +99,7 @@ export function AnalyticsPage() {
   const error = volume.error ?? channels.error ?? breakdown.error;
   const wa = channels.data?.channels.find((c) => c.channel === "whatsapp");
   const totals = breakdown.data?.totals;
+  const dt = deliveryTotals(channels.data);
   const rates = (channels.data?.channels ?? []).map((c) => ({
     channel: CHANNEL_LABEL[c.channel] ?? c.channel,
     delivered: c.delivery_rate === null ? 0 : Math.round(c.delivery_rate * 1000) / 10,
@@ -162,8 +164,8 @@ export function AnalyticsPage() {
         <Kpi title="Messages" value={totals ? String(totals.total) : "-"} note={totals ? `${totals.in_flight} in flight` : undefined} />
         <Kpi
           title="Delivered"
-          value={totals ? fmtPercent(totals.total ? totals.delivered / totals.total : null) : "-"}
-          note={totals ? `${totals.delivered} delivered, ${totals.partial} partly` : undefined}
+          value={dt ? fmtPercent(dt.rate) : "-"}
+          note={dt ? `${dt.delivered} of ${dt.settled} deliveries${dt.accepted ? `, ${dt.accepted} awaiting receipt` : ""}` : undefined}
         />
         <Kpi
           title="Failed"

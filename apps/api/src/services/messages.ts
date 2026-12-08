@@ -47,6 +47,7 @@ export const QUEUES = {
   cleanup: "cleanup-attachments",
   redact: "redact-message-content",
   whatsappConnection: "whatsapp-connection",
+  emailEvents: "email-events",
 } as const;
 
 /** Status webhook event types. */
@@ -329,18 +330,23 @@ export async function createMessage(deps: Deps, app: AppRow, input: SendInput, o
   return { view: viewMessage(deps, { message: result.m, deliveries: result.ds, events: result.events }), created: true as const };
 }
 
-/** Recompute a message's status from its live (not superseded) deliveries. */
+/**
+ * Recompute a message's status from its live (not superseded) deliveries. Runs after every delivery update; the
+ * message row is locked while it reads the deliveries, so two updates landing together cannot leave a stale status.
+ */
 export async function refreshMessageStatus(deps: Pick<Deps, "db">, messageId: string) {
-  const ds = await deps.db
-    .select({ status: deliveries.status })
-    .from(deliveries)
-    .where(and(eq(deliveries.messageId, messageId), isNull(deliveries.supersededBy)));
-  const status = aggregateMessageStatus(ds.map((d) => d.status));
-  const [before] = await deps.db.select({ status: messages.status }).from(messages).where(eq(messages.id, messageId));
-  if (before?.status !== status) {
-    await deps.db.update(messages).set({ status, updatedAt: new Date() }).where(eq(messages.id, messageId));
-  }
-  return { status, changed: before?.status !== status };
+  return deps.db.transaction(async (tx) => {
+    const [before] = await tx.select({ status: messages.status }).from(messages).where(eq(messages.id, messageId)).for("update");
+    const ds = await tx
+      .select({ status: deliveries.status })
+      .from(deliveries)
+      .where(and(eq(deliveries.messageId, messageId), isNull(deliveries.supersededBy)));
+    const status = aggregateMessageStatus(ds.map((d) => d.status));
+    if (before && before.status !== status) {
+      await tx.update(messages).set({ status, updatedAt: new Date() }).where(eq(messages.id, messageId));
+    }
+    return { status, changed: Boolean(before) && before?.status !== status };
+  });
 }
 
 const EVENT_FOR: Partial<Record<DeliveryStatus, WebhookEventType>> = {
@@ -377,16 +383,19 @@ export async function applyDeliveryStatus(
     raw?: Record<string, unknown>;
     /** Cost to record (at send, or from a provider billing report). */
     cost?: CostRecord;
+    /** When the provider says it happened (delivery events); default now. Used for sent_at/delivered_at. */
+    at?: Date;
   } = {},
 ) {
   const status = nextDeliveryStatus(delivery.status, incoming);
   const changed = status !== delivery.status;
   const now = new Date();
+  const at = extra.at && !Number.isNaN(extra.at.getTime()) && extra.at <= now ? extra.at : now;
   const patch: Partial<DeliveryRow> = { updatedAt: now };
   if (changed) {
     patch.status = status;
-    if ((status === "sent" || status === "delivered" || status === "read") && !delivery.sentAt) patch.sentAt = now;
-    if ((status === "delivered" || status === "read") && !delivery.deliveredAt) patch.deliveredAt = now;
+    if ((status === "sent" || status === "delivered" || status === "read") && !delivery.sentAt) patch.sentAt = at;
+    if ((status === "delivered" || status === "read") && !delivery.deliveredAt) patch.deliveredAt = at;
   }
   if (extra.provider) patch.provider = extra.provider;
   if (extra.providerMessageId) patch.providerMessageId = extra.providerMessageId;
@@ -402,7 +411,11 @@ export async function applyDeliveryStatus(
     };
   }
   if (extra.cost) Object.assign(patch, costColumns(extra.cost));
-  if (!changed && !extra.providerMessageId && !extra.response && !extra.raw && !extra.cost) return delivery;
+  if (!changed && !extra.providerMessageId && !extra.response && !extra.raw && !extra.cost) {
+    // Nothing new for the delivery, but keep the message status in step (heals rows written by older versions).
+    await refreshMessageStatus(deps, delivery.messageId);
+    return delivery;
+  }
 
   const [updated] = await deps.db.update(deliveries).set(patch).where(eq(deliveries.id, delivery.id)).returning();
   if (changed) {

@@ -2,6 +2,7 @@ import * as Sentry from "@sentry/node";
 import { PgBoss, type Job } from "pg-boss";
 import type { Deps } from "../deps";
 import { cleanupAttachments } from "../services/attachments";
+import { pollEmailEvents } from "../services/email-events";
 import { QUEUES, type NotifyJob } from "../services/messages";
 import { redactExpiredContent } from "../services/retention";
 import { pollWhatsappConnections } from "../services/whatsapp-connection";
@@ -31,6 +32,7 @@ export async function createQueues(boss: PgBoss) {
   await boss.createQueue(QUEUES.cleanup, { retryLimit: 1 });
   await boss.createQueue(QUEUES.redact, { retryLimit: 1, expireInSeconds: 3600 });
   await boss.createQueue(QUEUES.whatsappConnection, { retryLimit: 0, expireInSeconds: 120 });
+  await boss.createQueue(QUEUES.emailEvents, { retryLimit: 0, expireInSeconds: 120 });
 }
 
 function each<T>(fn: (job: Job<T>) => Promise<void>) {
@@ -89,7 +91,17 @@ export async function startWorkers(boss: PgBoss, deps: Deps) {
       await pollWhatsappConnections(deps);
     }),
   );
+  await boss.work(
+    QUEUES.emailEvents,
+    each(async () => {
+      const r = await pollEmailEvents(deps);
+      if (r.pulled) console.info(`email events: pulled ${r.pulled}, applied ${r.applied}, unknown ${r.unknown}, ignored ${r.ignored}`);
+    }),
+  );
   await boss.schedule(QUEUES.pollSms, "* * * * *");
+  // Cloudflare Email Service delivery events (Queues HTTP pull); a no-op when no events queue is configured.
+  if (deps.providers.emailEvents) await boss.schedule(QUEUES.emailEvents, "* * * * *");
+  else await boss.unschedule(QUEUES.emailEvents).catch(() => undefined);
   // Safety net for missed CONNECTION_UPDATE webhooks.
   await boss.schedule(QUEUES.whatsappConnection, "*/5 * * * *");
   await boss.schedule(QUEUES.cleanup, "17 3 * * *");
