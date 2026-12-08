@@ -43,6 +43,13 @@
       "when": 1796729637298,
       "tag": "0005_content_only",
       "breakpoints": true
+    },
+    {
+      "idx": 6,
+      "version": "7",
+      "when": 1796736556575,
+      "tag": "0006_cost_tracking",
+      "breakpoints": true
     }
   ]
 }

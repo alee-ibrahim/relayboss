@@ -41,7 +41,20 @@ provider adapters, attachment storage and an admin UI. Deferred:
 - [ ] Evolution QR pairing from the WhatsApp page.
 - [ ] Message log CSV export.
 
+## Cost
+
+- [ ] Confirm whether MsgOwl's message record can report cost or part count (none documented); RelayBoss reads
+      `cost`/`price`/`credits`/`parts`/`segments` if present, else estimates from segments.
+- [ ] Per-country SMS rates (today one per-segment rate) and Meta rates per market.
+- [ ] Cloudflare Email Service usage/billing API instead of the estimated free tier, once one exists.
+- [ ] Budgets and alerts per app (monthly cost limit).
+
 ## Done
+
+- [x] Cost tracking: cost, currency, units and source (`provider`/`estimated`) per delivery; rate table in env and
+      the admin UI with display currency and FX; recalculate estimates; cost analytics (over time by channel, by
+      app and sender, per message, month to date and projection, SMS balance days left), monthly CSV per app,
+      cost in the message detail, admin API and MCP `analytics_summary`.
 
 - [x] Per-app senders (email from-addresses, MsgOwl sender IDs, WhatsApp instance/number), `from` on send.
 - [x] Scoped API keys (`messages:send`, `messages:read`, `attachments:write`) with optional channel limits.

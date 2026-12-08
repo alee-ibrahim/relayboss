@@ -83,6 +83,20 @@ export const SentContentSchema = z
   })
   .openapi("SentContent", { description: "The content as handed to the provider" });
 
+export const DeliveryCostSchema = z
+  .object({
+    amount: z.number(),
+    currency: z.string(),
+    source: z.enum(["provider", "estimated"]).openapi({ description: "provider = reported by the provider; estimated = from the rate table" }),
+    units: z.number().openapi({ description: "SMS segments, WhatsApp billed messages, emails" }),
+    detail: z
+      .record(z.string(), z.unknown())
+      .openapi({ description: "How it was worked out: encoding, Meta category/billable, rate, email month_index/free_tier" }),
+    display_amount: z.number().nullable(),
+    display_currency: z.string().nullable(),
+  })
+  .openapi("DeliveryCost");
+
 export const DeliveryDetailSchema = z.object({
   id: z.string(),
   channel: z.enum(CHANNELS),
@@ -102,6 +116,7 @@ export const DeliveryDetailSchema = z.object({
   delivered_at: z.string().nullable(),
   content: SentContentSchema.nullable(),
   provider_response: z.record(z.string(), z.unknown()).nullable(),
+  cost: DeliveryCostSchema.nullable().openapi({ description: "Cost of this delivery; null when it was never sent" }),
 });
 
 export const MessageDetailSchema = z
@@ -222,3 +237,133 @@ export const BreakdownSchema = z
   })
   .openapi("AnalyticsBreakdown", { description: "Message totals, top apps, and failures by reason" });
 export type Breakdown = z.output<typeof BreakdownSchema>;
+
+// --- Cost ---------------------------------------------------------------------------------------------------------
+
+const currencyCode = z
+  .string()
+  .regex(/^[A-Z]{3}$/, "a 3-letter currency code such as MVR or USD")
+  .openapi({ example: "MVR" });
+const price = z.number().nonnegative().max(1_000_000);
+
+export const CostRatesSchema = z
+  .object({
+    display_currency: currencyCode.openapi({ description: "Currency analytics are shown in" }),
+    fx: z
+      .record(currencyCode, z.number().positive().max(1_000_000))
+      .openapi({ description: "Display-currency units per 1 unit of each other currency, e.g. { \"USD\": 15.42 }" }),
+    sms: z.object({ per_segment: price, currency: currencyCode }).openapi({ description: "SMS (MsgOwl): price per segment" }),
+    whatsapp_evolution: z
+      .object({ per_message: price, currency: currencyCode })
+      .openapi({ description: "WhatsApp through Evolution: normally 0 (no per-message charge)" }),
+    whatsapp_meta: z
+      .object({ marketing: price, utility: price, authentication: price, service: price, currency: currencyCode })
+      .openapi({ description: "WhatsApp through Meta: price per billable message by pricing category" }),
+    email: z
+      .object({ per_1000: price, free_per_month: z.number().int().nonnegative().max(100_000_000), currency: currencyCode })
+      .openapi({ description: "Email (Cloudflare): price per 1,000 after the free emails of each calendar month (UTC)" }),
+  })
+  .openapi("CostRates");
+export type CostRates = z.output<typeof CostRatesSchema>;
+
+export const CostRatesViewSchema = z
+  .object({
+    rates: CostRatesSchema.openapi({ description: "Rates in effect" }),
+    defaults: CostRatesSchema.openapi({ description: "Rates from the environment (COST_*)" }),
+    source: z.enum(["env", "settings"]).openapi({ description: "settings = an admin changed the rates in the UI" }),
+    updated_at: z.string().nullable(),
+    updated_by: z.string().nullable(),
+  })
+  .openapi("CostRatesView");
+export type CostRatesView = z.output<typeof CostRatesViewSchema>;
+
+export const RecalculateInput = z
+  .object({
+    from: isoDate.optional().openapi({ description: "Recalculate deliveries sent from this calendar month (UTC). Default: all" }),
+    to: isoDate.optional().openapi({ description: "Up to (exclusive). Default: now" }),
+  })
+  .openapi("CostRecalculateInput");
+
+export const RecalculateResultSchema = z
+  .object({
+    updated: z.number().openapi({ description: "Deliveries whose estimated cost was rewritten" }),
+    filled: z.number().openapi({ description: "Sent deliveries without a cost that got one" }),
+    provider_kept: z.number().openapi({ description: "Provider-reported costs left as they are" }),
+    from: z.string().nullable(),
+    to: z.string(),
+  })
+  .openapi("CostRecalculateResult");
+
+const money = z.number().openapi({ description: "In display_currency" });
+
+export const CostSummarySchema = z
+  .object({
+    from: z.string(),
+    to: z.string(),
+    tz: z.string(),
+    bucket: z.enum(["hour", "day"]),
+    display_currency: z.string(),
+    points: z.array(z.object({ t: z.string(), whatsapp: money, sms: money, email: money, total: money })),
+    totals: z.object({
+      cost: money,
+      estimated_cost: money.openapi({ description: "Part of cost that is estimated from the rate table" }),
+      messages: z.number(),
+      delivered_messages: z.number(),
+      cost_per_message: money.nullable(),
+      cost_per_delivered_message: money.nullable(),
+    }),
+    channels: z.array(
+      z.object({
+        channel: z.enum(CHANNELS),
+        cost: money,
+        units: z.number().openapi({ description: "SMS segments, WhatsApp billed messages, emails" }),
+        deliveries: z.number().openapi({ description: "Deliveries with a recorded cost" }),
+        cost_per_delivery: money.nullable(),
+      }),
+    ),
+    apps: z.array(z.object({ app: z.string(), cost: money, units: z.number(), deliveries: z.number() })),
+    senders: z.array(
+      z.object({
+        channel: z.enum(CHANNELS),
+        sender: z.string().openapi({ description: "Sender ID, from-address or WhatsApp instance; \"default\" = the global one" }),
+        cost: money,
+        units: z.number(),
+        deliveries: z.number(),
+      }),
+    ),
+    month: z
+      .object({
+        month: z.string().openapi({ description: "YYYY-MM in tz" }),
+        month_to_date: money,
+        previous_month: money,
+        projected: money.openapi({ description: "Month-to-date cost extended to the end of the month at the current pace" }),
+        days_elapsed: z.number(),
+        days_in_month: z.number(),
+      })
+      .openapi({ description: "Current calendar month in tz (ignores from/to; honours app)" }),
+    sms_balance: z
+      .object({
+        provider: z.string(),
+        balance: z.number(),
+        currency: z.string().openapi({ description: "Assumed to be the SMS rate currency" }),
+        checked_at: z.string(),
+        daily_spend: z.number().nullable().openapi({ description: "Average SMS cost per day over the last 7 days, in the SMS rate currency" }),
+        days_left: z.number().nullable(),
+      })
+      .nullable()
+      .openapi({ description: "Last SMS provider balance (hourly check) and how long it lasts at the current pace" }),
+    unconverted: z
+      .array(z.object({ currency: z.string(), amount: z.number() }))
+      .openapi({ description: "Costs in currencies without an FX rate to display_currency (left out of the totals)" }),
+  })
+  .openapi("AnalyticsCost");
+export type CostSummary = z.output<typeof CostSummarySchema>;
+
+export const CostExportQuery = z.object({
+  month: z
+    .string()
+    .regex(/^\d{4}-(0[1-9]|1[0-2])$/, "YYYY-MM")
+    .optional()
+    .openapi({ description: "Calendar month (YYYY-MM). Default: the previous month" }),
+  tz: z.string().max(64).optional().openapi({ description: "IANA time zone the month is taken in. Default UTC" }),
+});

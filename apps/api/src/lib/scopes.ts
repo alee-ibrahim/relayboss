@@ -6,8 +6,8 @@ export type ApiKeyScope = (typeof API_KEY_SCOPES)[number];
 
 /**
  * Scopes an admin token (AI agents, scripts) can carry.
- * admin:read  = message log, delivery status, apps and senders, opt-outs, audit log.
- * admin:write = edit senders, add/remove opt-outs, send test messages.
+ * admin:read  = message log, delivery status, analytics and costs, apps and senders, opt-outs, audit log.
+ * admin:write = edit senders, add/remove opt-outs, send test messages, change cost rates, recalculate costs.
  * Creating API keys, apps or admin tokens always needs a signed-in admin.
  */
 export const ADMIN_SCOPES = ["admin:read", "admin:write"] as const;

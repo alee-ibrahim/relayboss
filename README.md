@@ -87,13 +87,13 @@ number, and API keys limited by scope and channel.
 <td valign="top">
 
 **Admin UI** — React + [shadcn/ui](https://ui.shadcn.com) behind any OIDC provider: message log with the
-content as sent, apps and keys, opt-outs, WhatsApp status, admin tokens and audit log.
+content as sent, analytics and per-delivery costs, apps and keys, opt-outs, WhatsApp status, admin tokens and audit log.
 
 </td>
 <td valign="top">
 
 **Built for AI agents** — scoped, expiring admin tokens and a [Model Context Protocol](https://modelcontextprotocol.io)
-endpoint, so agents can search the log, read analytics and send tests.
+endpoint, so agents can search the log, read analytics and costs, and send tests.
 
 </td>
 </tr>
@@ -486,7 +486,14 @@ All settings are environment variables; [`.env.example`](.env.example) is a comp
 | `WHATSAPP_PROVIDER` | `none` | `evolution`, `meta`, `none` — see [Providers](#providers). |
 | `SMS_PROVIDER` | `none` | `msgowl`, `none`. |
 | `EMAIL_PROVIDER` | `none` | `cloudflare`, `none`. |
-| `SMS_BALANCE_ALERT_BELOW` | `0` | Alert operators when the SMS balance drops below this (hourly check). `0` = off. |
+| `SMS_BALANCE_ALERT_BELOW` | `0` | Alert operators when the SMS balance drops below this (hourly check, which also feeds the balance burn on *Costs*). `0` = no alert. |
+| **Cost** | | Defaults of the rate table; an admin can change them on the *Cost rates* page. See [Cost tracking](#cost-tracking). |
+| `COST_DISPLAY_CURRENCY` | `MVR` | Currency analytics and the CSV export add costs up in. |
+| `COST_FX_RATES` | `USD=15.42` | Display-currency units per 1 unit of each other currency, comma-separated (`USD=15.42,EUR=16.6`). |
+| `COST_SMS_PER_SEGMENT`, `COST_SMS_CURRENCY` | `0.2`, `MVR` | Price of one SMS segment. Set your MsgOwl rate. |
+| `COST_WHATSAPP_EVOLUTION_PER_MESSAGE`, `COST_WHATSAPP_EVOLUTION_CURRENCY` | `0`, `USD` | Evolution (WhatsApp Web) has no per-message charge. |
+| `COST_META_MARKETING`, `COST_META_UTILITY`, `COST_META_AUTHENTICATION`, `COST_META_SERVICE`, `COST_META_CURRENCY` | `0` each, `USD` | Meta price per billable message by pricing category (your market's rate card). |
+| `COST_EMAIL_PER_1000`, `COST_EMAIL_FREE_PER_MONTH`, `COST_EMAIL_CURRENCY` | `0.35`, `3000`, `USD` | Cloudflare Email Service: price per 1,000 after the free emails of each calendar month (UTC). |
 | `ALERT_WEBHOOK_URL` | empty | Receives operator alerts as JSON (balance low, credentials rejected, account restricted, WhatsApp instance disconnected/reconnected). |
 | **Admin** | | |
 | `OIDC_ISSUER`, `OIDC_CLIENT_ID` | — | OIDC provider with discovery; a public SPA client with redirect URI `https://<host>/`. |
@@ -546,11 +553,37 @@ Authentik, ...):
 
 | Page | What you can do |
 | --- | --- |
-| Message log | Search messages and follow each delivery, its provider id, fallback and errors. |
+| Message log | Search messages and follow each delivery, its provider id, fallback, errors and cost. |
+| Analytics | Volume, delivery/failure/fallback rates, time to deliver, top apps, failures by reason. |
+| Costs | Cost over time by channel, by app and sender, per (delivered) message, month to date with projection, SMS balance and days left, monthly CSV per app. |
+| Cost rates | The rate table, display currency and exchange rates; recalculate estimates. |
 | Apps & keys | Apps, their senders, status webhooks and scoped API keys. |
 | Opt-outs | Phone numbers and email addresses that must not be contacted. |
 | Agents & audit | Admin tokens for AI agents and scripts, and the audit log of every admin change. |
 | WhatsApp | Provider connection status, and per instance: state, close reason, since when, last check; a banner while one is down. |
+
+## Cost tracking
+
+Every delivery records what it cost when it is sent, and again when the provider reports billing:
+`cost_amount`, `cost_currency`, `units` and `cost_source` — `provider` when the provider reported it, `estimated`
+when it comes from the rate table.
+
+| Channel | Units | How the cost is worked out |
+| --- | --- | --- |
+| SMS (MsgOwl) | segments: GSM-7 160/153 characters, UCS-2 (Thaana, emoji) 70/67 | segments × `COST_SMS_PER_SEGMENT`. MsgOwl's message record documents no cost or part count; if it ever returns one (`cost`, `price`, `credits`, `parts`, `segments`, ...), RelayBoss uses it (`provider`). |
+| WhatsApp (Evolution) | messages | `COST_WHATSAPP_EVOLUTION_PER_MESSAGE` (0: no per-message charge). |
+| WhatsApp (Meta) | billed messages | The `pricing` object of Meta's status webhooks: `billable: false` or a free type (service window, free entry point) and failed messages cost 0 (`provider`); billable messages cost the rate of their category (marketing, utility, authentication, service). |
+| Email (Cloudflare) | emails | 0 for the first `COST_EMAIL_FREE_PER_MONTH` emails of each calendar month (UTC), then `COST_EMAIL_PER_1000` / 1,000 each. |
+
+Each rate has its own currency; analytics add costs up in `COST_DISPLAY_CURRENCY` with `COST_FX_RATES` (default
+MVR, USD→MVR 15.42). Changing rates (env or the *Cost rates* page) applies to new deliveries only; **Recalculate
+estimates** re-prices estimated costs with the current rates (whole calendar months) and gives older deliveries a
+cost, keeping provider-reported ones. The *Costs* page also shows the last MsgOwl balance (read hourly) and how
+many days it lasts at the last 7 days' pace.
+
+Admin API: `GET /admin/api/analytics/cost`, `GET /admin/api/analytics/cost/export.csv?month=YYYY-MM` (cost per app
+for billing), `GET|PUT|DELETE /admin/api/settings/cost-rates`, `POST /admin/api/costs/recalculate`; the message
+detail has `cost` per delivery and MCP `analytics_summary` includes `cost`.
 
 ## AI agents: admin tokens and MCP
 
@@ -559,8 +592,8 @@ are stored hashed, expire (at most `ADMIN_TOKEN_MAX_DAYS`) and can be revoked.
 
 | Scope | Allows |
 | --- | --- |
-| `admin:read` | message log and delivery status, apps and senders, opt-outs, audit log, WhatsApp connection status |
-| `admin:write` | edit senders, add/remove opt-outs, send test messages |
+| `admin:read` | message log and delivery status, analytics and costs, apps and senders, opt-outs, audit log, WhatsApp connection status |
+| `admin:write` | edit senders, add/remove opt-outs, send test messages, change cost rates and recalculate estimates |
 
 Tokens can never create API keys, apps or other admin tokens. Every token request goes to the audit log.
 
