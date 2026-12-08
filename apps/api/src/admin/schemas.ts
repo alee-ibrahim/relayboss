@@ -364,11 +364,28 @@ export const CostSummarySchema = z
         daily_spend: z.number().nullable().openapi({
           description: "Average SMS cost per day over the last 7 days in currency (credits: daily_credits x per-segment rate, estimated)",
         }),
-        days_left: z.number().nullable().openapi({ description: "balance / daily_credits (credits) or balance / daily_spend (currency)" }),
+        days_left: z.number().nullable().openapi({
+          description:
+            "balance / account_daily_burn when there is balance history (days_left_basis=account), else balance / RelayBoss's own " +
+            "daily use, daily_credits or daily_spend (days_left_basis=relayboss)",
+        }),
+        days_left_basis: z.enum(["account", "relayboss"]).nullable().openapi({ description: "What days_left is based on; null when nothing is used" }),
         estimated_value: z.number().nullable().openapi({ description: "Credits: balance x per-segment rate in currency (estimated). Null for currency." }),
+        account_daily_burn: z.number().nullable().openapi({
+          description:
+            "Balance used per day by every system sharing the provider account (in unit): 7-day linear trend of the balance's drops, " +
+            "top-ups left out. Null until there are 6 hours of samples.",
+        }),
+        account_days_left: z.number().nullable().openapi({ description: "balance / account_daily_burn" }),
+        relayboss_daily: z.number().nullable().openapi({ description: "RelayBoss's own use per day in unit: daily_credits (credits) or daily_spend (currency)" }),
+        relayboss_share: z.number().nullable().openapi({ description: "relayboss_daily / account_daily_burn, 0-1" }),
+        alert_days: z.number().openapi({ description: "SMS_BALANCE_ALERT_DAYS: operators are alerted when account_days_left is below this (0 = off)" }),
+        history: z
+          .array(z.object({ t: z.string().openapi({ description: "Check time (ISO 8601)" }), balance: z.number() }))
+          .openapi({ description: "Balance at each hourly check over the last 30 days, oldest first" }),
       })
       .nullable()
-      .openapi({ description: "Last SMS provider balance (hourly check) and how long it lasts at the current pace" }),
+      .openapi({ description: "Last SMS provider balance (hourly check), its history and how long it lasts at the account's burn rate" }),
     unconverted: z
       .array(z.object({ currency: z.string(), amount: z.number() }))
       .openapi({ description: "Costs in currencies without an FX rate to display_currency (left out of the totals)" }),

@@ -3,6 +3,7 @@ import { sql } from "drizzle-orm";
 import {
   bigserial,
   boolean,
+  doublePrecision,
   index,
   integer,
   jsonb,
@@ -358,3 +359,19 @@ export const settings = pgTable("settings", {
   updatedBy: text("updated_by"),
   updatedAt: updatedAt(),
 });
+
+/**
+ * SMS provider balance over time, one row per hourly check, kept 90 days. The provider account can be shared with
+ * other systems, so the drop of this balance (not RelayBoss's own sends) gives the real burn rate and days left.
+ */
+export const smsBalanceSamples = pgTable(
+  "sms_balance_samples",
+  {
+    id: bigserial("id", { mode: "number" }).primaryKey(),
+    provider: text("provider").notNull(),
+    /** Credits or money, as MSGOWL_BALANCE_UNIT says. */
+    balance: doublePrecision("balance").notNull(),
+    checkedAt: timestamp("checked_at", { withTimezone: true }).notNull(),
+  },
+  (t) => [index("sms_balance_samples_checked_idx").on(t.checkedAt)],
+);
