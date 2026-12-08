@@ -35,6 +35,7 @@ export function testDeps(overrides: Partial<Deps> = {}): Deps {
     MSGOWL_SENDS_PER_MINUTE: 45,
     MSGOWL_BALANCE_UNIT: "credits",
     SMS_BALANCE_ALERT_BELOW: 0,
+    SMS_BALANCE_ALERT_DAYS: 14,
     COST_DISPLAY_CURRENCY: "MVR",
     COST_FX_RATES: "USD=15.42",
     COST_SMS_PER_SEGMENT: 0.2,

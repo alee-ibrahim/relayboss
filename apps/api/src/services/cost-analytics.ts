@@ -6,7 +6,7 @@ import { apps, deliveries, messages } from "../db/schema";
 import type { Deps } from "../deps";
 import { ApiError } from "../lib/errors";
 import { BUCKET_FORMAT, bucketKeys, inRange, isTimeZone, resolveRange, totalsQuery, type Range } from "./analytics";
-import { daysLeft, getRates, readSmsBalance, toDisplay } from "./cost";
+import { balanceBurn, BURN_WINDOW_DAYS, daysLeft, getRates, readBalanceSamples, readSmsBalance, toDisplay } from "./cost";
 
 /**
  * Cost analytics: deliveries' recorded costs summed per currency in SQL, then converted to the display currency
@@ -15,6 +15,8 @@ import { daysLeft, getRates, readSmsBalance, toDisplay } from "./cost";
 
 const DAY_MS = 86_400_000;
 const TOP_LIMIT = 10;
+/** Balance history returned for the chart. */
+const HISTORY_DAYS = 30;
 
 const costSum = sql<string>`coalesce(sum(${deliveries.costAmount}), 0)::float8`;
 const estimatedSum = sql<string>`coalesce(sum(${deliveries.costAmount}) filter (where ${deliveries.costSource} = 'estimated'), 0)::float8`;
@@ -258,6 +260,13 @@ export async function getCostSummary(deps: Pick<Deps, "db" | "config">, q: Analy
       const [spend] = await smsSpendQuery(deps.db, since, rates.sms.currency);
       dailySpend = spend ? Number(spend.cost) / 7 : 0;
     }
+    // The account can be shared with other systems: the balance's own drop is the real burn rate.
+    const samples = await readBalanceSamples(deps, new Date(now.getTime() - HISTORY_DAYS * DAY_MS));
+    const burnSince = now.getTime() - BURN_WINDOW_DAYS * DAY_MS;
+    const burn = balanceBurn(samples.filter((s) => s.t >= burnSince));
+    const ownDaily = unit === "credits" ? dailyCredits : dailySpend;
+    const accountDaysLeft = daysLeft(balance.balance, burn);
+    const ownDaysLeft = daysLeft(balance.balance, ownDaily);
     smsBalance = {
       provider: balance.provider,
       unit,
@@ -267,8 +276,15 @@ export async function getCostSummary(deps: Pick<Deps, "db" | "config">, q: Analy
       daily_credits: dailyCredits > 0 ? r4(dailyCredits) : null,
       credits_by_day: lastDays(now, r.tz, 7).map((day) => ({ day, credits: used.get(day) ?? 0 })),
       daily_spend: dailySpend > 0 ? r4(dailySpend) : null,
-      days_left: daysLeft(balance.balance, unit === "credits" ? dailyCredits : dailySpend),
+      days_left: accountDaysLeft ?? ownDaysLeft,
+      days_left_basis: accountDaysLeft !== null ? "account" : ownDaysLeft !== null ? "relayboss" : null,
       estimated_value: unit === "credits" ? r4(balance.balance * rates.sms.per_segment) : null,
+      account_daily_burn: burn === null ? null : r4(burn),
+      account_days_left: accountDaysLeft,
+      relayboss_daily: ownDaily > 0 ? r4(ownDaily) : null,
+      relayboss_share: burn ? r4(Math.min(1, ownDaily / burn)) : null,
+      alert_days: deps.config.SMS_BALANCE_ALERT_DAYS,
+      history: samples.map((s) => ({ t: new Date(s.t).toISOString(), balance: s.balance })),
     };
   }
 

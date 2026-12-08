@@ -7,6 +7,7 @@ import type { Db } from "../src/db/client";
 import * as schema from "../src/db/schema";
 import { checkSmsBalance } from "../src/jobs/deliver";
 import {
+  balanceBurn,
   computeCost,
   costAtSend,
   costFromReport,
@@ -154,7 +155,24 @@ describe("recording cost", () => {
     const { db, inserts } = fakeDb();
     const sms = { name: "msgowl", getBalance: async () => 130.63 } as unknown as SmsProvider;
     expect(await checkSmsBalance({ ...testDeps({ providers: { sms } }), db }, Date.now() + 10 * 3_600_000)).toBe(130.63);
-    expect(inserts).toEqual([expect.objectContaining({ key: "sms_balance", value: expect.objectContaining({ provider: "msgowl", balance: 130.63 }) })]);
+    expect(inserts).toEqual([
+      expect.objectContaining({ key: "sms_balance", value: expect.objectContaining({ provider: "msgowl", balance: 130.63 }) }),
+      expect.objectContaining({ provider: "msgowl", balance: 130.63, checkedAt: expect.any(Date) }),
+    ]);
+  });
+
+  it("alerts when the balance lasts fewer than SMS_BALANCE_ALERT_DAYS at the account burn rate", async () => {
+    const now = Date.now() + 50 * 3_600_000;
+    const day = 86_400_000;
+    // Other systems share the account: 1,000 credits a day gone, whatever RelayBoss sends.
+    const { db } = fakeDb([
+      [0, 1, 2, 3].map((i) => ({ checkedAt: new Date(now - (3 - i) * day), balance: 8_000 - i * 1_000 })),
+    ]);
+    const errors = vi.spyOn(console, "error").mockImplementation(() => {});
+    const sms = { name: "msgowl", getBalance: async () => 5_000 } as unknown as SmsProvider;
+    expect(await checkSmsBalance({ ...testDeps({ providers: { sms } }), db }, now)).toBe(5_000);
+    expect(errors).toHaveBeenCalledWith(expect.stringContaining("1000 credits a day, the msgowl balance lasts about 5 days, fewer than the alert threshold of 14 days"));
+    errors.mockRestore();
   });
 
   it("alerts in SMS credits when the balance is below SMS_BALANCE_ALERT_BELOW", async () => {
@@ -220,6 +238,20 @@ describe("cost analytics", () => {
     expect(lastDays(NOW, "UTC", 2)).toEqual(["2026-03-15", "2026-03-16"]);
   });
 
+  it("takes the account burn from the balance's drops, leaving top-ups out", () => {
+    const hour = 3_600_000;
+    const t0 = NOW.getTime() - 7 * 24 * hour;
+    // 50 credits an hour (1,200 a day) for 7 days, with a 10,000 credit top-up half way.
+    const samples = Array.from({ length: 169 }, (_, i) => ({ t: t0 + i * hour, balance: 20_000 - i * 50 + (i >= 84 ? 10_000 : 0) }));
+    const burn = balanceBurn([...samples].reverse())!;
+    expect(burn).toBeGreaterThan(1_170);
+    expect(burn).toBeLessThanOrEqual(1_200);
+    expect(balanceBurn(samples.slice(0, 2))).toBeNull(); // 1 hour of history is too little
+    expect(balanceBurn([{ t: t0, balance: 500 }])).toBeNull();
+    expect(balanceBurn([{ t: t0, balance: 500 }, { t: t0 + 24 * hour, balance: 500 }])).toBe(0);
+    expect(balanceBurn([{ t: t0, balance: 500 }, { t: t0 + 12 * hour, balance: 400 }])).toBeCloseTo(200);
+  });
+
   it("counts SMS credits from recorded segments per local day", () => {
     const q = smsCreditsQuery(sqlDb, NOW, "Indian/Maldives").toSQL();
     expect(q.sql).toMatch(/sum\([^)]*"units"\)/);
@@ -259,6 +291,13 @@ describe("cost analytics", () => {
         { day: "2026-03-14", credits: 300 },
         { day: "2026-03-15", credits: 400 },
       ], // SMS credits over 7 days -> 100 a day
+      // Balance samples (30 days): the one 8 days ago is outside the 7-day burn window (the rise after it is a top-up).
+      [
+        [8, 3_000],
+        [6, 10_000],
+        [4, 9_000],
+        [2, 8_000],
+      ].map(([d, balance]) => ({ checkedAt: new Date(Date.now() - d! * 86_400_000), balance })), // -> 500 a day
     ]);
     const res = await createApp(testDeps({ db })).request(
       "/admin/api/analytics/cost?from=2026-03-01T00:00:00Z&to=2026-03-04T00:00:00Z",
@@ -278,9 +317,25 @@ describe("cost analytics", () => {
         { app: "vms", cost: 2 },
       ],
       senders: [{ channel: "sms", sender: "Majlis", cost: 2 }],
-      sms_balance: { unit: "credits", balance: 7_000, currency: "MVR", daily_credits: 100, daily_spend: 20, days_left: 70, estimated_value: 1_400 },
+      sms_balance: {
+        unit: "credits",
+        balance: 7_000,
+        currency: "MVR",
+        daily_credits: 100,
+        daily_spend: 20,
+        estimated_value: 1_400,
+        // Other systems use the same account: the balance drops 500 a day, RelayBoss sends 100 of them.
+        account_daily_burn: 500,
+        account_days_left: 14,
+        days_left: 14,
+        days_left_basis: "account",
+        relayboss_daily: 100,
+        relayboss_share: 0.2,
+        alert_days: 14,
+      },
       unconverted: [{ currency: "EUR", amount: 5 }],
     });
+    expect((body as unknown as { sms_balance: { history: unknown[] } }).sms_balance.history).toHaveLength(4);
     expect(body.channels).toContainEqual({ channel: "email", cost: 15.42, units: 4000, deliveries: 4000, cost_per_delivery: 0.0039 });
     expect(body.month.month_to_date).toBe(15);
     expect(body.month.previous_month).toBe(40);
@@ -305,6 +360,8 @@ describe("cost analytics", () => {
     expect(res.status).toBe(200);
     const body = (await res.json()) as { sms_balance: { credits_by_day: unknown[] } };
     expect(body.sms_balance).toMatchObject({ unit: "currency", balance: 70, daily_credits: 50, daily_spend: 10, days_left: 7, estimated_value: null });
+    // No balance history yet: days left fall back to RelayBoss's own spend.
+    expect(body.sms_balance).toMatchObject({ days_left_basis: "relayboss", account_daily_burn: null, relayboss_daily: 10, relayboss_share: null, history: [] });
     expect(body.sms_balance.credits_by_day).toHaveLength(7);
   });
 
