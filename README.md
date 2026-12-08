@@ -29,7 +29,7 @@ Every internal app ends up needing "send this person a message". Without a share
 WhatsApp bridge, SMS client, email setup and retry logic — and nobody can say what was sent to whom.
 
 RelayBoss is that shared service. Your apps call **one HTTP API**; RelayBoss picks the channel — WhatsApp, SMS or
-email — relays the content your app sends (in a branded email layout when you send plain text or Markdown), falls
+email — relays the content your app sends (in a clean, unbranded email layout when you send plain text or Markdown), falls
 back to SMS when WhatsApp does not deliver, and keeps an audit log of everything. It runs as a single container next to Postgres and any
 S3-compatible store.
 
@@ -58,7 +58,7 @@ Switching is configuration only.
 <td valign="top">
 
 **Your content, every channel** — send `text` once, override it per channel (`sms`, `whatsapp`), and send email as
-your own `html` or as `text`/Markdown in a [React Email](https://react.email) layout with your brand. Dhivehi is
+your own `html` or as `text`/Markdown in a [React Email](https://react.email) layout with no RelayBoss branding (header and footer are yours to set). Dhivehi is
 detected and set right-to-left with Thaana fonts.
 
 </td>
@@ -328,13 +328,38 @@ still use `content`, and Evolution ignores it.
 | `subject` | Email subject. Required when the message goes out by email (`422 invalid_content` otherwise). |
 | `html` | Your own email HTML, relayed as is after sanitizing (scripts, event handlers, forms, `javascript:` links removed; 200 KB max). |
 | `markdown` | Email body as Markdown, rendered in the built-in layout. |
+| `email.layout` | Your header, footer and inbox preheader around a `text`/`markdown` email, or `false` for no layout (see below). |
 
-The built-in layout is a [React Email](https://react.email) layout with your brand (`EMAIL_BRAND_NAME`,
-`EMAIL_BRAND_LOGO_URL`, `EMAIL_BRAND_ACCENT`, `EMAIL_BRAND_FOOTER`): a plain white page with one centred column, a
-small brand mark, a hairline above the footer, and a dark version for mail apps that support it. Direction is set per
-paragraph, heading, list item and table cell: Dhivehi blocks (mostly Thaana) are right to left with Thaana fonts about
-1.3× the English size, so mixed English and Dhivehi emails read correctly; the whole email is right to left when the
-content is mainly Dhivehi. The inbox preview is the first line of `text`. To build your own HTML with the same components, use
+RelayBoss relays; branding is the app's decision. `text` and `markdown` emails are rendered in a clean
+[React Email](https://react.email) layout that adds **no header and no footer**: a plain white page with one centred
+column, and a dark version for mail apps that support it. Direction is set per paragraph, heading, list item and table
+cell: Dhivehi blocks (mostly Thaana) are right to left with Thaana fonts about 1.3× the English size, so mixed English
+and Dhivehi emails read correctly; the whole email is right to left when the content is mainly Dhivehi. The inbox
+preview is the first line of `text`.
+
+An app that wants a header or footer passes it per message (`html` is always relayed unchanged):
+
+```json
+"content": {
+  "subject": "Your receipt",
+  "text": "Thanks for your order 4711.",
+  "markdown": "Thanks for your order **4711**.",
+  "email": {
+    "layout": {
+      "header": { "name": "Example Shop", "logoUrl": "https://shop.example.com/logo.png", "href": "https://shop.example.com" },
+      "footer": "Example Shop, Male · [Unsubscribe](https://shop.example.com/u)",
+      "preheader": "Receipt for order 4711"
+    }
+  }
+}
+```
+
+`header.logoUrl` (https, at most 160 × 32 px) is shown instead of `header.name`; `footer` is Markdown, small and
+muted below a hairline. An admin can set a default header and footer per app (Apps page); a message's `email.layout`
+overrides it field by field (`"header": null` removes the default header). `"layout": false` sends no layout at all:
+Markdown as its plain HTML, `text` as a text-only email.
+
+To build your own HTML with the same components, use
 [`packages/email`](packages/email/src/index.ts) (`@relayboss/email`: `EmailLayout`, `EmailButton`, `TextBody`, `styleEmailHtml`, `renderEmail`, and
 every React Email component) and send the result as `content.html`:
 
@@ -342,7 +367,7 @@ every React Email component) and send the result as `content.html`:
 import { EmailLayout, Heading, Text, render } from "@relayboss/email";
 
 const html = await render(
-  <EmailLayout brand={{ name: "Example Shop", accentColor: "#0f766e" }}>
+  <EmailLayout header={{ name: "Example Shop", href: "https://shop.example.com" }}>
     <Heading>Your order has shipped</Heading>
     <Text>Order 4711 is on its way.</Text>
   </EmailLayout>,
@@ -505,11 +530,6 @@ All settings are environment variables; [`.env.example`](.env.example) is a comp
 | `OIDC_ADMIN_CLAIM`, `OIDC_ADMIN_VALUE` | `groups`, empty | Claim and value an admin must have. Empty value = any signed-in user. |
 | `ADMIN_AUTH_DISABLED` | `false` | Local development only. |
 | `ADMIN_TOKEN_MAX_DAYS` | `90` | Longest lifetime of an admin token. |
-| **Email layout** | | |
-| `EMAIL_BRAND_NAME` | empty | Shown at the top of text/Markdown emails (and the logo's alt text). |
-| `EMAIL_BRAND_LOGO_URL` | empty | HTTPS logo shown instead of the name (max 160 × 32 px). |
-| `EMAIL_BRAND_ACCENT` | `#2563eb` | Link colour, `#rgb` or `#rrggbb`. |
-| `EMAIL_BRAND_FOOTER` | empty | Small print at the bottom. |
 | **Error tracking** (optional) | | |
 | `SENTRY_DSN` | empty | Any Sentry-compatible server (Sentry, GlitchTip). Empty = off. |
 | `SENTRY_ENVIRONMENT`, `SENTRY_TRACES_SAMPLE_RATE` | `production`, `0` | Environment name and trace sampling. |

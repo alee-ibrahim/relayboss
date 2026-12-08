@@ -9,9 +9,11 @@ import {
   normalizeEmail,
   normalizePhone,
   phoneText,
+  resolveEmailLayout,
   planDeliveries,
   type Channel,
   type DeliveryStatus,
+  type EmailLayoutOptions,
   type MessageContent,
   type PlanInput,
   type RequestedChannels,
@@ -61,8 +63,8 @@ export interface NotifyJob {
 
 export interface SendInput {
   to: { phone?: string; email?: string };
-  /** What to send; `text` is the fallback for every channel. */
-  content: MessageContent;
+  /** What to send; `text` is the fallback for every channel. `email.layout`: the app's header/footer, or false. */
+  content: MessageContent & { email?: { layout?: EmailLayoutOptions | false } };
   /** Provider-specific WhatsApp payloads, relayed as given: `meta` goes to the Meta Cloud API unchanged. */
   whatsapp?: { meta?: WhatsAppMetaPayload };
   channels: RequestedChannels;
@@ -88,6 +90,7 @@ export function cleanContent(c: MessageContent): MessageContent {
     if (typeof v === "string" && v.trim()) out[k] = v;
   }
   if (c.whatsapp_meta?.template) out.whatsapp_meta = c.whatsapp_meta;
+  if (c.email_layout === false || (c.email_layout && Object.keys(c.email_layout).length)) out.email_layout = c.email_layout;
   if (c.html?.trim()) {
     const html = sanitizeEmailHtml(c.html);
     if (html.trim()) out.html = html;
@@ -206,7 +209,14 @@ export async function createMessage(deps: Deps, app: AppRow, input: SendInput, o
     if (existing) return replay(deps, existing, hash);
   }
 
-  const content = cleanContent({ ...input.content, whatsapp_meta: input.whatsapp?.meta ?? null });
+  const { email: emailOptions, ...given } = input.content;
+  const content = cleanContent({
+    ...given,
+    whatsapp_meta: input.whatsapp?.meta ?? null,
+    // The app's default layout (set by an admin) under the message's own; fixed now, so a later change to the app
+    // does not alter queued or retried messages.
+    email_layout: resolveEmailLayout(app.emailLayout, emailOptions?.layout) ?? null,
+  });
 
   const allowed = options.allowedChannels?.length ? new Set<Channel>(options.allowedChannels) : null;
   if (allowed && input.channels !== "auto") {

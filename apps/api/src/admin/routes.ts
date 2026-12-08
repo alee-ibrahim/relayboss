@@ -1,6 +1,6 @@
 import { OpenAPIHono } from "@hono/zod-openapi";
 import { zValidator } from "@hono/zod-validator";
-import { CHANNELS } from "@relayboss/shared";
+import { CHANNELS, resolveEmailLayout } from "@relayboss/shared";
 import { and, desc, eq, isNull, lt } from "drizzle-orm";
 import { randomBytes } from "node:crypto";
 import { z } from "zod";
@@ -23,6 +23,19 @@ const appSchema = z.object({
   statusWebhookUrl: z.url().nullable().optional(),
   rateLimitPerMinute: z.number().int().min(1).max(100_000).optional(),
   disabled: z.boolean().optional(),
+});
+
+/** An app's default email header/footer (messages can override it). RelayBoss adds none of its own. */
+export const appEmailLayoutSchema = z.object({
+  header: z
+    .object({
+      name: z.string().trim().max(100).optional(),
+      logoUrl: z.url({ protocol: /^https$/, error: "an https:// URL" }).max(2_000).optional(),
+      href: z.url({ protocol: /^https?$/, error: "an http(s):// URL" }).max(2_000).optional(),
+    })
+    .nullable()
+    .optional(),
+  footer: z.string().max(2_000).nullable().optional(),
 });
 
 export const senderSchema = z.object({
@@ -97,6 +110,19 @@ export function adminRoutes(deps: Deps) {
         const [row] = await db.update(apps).set({ whatsappSender: value }).where(eq(apps.id, c.req.param("id"))).returning({ id: apps.id });
         if (!row) throw new ApiError(404, "not_found", "app not found");
         return c.json({ id: row.id, whatsappSender: value });
+      },
+    )
+
+    .put(
+      "/apps/:id/email-layout",
+      zValidator("json", z.object({ emailLayout: appEmailLayoutSchema.nullable() }), zodHook),
+      async (c) => {
+        const given = c.req.valid("json").emailLayout;
+        const resolved = given ? resolveEmailLayout(null, given) : undefined;
+        const value = resolved || null;
+        const [row] = await db.update(apps).set({ emailLayout: value }).where(eq(apps.id, c.req.param("id"))).returning({ id: apps.id });
+        if (!row) throw new ApiError(404, "not_found", "app not found");
+        return c.json({ id: row.id, emailLayout: value });
       },
     )
 

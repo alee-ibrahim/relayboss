@@ -176,7 +176,7 @@ export async function runDelivery(deps: Deps, deliveryId: string, retryCount: nu
             fromName: emailNameOf(deps.config.EMAIL_FROM),
             replyTo: deps.config.EMAIL_REPLY_TO,
           };
-      const rendered = await renderEmailContent(deps.config, content);
+      const rendered = await renderEmailContent(content);
       await saveContent(
         deps,
         d.id,

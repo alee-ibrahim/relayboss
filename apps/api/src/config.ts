@@ -95,26 +95,6 @@ const schema = z.object({
   EMAIL_REPLY_TO: z.string().optional(),
   /** Comma-separated domains app email senders may use. Empty = only the domain of EMAIL_FROM. */
   EMAIL_ALLOWED_DOMAINS: z.string().default(""),
-  /** Built-in email layout (text and Markdown messages): brand name, logo, accent colour and footer. */
-  /** Empty values count as unset. */
-  EMAIL_BRAND_NAME: z
-    .string()
-    .max(100)
-    .optional()
-    .transform((v) => v?.trim() || undefined),
-  EMAIL_BRAND_LOGO_URL: z
-    .union([z.literal(""), z.url({ protocol: /^https$/, error: "an https:// URL" })])
-    .optional()
-    .transform((v) => v || undefined),
-  EMAIL_BRAND_ACCENT: z
-    .union([z.literal(""), z.string().regex(/^#(?:[0-9a-fA-F]{3}){1,2}$/, "a hex colour such as #2563eb")])
-    .optional()
-    .transform((v) => v || "#2563eb"),
-  EMAIL_BRAND_FOOTER: z
-    .string()
-    .max(500)
-    .optional()
-    .transform((v) => v?.trim() || undefined),
 
   OIDC_ISSUER: z.string().optional(),
   OIDC_CLIENT_ID: z.string().optional(),
@@ -157,8 +137,18 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
   need(c.EMAIL_PROVIDER === "cloudflare", ["CLOUDFLARE_ACCOUNT_ID", "CLOUDFLARE_API_TOKEN", "EMAIL_FROM"]);
   need(!c.ADMIN_AUTH_DISABLED, ["OIDC_ISSUER", "OIDC_CLIENT_ID"]);
   parseFxRates(c.COST_FX_RATES);
+  const branding = DEPRECATED_EMAIL_BRAND.filter((k) => env[k]?.trim());
+  if (branding.length) {
+    console.warn(
+      `${branding.join(", ")} ${branding.length > 1 ? "are" : "is"} no longer used and ignored: RelayBoss adds no email ` +
+        "branding. Apps send their own header/footer (content.email.layout) or an admin sets an app default.",
+    );
+  }
   return c;
 }
+
+/** Removed: RelayBoss relays and does not brand email. Still accepted (ignored, with a warning) so old configs start. */
+export const DEPRECATED_EMAIL_BRAND = ["EMAIL_BRAND_NAME", "EMAIL_BRAND_LOGO_URL", "EMAIL_BRAND_ACCENT", "EMAIL_BRAND_FOOTER"] as const;
 
 /** "USD=15.42, EUR=16.6" -> { USD: 15.42, EUR: 16.6 } (display-currency units per 1 unit). Throws on bad input. */
 export function parseFxRates(value: string): Record<string, number> {

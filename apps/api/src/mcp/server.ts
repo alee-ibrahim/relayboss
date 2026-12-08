@@ -12,6 +12,7 @@ import { addOptOut, listAppsWithSenders, removeOptOut } from "../services/admin"
 import { getAnalyticsSummary } from "../services/analytics";
 import { getCostSummary } from "../services/cost-analytics";
 import { getMessageLogDetail, listMessages } from "../services/message-log";
+import { EmailLayoutBody } from "../routes/v1";
 import { createMessage } from "../services/messages";
 import { getWhatsappStatus } from "../services/whatsapp-connection";
 
@@ -157,6 +158,7 @@ export function mcpTools(deps: Deps): McpTool[] {
           markdown: z.string().max(50_000).optional(),
           sms: z.string().min(1).max(2_000).optional(),
           whatsapp: z.string().min(1).max(4_096).optional(),
+          email: z.object({ layout: z.union([EmailLayoutBody, z.literal(false)]).optional() }).optional(),
         }),
         channels: z.union([z.literal("auto"), z.array(z.enum(CHANNELS)).min(1).max(3)]).default("auto"),
         from: z.object({ email: z.string().max(320).optional(), sms: z.string().max(11).optional() }).optional(),

@@ -15,6 +15,54 @@ import { createMessage, getMessage, viewMessage, WEBHOOK_EVENTS } from "../servi
 /** JSON bodies of /v1 requests are small; files go through POST /v1/attachments. */
 export const JSON_BODY_LIMIT = 1024 * 1024;
 
+/** Header, footer and preheader the app puts around a text/Markdown email. RelayBoss adds none of its own. */
+export const EmailLayoutBody = z
+  .object({
+    header: z
+      .object({
+        name: z.string().trim().max(100).optional().openapi({ description: "Shown at the top (and as the logo's alt text)" }),
+        logoUrl: z
+          .url({ protocol: /^https$/, error: "an https:// URL" })
+          .max(2_000)
+          .optional()
+          .openapi({ description: "HTTPS logo, shown instead of the name (at most 160 x 32 px)" }),
+        href: z
+          .url({ protocol: /^https?$/, error: "an http(s):// URL" })
+          .max(2_000)
+          .optional()
+          .openapi({ description: "Where the name or logo links to" }),
+      })
+      .nullable()
+      .optional()
+      .openapi({ description: "Header at the top. Default: none (or the app's default). null removes the app's default." }),
+    footer: z
+      .string()
+      .max(2_000)
+      .nullable()
+      .optional()
+      .openapi({ description: "Footer as Markdown, small and muted below a hairline. Default: none (or the app's default)." }),
+    preheader: z.string().trim().max(200).optional().openapi({ description: "Inbox preview line. Default: the first line of text." }),
+  })
+  .openapi("EmailLayout", {
+    description:
+      "What goes around a text/Markdown email. RelayBoss adds no header or footer of its own; fields given here " +
+      "override the app's default layout (set by an admin) field by field.",
+    example: { header: { name: "Example Shop", logoUrl: "https://shop.example.com/logo.png", href: "https://shop.example.com" }, footer: "Example Shop, Male · [Unsubscribe](https://shop.example.com/u)" },
+  });
+
+const EmailOptions = z
+  .object({
+    layout: z
+      .union([EmailLayoutBody, z.literal(false)])
+      .optional()
+      .openapi({
+        description:
+          "Header/footer/preheader around a `text` or `markdown` body, or `false` for no layout at all: Markdown is sent " +
+          "as plain HTML and `text` as a text-only email. (`html` is always relayed unchanged.)",
+      }),
+  })
+  .openapi("EmailOptions", { description: "Email-only options" });
+
 const ContentBody = z
   .object({
     subject: z.string().min(1).max(300).optional().openapi({ description: "Email subject. Required when the message goes out by email." }),
@@ -41,11 +89,13 @@ const ContentBody = z
       .max(4_096)
       .optional()
       .openapi({ description: "WhatsApp text (default: text). WhatsApp formatting (*bold*, _italic_) passes through." }),
+    email: EmailOptions.optional(),
   })
   .openapi("MessageContent", {
     description:
       "What to send. `text` is the fallback for every channel. Email: `html` is sent as given (sanitized); otherwise `markdown` " +
-      "or `text` is rendered in RelayBoss's React Email layout (right to left with Thaana fonts for Dhivehi).",
+      "or `text` is rendered in a clean, unbranded layout (right to left with Thaana fonts for Dhivehi). The app decides " +
+      "any header or footer with `email.layout`.",
   });
 
 /**
@@ -393,10 +443,28 @@ const sendRoute = createRoute({
           schema: SendMessageBody,
           examples: {
             text: {
-              summary: "Text everywhere (email in the built-in layout)",
+              summary: "Text everywhere (email in the clean layout, no header or footer)",
               value: {
                 to: { phone: "+960 7771234", email: "host@example.com" },
                 content: { subject: "Visitor at Gate 1", text: "Aisha is waiting for you at Gate 1." },
+              },
+            },
+            email_layout: {
+              summary: "Markdown email with the app's own header and footer (RelayBoss adds none)",
+              value: {
+                to: { email: "someone@example.com" },
+                content: {
+                  subject: "Your receipt",
+                  text: "Thanks for your order 4711.",
+                  markdown: "Thanks for your order **4711**.",
+                  email: {
+                    layout: {
+                      header: { name: "Example Shop", logoUrl: "https://shop.example.com/logo.png", href: "https://shop.example.com" },
+                      footer: "Example Shop, Male · [Unsubscribe](https://shop.example.com/u)",
+                      preheader: "Receipt for order 4711",
+                    },
+                  },
+                },
               },
             },
             dhivehi: {

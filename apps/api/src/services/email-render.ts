@@ -1,29 +1,34 @@
-import { markdownToHtml, renderEmail, type Brand } from "@relayboss/email";
+import { markdownToHtml, renderEmail } from "@relayboss/email";
 import type { MessageContent } from "@relayboss/shared";
-import type { Config } from "../config";
 import { sanitizeEmailHtml } from "../lib/sanitize";
 
-export function brandOf(config: Pick<Config, "EMAIL_BRAND_NAME" | "EMAIL_BRAND_LOGO_URL" | "EMAIL_BRAND_ACCENT" | "EMAIL_BRAND_FOOTER">): Brand {
-  return {
-    name: config.EMAIL_BRAND_NAME,
-    logoUrl: config.EMAIL_BRAND_LOGO_URL,
-    accentColor: config.EMAIL_BRAND_ACCENT,
-    footerText: config.EMAIL_BRAND_FOOTER,
-  };
-}
-
 /**
- * The email for a message: the app's own `html` unchanged (it was sanitized when the message was accepted),
- * otherwise `markdown` or `text` in the built-in React Email layout (right to left for Dhivehi).
+ * The email for a message. RelayBoss adds no branding of its own:
+ * - `html`: the app's own HTML, unchanged (it was sanitized when the message was accepted);
+ * - `markdown` or `text`: the clean layout (right to left for Dhivehi), with only the header, footer and preheader the
+ *   app gave (`email_layout`, resolved from the message and the app's default when the message was accepted);
+ * - `email_layout: false`: no layout at all, so Markdown goes as its plain HTML and text as a text-only email.
  * The plain-text part is always `text`.
  */
-export async function renderEmailContent(
-  config: Parameters<typeof brandOf>[0],
-  content: MessageContent,
-): Promise<{ subject: string; text: string; html: string }> {
+export async function renderEmailContent(content: MessageContent): Promise<{ subject: string; text: string; html: string | undefined }> {
   const subject = content.subject ?? "";
   if (content.html) return { subject, text: content.text, html: content.html };
   const bodyHtml = content.markdown ? sanitizeEmailHtml(markdownToHtml(content.markdown)) : undefined;
-  const out = await renderEmail({ subject, text: content.text, bodyHtml, brand: brandOf(config) });
+  const layout = content.email_layout;
+  if (layout === false) return { subject, text: content.text, html: bodyHtml };
+  const out = await renderEmail({
+    subject,
+    text: content.text,
+    bodyHtml,
+    header: layout?.header
+      ? {
+          name: layout.header.name ?? undefined,
+          logoUrl: layout.header.logoUrl ?? undefined,
+          href: layout.header.href ?? undefined,
+        }
+      : undefined,
+    footerHtml: layout?.footer ? sanitizeEmailHtml(markdownToHtml(layout.footer)) : undefined,
+    preview: layout?.preheader ?? undefined,
+  });
   return { subject, text: out.text, html: out.html };
 }

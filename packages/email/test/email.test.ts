@@ -10,18 +10,12 @@ describe("isDhivehi", () => {
 });
 
 describe("renderEmail", () => {
-  it("renders text in the branded layout, left to right, with the text part", async () => {
-    const out = await renderEmail({
-      subject: "Shipped",
-      text: "Hello Aisha,\n\nYour order has shipped.",
-      brand: { name: "Example Shop", accentColor: "#ff0000", footerText: "Example Shop, Male" },
-    });
+  it("renders text left to right, with the text part", async () => {
+    const out = await renderEmail({ subject: "Shipped", text: "Hello Aisha,\n\nYour order has shipped." });
     expect(out.dir).toBe("ltr");
     expect(out.text).toBe("Hello Aisha,\n\nYour order has shipped.");
     expect(out.html).toContain('dir="ltr"');
-    expect(out.html).toContain("Example Shop");
     expect(out.html).toContain("Your order has shipped.");
-    expect(out.html).toContain("a{color:#ff0000}");
     expect(out.html).toContain("font-size:16px");
   });
 
@@ -33,13 +27,6 @@ describe("renderEmail", () => {
     expect(out.html).toContain("Faruma");
   });
 
-  it("ignores an accent colour that is not a hex colour", async () => {
-    const out = await renderEmail({ subject: "s", text: "t", brand: { accentColor: "red}body{display:none" } });
-    // The preview text is hidden with display:none, so look for the injected rule itself.
-    expect(out.html).not.toContain("body{display:none");
-    expect(out.html).not.toContain("red}");
-  });
-
   it("places Markdown HTML in the layout", async () => {
     const html = markdownToHtml("# Hi\n\n**bold** and [link](https://example.com)");
     expect(html).toContain("<strong>bold</strong>");
@@ -49,9 +36,48 @@ describe("renderEmail", () => {
   });
 });
 
+describe("no RelayBoss branding", () => {
+  it("adds no header and no footer by default", async () => {
+    const out = await renderEmail({ subject: "S", text: "Hello" });
+    expect(out.html).not.toContain('class="rb-hr"');
+    expect(out.html).not.toContain("<img");
+    expect(out.html).not.toMatch(/relayboss/i);
+    expect(out.html).not.toContain("<a ");
+    // Only the one paragraph of content is text on the page.
+    expect(out.html.match(/class="rb-t"/g)).toHaveLength(1);
+  });
+
+  it("shows the app's header: name, linked", async () => {
+    const out = await renderEmail({ subject: "S", text: "Hello", header: { name: "Example Shop", href: "https://shop.example.com" } });
+    expect(out.html).toMatch(/<a href="https:\/\/shop.example.com"[^>]*>[\s\S]*Example Shop/);
+  });
+
+  it("shows the app's logo, and ignores a logo that is not https or a link that is not http(s)", async () => {
+    const out = await renderEmail({ subject: "S", text: "Hello", header: { name: "Shop", logoUrl: "https://example.com/l.png" } });
+    expect(out.html).toContain('src="https://example.com/l.png"');
+    expect(out.html).toContain('alt="Shop"');
+    const bad = await renderEmail({ subject: "S", text: "Hello", header: { name: "Shop", logoUrl: "http://x/l.png", href: "javascript:alert(1)" } });
+    expect(bad.html).not.toContain("<img");
+    expect(bad.html).not.toContain("javascript:");
+  });
+
+  it("shows only the app's footer, small and muted, after a hairline", async () => {
+    const out = await renderEmail({ subject: "S", text: "Hello", footerHtml: markdownToHtml("Example Org, Male · [Unsubscribe](https://example.com/u)") });
+    const footer = out.html.slice(out.html.indexOf('class="rb-hr"'));
+    expect(footer).toContain("Example Org, Male");
+    expect(footer).toContain('href="https://example.com/u"');
+    expect(footer).toMatch(/<p dir="ltr" style="[^"]*font-size:13px[^"]*color:#6b6b6b[^"]*" class="rb-m">/);
+  });
+
+  it("uses the app's preheader as the preview", async () => {
+    const out = await renderEmail({ subject: "S", text: "Hello", preview: "Your receipt inside" });
+    expect(out.html).toContain("Your receipt inside");
+  });
+});
+
 describe("clean layout", () => {
   it("has a plain white page with colour-scheme support and no grey band or coloured rule", async () => {
-    const out = await renderEmail({ subject: "S", text: "Hello", brand: { name: "Example", footerText: "Footer" } });
+    const out = await renderEmail({ subject: "S", text: "Hello", footerHtml: "<p>Footer</p>" });
     expect(out.html).toContain('<meta name="color-scheme" content="light dark"');
     expect(out.html).toContain('<meta name="supported-color-schemes" content="light dark"');
     expect(out.html).toContain("@media (prefers-color-scheme: dark)");
@@ -59,16 +85,6 @@ describe("clean layout", () => {
     expect(out.html).not.toMatch(/border-bottom:2px/);
     expect(out.html).toContain("max-width:560px");
     expect(out.html).toContain("1px solid #eaeaea");
-  });
-
-  it("shows only the configured footer text, and no footer when none is set", async () => {
-    const out = await renderEmail({ subject: "S", text: "Hello", brand: { name: "Example", footerText: "Example Org, Male" } });
-    const footer = out.html.slice(out.html.indexOf('class="rb-hr"'));
-    expect(footer).toContain("Example Org, Male");
-    expect(footer.replace(/<[^>]*>/g, "").trim()).toBe("Example Org, Male");
-    const none = await renderEmail({ subject: "S", text: "Hello", brand: { name: "Example" } });
-    expect(none.html).not.toContain('class="rb-hr"');
-    expect(none.text).not.toMatch(/because|unsubscribe/i);
   });
 
   it("uses the first line of the text as the preview", () => {

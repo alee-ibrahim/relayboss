@@ -3,10 +3,12 @@
  * components to build their own HTML and send it as `content.html`.
  *
  * Written with createElement so it needs no JSX setup; in an app, use them as JSX:
- *   <EmailLayout brand={{ name: "Example" }} dir="ltr"><Text>Hello</Text></EmailLayout>
+ *   <EmailLayout dir="ltr"><Text>Hello</Text></EmailLayout>
  *
- * The look is deliberately plain: a white page, one centred column, a small brand mark, no cards, bands or coloured
- * rules. Every block (paragraph, heading, list item, table cell) gets its own direction, so Dhivehi paragraphs are
+ * RelayBoss relays; branding is the app's decision. By default the layout adds nothing around the content: no header,
+ * no footer. An app may pass its own header (name, logo, link) and footer per message, or send raw HTML.
+ *
+ * The look is deliberately plain: a white page, one centred column, no cards, bands or coloured rules. Every block (paragraph, heading, list item, table cell) gets its own direction, so Dhivehi paragraphs are
  * right to left in Thaana fonts even inside an English email, and the other way round. Clients that honour
  * `prefers-color-scheme` get a dark version; clients that invert colours (Outlook, Gmail apps) invert a page with no
  * inner backgrounds, which stays clean.
@@ -17,15 +19,14 @@ import { Button, Container, Head, Html, Img, Preview, Section, Text, render, toP
 
 export * from "react-email";
 
-export interface Brand {
+/** An app-supplied header. Nothing is shown unless the app gives one. */
+export interface EmailHeader {
   /** Shown at the top when there is no logo, and as the logo's alt text. */
   name?: string;
   /** HTTPS URL of a logo (shown at most 160 x 32 px). */
   logoUrl?: string;
-  /** Link colour, as #rgb or #rrggbb. */
-  accentColor?: string;
-  /** Small print at the bottom, shown as given (e.g. the organisation name and address). Nothing else is added. */
-  footerText?: string;
+  /** http(s) link the name or logo points to. */
+  href?: string;
 }
 
 export type Direction = "ltr" | "rtl";
@@ -68,13 +69,12 @@ const COLOR = { text: "#171717", muted: "#6b6b6b", hairline: "#eaeaea", codeBg: 
 const DARK = { bg: "#0a0a0a", text: "#ededed", muted: "#a1a1a1", hairline: "#2e2e2e", codeBg: "#1c1c1c" } as const;
 
 const HEX_COLOR = /^#(?:[0-9a-fA-F]{3}){1,2}$/;
-const DEFAULT_ACCENT = "#2563eb";
+/** Link colour: a neutral blue (no brand colour; apps that want their own send their own HTML). */
+const LINK = "#2563eb";
+const HTTPS = /^https:\/\/[^\s"'<>]+$/i;
+const HTTP_S = /^https?:\/\/[^\s"'<>]+$/i;
 
-function accentOf(brand: Brand): string {
-  return brand.accentColor && HEX_COLOR.test(brand.accentColor) ? brand.accentColor : DEFAULT_ACCENT;
-}
-
-/** The accent mixed with white, so links stay readable on the dark background. */
+/** A colour mixed with white, so links stay readable on the dark background. */
 function lighten(hex: string, amount: number): string {
   const full = hex.length === 4 ? `#${hex.slice(1).replace(/./g, (c) => c + c)}` : hex;
   const channels = [1, 3, 5].map((i) => Number.parseInt(full.slice(i, i + 2), 16));
@@ -205,8 +205,9 @@ function withoutAttr(attrs: string, name: string): string {
 /**
  * Style an HTML body for email: inline styles on every block, and `dir` plus right alignment and Thaana fonts on
  * each paragraph, heading, list item or cell whose text is mainly Thaana. Expects well-formed (sanitized) HTML.
+ * `small` sets the text smaller and muted (a footer).
  */
-export function styleEmailHtml(html: string, dir: Direction = "ltr"): string {
+export function styleEmailHtml(html: string, dir: Direction = "ltr", { small = false }: { small?: boolean } = {}): string {
   const tokens = [...html.matchAll(TAG)].map((m) => ({
     index: m.index,
     end: m.index + m[0].length,
@@ -271,20 +272,36 @@ export function styleEmailHtml(html: string, dir: Direction = "ltr"): string {
     if (align) extra.textAlign = align;
     // A list item in the other direction from its list: room for its marker, which sits on its own start side.
     if (t.tag === "li" && effective !== parent) extra[effective === "rtl" ? "marginRight" : "marginLeft"] = 24;
-    // No space above the first block: the brand mark already sets the gap.
+    // No space above the first block: the page padding (or the header) already sets the gap.
     if (first && BLOCKS.has(t.tag)) {
       extra.marginTop = 0;
       first = false;
     }
-    const style = css({ ...look.style, ...extra });
+    const base = small && look.cls.includes("rb-t") ? smallLook(look) : look;
+    const style = css({ ...base.style, ...extra });
     const kept = attr(t.attrs, "style");
-    const classes = [attr(t.attrs, "class"), look.cls].filter(Boolean).join(" ");
+    const classes = [attr(t.attrs, "class"), base.cls].filter(Boolean).join(" ");
     if (DIRECTED.has(t.tag) && (own !== undefined || effective !== parent)) attrs += ` dir="${effective}"`;
     attrs += ` style="${style}${kept ? `;${kept}` : ""}"`;
     if (classes) attrs += ` class="${classes}"`;
     out += `<${t.tag}${attrs}${VOID.has(t.tag) ? " /" : ""}>`;
   });
   return out + html.slice(pos);
+}
+
+/** Footer text: 13/16 of the size, muted, tighter spacing. */
+function smallLook(look: { style: Style; cls: string }): { style: Style; cls: string } {
+  const size = look.style.fontSize;
+  return {
+    style: {
+      ...look.style,
+      fontSize: typeof size === "number" ? Math.round((size * 13) / 16) : size,
+      fontWeight: undefined,
+      color: COLOR.muted,
+      margin: "0 0 8px",
+    },
+    cls: look.cls.replace("rb-t", "rb-m"),
+  };
 }
 
 function escapeHtml(text: string): string {
@@ -300,8 +317,8 @@ export function textToHtml(text: string): string {
     .join("\n");
 }
 
-function headCss(accent: string): string {
-  const link = lighten(accent, 0.45);
+function headCss(): string {
+  const link = lighten(LINK, 0.45);
   const dark = [
     `.rb-body{background-color:${DARK.bg}!important;color:${DARK.text}!important}`,
     `.rb-t{color:${DARK.text}!important}`,
@@ -313,7 +330,7 @@ function headCss(accent: string): string {
   ];
   return [
     ":root{color-scheme:light dark;supported-color-schemes:light dark}",
-    `a{color:${accent}}`,
+    `a{color:${LINK}}`,
     `@media (prefers-color-scheme: dark){${dark.join("")}}`,
     // Outlook.com and the Outlook apps mark the colours they rewrote; keep text light and links readable there too.
     `[data-ogsc] .rb-t{color:${DARK.text}!important}[data-ogsc] .rb-m{color:${DARK.muted}!important}[data-ogsc] .rb-a{color:${link}!important}`,
@@ -322,34 +339,28 @@ function headCss(accent: string): string {
 }
 
 export interface EmailLayoutProps {
-  brand?: Brand;
+  /** App-supplied header (name, logo, link). None by default. */
+  header?: EmailHeader;
+  /** App-supplied footer, below a hairline. None by default. */
+  footer?: ReactNode;
   dir?: Direction;
   /** Inbox preview line (preheader). */
   preview?: string;
   children?: ReactNode;
 }
 
-/** The page: small brand mark, the content in one centred column, a hairline and the footer. */
-export function EmailLayout({ brand = {}, dir = "ltr", preview, children }: EmailLayoutProps) {
-  const accent = accentOf(brand);
-  const align = dir === "rtl" ? "right" : "left";
-  const base: CSSProperties = {
-    fontFamily: FONT_FAMILY[dir],
-    fontSize: `${FONT_PX[dir]}px`,
-    lineHeight: String(LINE_HEIGHT[dir]),
-    color: COLOR.text,
-    direction: dir,
-    textAlign: align,
-  };
-  const nameDir = brand.name ? (directionOf(brand.name) ?? dir) : dir;
-  const header = brand.logoUrl
+function headerMark(header: EmailHeader, dir: Direction): ReactNode {
+  const name = header.name?.trim() || undefined;
+  const logo = header.logoUrl && HTTPS.test(header.logoUrl) ? header.logoUrl : undefined;
+  const nameDir = name ? (directionOf(name) ?? dir) : dir;
+  const mark = logo
     ? h(Img, {
-        src: brand.logoUrl,
-        alt: brand.name ?? "",
+        src: logo,
+        alt: name ?? "",
         height: 32,
         style: { display: "block", maxWidth: "160px", maxHeight: "32px", width: "auto", height: "32px", border: 0 },
       })
-    : brand.name
+    : name
       ? h(
           Text,
           {
@@ -362,13 +373,32 @@ export function EmailLayout({ brand = {}, dir = "ltr", preview, children }: Emai
               fontWeight: 600,
               color: COLOR.text,
               margin: 0,
-              textAlign: align,
+              textAlign: dir === "rtl" ? "right" : "left",
             },
           },
-          brand.name,
+          name,
         )
       : null;
-  const footerDir = brand.footerText ? (directionOf(brand.footerText) ?? dir) : dir;
+  if (!mark) return null;
+  const href = header.href && HTTP_S.test(header.href) ? header.href : undefined;
+  return href ? h("a", { href, target: "_blank", style: { color: "inherit", textDecoration: "none", display: "inline-block" } }, mark) : mark;
+}
+
+/**
+ * The page: the content in one centred column on a white page. The app's header and footer, when it gives them,
+ * go above and below (the footer after a hairline); otherwise nothing is added.
+ */
+export function EmailLayout({ header, footer, dir = "ltr", preview, children }: EmailLayoutProps) {
+  const align = dir === "rtl" ? "right" : "left";
+  const base: CSSProperties = {
+    fontFamily: FONT_FAMILY[dir],
+    fontSize: `${FONT_PX[dir]}px`,
+    lineHeight: String(LINE_HEIGHT[dir]),
+    color: COLOR.text,
+    direction: dir,
+    textAlign: align,
+  };
+  const top = header ? headerMark(header, dir) : null;
   return h(
     Html,
     { lang: dir === "rtl" ? "dv" : "en", dir },
@@ -377,7 +407,7 @@ export function EmailLayout({ brand = {}, dir = "ltr", preview, children }: Emai
       null,
       h("meta", { name: "color-scheme", content: "light dark" }),
       h("meta", { name: "supported-color-schemes", content: "light dark" }),
-      h("style", null, headCss(accent)),
+      h("style", null, headCss()),
     ),
     preview ? h(Preview, null, preview) : null,
     // A plain <body> rather than React Email's Body, which moves the styles (and the white background) onto an inner
@@ -388,29 +418,14 @@ export function EmailLayout({ brand = {}, dir = "ltr", preview, children }: Emai
       h(
         Container,
         { style: { maxWidth: "560px", width: "100%", margin: "0 auto", padding: "40px 24px 48px" } },
-        header ? h(Section, { style: { paddingBottom: "32px" } }, header) : null,
+        top ? h(Section, { style: { paddingBottom: "32px" } }, top) : null,
         h(Section, { style: base }, children),
-        brand.footerText
+        footer
           ? h(
               Section,
               { style: { paddingTop: "16px" } },
               h("hr", { className: "rb-hr", style: { border: "none", borderTop: `1px solid ${COLOR.hairline}`, margin: "16px 0 20px" } }),
-              h(
-                Text,
-                {
-                  className: "rb-m",
-                  dir: footerDir,
-                  style: {
-                    fontFamily: FONT_FAMILY[footerDir],
-                    fontSize: `${Math.round(13 * SCALE[footerDir])}px`,
-                    lineHeight: "1.6",
-                    color: COLOR.muted,
-                    margin: 0,
-                    textAlign: footerDir === "rtl" ? "right" : "left",
-                  },
-                },
-                brand.footerText,
-              ),
+              footer,
             )
           : null,
       ),
@@ -471,7 +486,10 @@ export interface RenderInput {
   text: string;
   /** HTML for the body (e.g. from markdownToHtml, sanitized), styled and placed inside the layout. */
   bodyHtml?: string;
-  brand?: Brand;
+  /** App-supplied header. Default: none. */
+  header?: EmailHeader;
+  /** App-supplied footer as HTML (e.g. from markdownToHtml, sanitized), set small and muted. Default: none. */
+  footerHtml?: string;
   /** Default: detected from the subject and text (Dhivehi is right to left). */
   dir?: Direction;
   /** Inbox preview line. Default: the first line of `text`. */
@@ -483,7 +501,12 @@ export async function renderEmail(input: RenderInput): Promise<{ html: string; t
   const dir = input.dir ?? (isDhivehi(`${input.subject} ${input.text}`) ? "rtl" : "ltr");
   const bodyHtml = styleEmailHtml(input.bodyHtml ?? textToHtml(input.text), dir);
   const body = h("div", { dangerouslySetInnerHTML: { __html: bodyHtml } });
-  const html = await render(h(EmailLayout, { brand: input.brand, dir, preview: input.preview ?? previewOf(input.text) }, body));
+  const footerHtml = input.footerHtml?.trim();
+  const footer = footerHtml
+    ? h("div", { dangerouslySetInnerHTML: { __html: styleEmailHtml(footerHtml, directionOf(textOf(footerHtml)) ?? dir, { small: true }) } })
+    : undefined;
+  const preview = input.preview?.trim() || previewOf(input.text);
+  const html = await render(h(EmailLayout, { header: input.header, footer, dir, preview }, body));
   return { html, text: input.text, dir };
 }
 
