@@ -330,9 +330,12 @@ still use `content`, and Evolution ignores it.
 | `markdown` | Email body as Markdown, rendered in the built-in layout. |
 
 The built-in layout is a [React Email](https://react.email) layout with your brand (`EMAIL_BRAND_NAME`,
-`EMAIL_BRAND_LOGO_URL`, `EMAIL_BRAND_ACCENT`, `EMAIL_BRAND_FOOTER`). Dhivehi content (mostly Thaana) is set right to
-left with Thaana fonts about 1.3× the English size. To build your own HTML with the same components, use
-[`packages/email`](packages/email/src/index.ts) (`@relayboss/email`: `EmailLayout`, `TextBody`, `renderEmail`, and
+`EMAIL_BRAND_LOGO_URL`, `EMAIL_BRAND_ACCENT`, `EMAIL_BRAND_FOOTER`): a plain white page with one centred column, a
+small brand mark, a hairline above the footer, and a dark version for mail apps that support it. Direction is set per
+paragraph, heading, list item and table cell: Dhivehi blocks (mostly Thaana) are right to left with Thaana fonts about
+1.3× the English size, so mixed English and Dhivehi emails read correctly; the whole email is right to left when the
+content is mainly Dhivehi. The inbox preview is the first line of `text`. To build your own HTML with the same components, use
+[`packages/email`](packages/email/src/index.ts) (`@relayboss/email`: `EmailLayout`, `EmailButton`, `TextBody`, `styleEmailHtml`, `renderEmail`, and
 every React Email component) and send the result as `content.html`:
 
 ```tsx
@@ -504,8 +507,8 @@ All settings are environment variables; [`.env.example`](.env.example) is a comp
 | `ADMIN_TOKEN_MAX_DAYS` | `90` | Longest lifetime of an admin token. |
 | **Email layout** | | |
 | `EMAIL_BRAND_NAME` | empty | Shown at the top of text/Markdown emails (and the logo's alt text). |
-| `EMAIL_BRAND_LOGO_URL` | empty | HTTPS logo shown instead of the name (max 160 × 48 px). |
-| `EMAIL_BRAND_ACCENT` | `#2563eb` | Accent colour (links, header rule), `#rgb` or `#rrggbb`. |
+| `EMAIL_BRAND_LOGO_URL` | empty | HTTPS logo shown instead of the name (max 160 × 32 px). |
+| `EMAIL_BRAND_ACCENT` | `#2563eb` | Link colour, `#rgb` or `#rrggbb`. |
 | `EMAIL_BRAND_FOOTER` | empty | Small print at the bottom. |
 | **Error tracking** (optional) | | |
 | `SENTRY_DSN` | empty | Any Sentry-compatible server (Sentry, GlitchTip). Empty = off. |

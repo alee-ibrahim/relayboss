@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { isDhivehi, markdownToHtml, renderEmail } from "../src/index";
+import { directionOf, isDhivehi, markdownToHtml, previewOf, renderEmail, styleEmailHtml } from "../src/index";
 
 describe("isDhivehi", () => {
   it("detects Thaana text", () => {
@@ -48,3 +48,51 @@ describe("renderEmail", () => {
     expect(out.html).toContain('href="https://example.com"');
   });
 });
+
+describe("clean layout", () => {
+  it("has a plain white page with colour-scheme support and no grey band or coloured rule", async () => {
+    const out = await renderEmail({ subject: "S", text: "Hello", brand: { name: "Example", footerText: "Footer" } });
+    expect(out.html).toContain('<meta name="color-scheme" content="light dark"');
+    expect(out.html).toContain('<meta name="supported-color-schemes" content="light dark"');
+    expect(out.html).toContain("@media (prefers-color-scheme: dark)");
+    expect(out.html).not.toContain("#f4f4f5");
+    expect(out.html).not.toMatch(/border-bottom:2px/);
+    expect(out.html).toContain("max-width:560px");
+    expect(out.html).toContain("1px solid #eaeaea");
+  });
+
+  it("uses the first line of the text as the preview", () => {
+    expect(previewOf("\n  First line\nSecond")).toBe("First line");
+    expect(previewOf("x".repeat(200))).toHaveLength(140);
+  });
+});
+
+describe("per-block direction", () => {
+  it("detects direction, leaving text without letters to inherit", () => {
+    expect(directionOf("Hello")).toBe("ltr");
+    expect(directionOf("ރަސްމީ ސިޓީ.")).toBe("rtl");
+    expect(directionOf("12:00 - 14:00")).toBeUndefined();
+  });
+
+  it("sets dir, alignment and Thaana fonts on each Dhivehi block of an English email", () => {
+    const html = styleEmailHtml(markdownToHtml("Hello there.\n\nރަސްމީ ސިޓީ ލިބިއްޖެއެވެ.\n\n- one\n- ދެ\n"), "ltr");
+    expect(html).toMatch(/<p dir="ltr" style="[^"]*text-align:left[^"]*" class="rb-t">Hello there\.<\/p>/);
+    expect(html).toMatch(/<p dir="rtl" style="font-family:Faruma[^"]*font-size:21px[^"]*text-align:right/);
+    expect(html).toMatch(/<li dir="rtl" style="[^"]*margin-right:24px/);
+    expect(html).toMatch(/<li dir="ltr" style="[^"]*text-align:left[^"]*" class="rb-t">one/);
+  });
+
+  it("sets English blocks left to right inside a Dhivehi email", async () => {
+    const out = await renderEmail({ subject: "ސިޓީ", text: "ރަސްމީ ސިޓީ ލިބިއްޖެއެވެ.\n\nReference: ABC-123 attached" });
+    expect(out.dir).toBe("rtl");
+    expect(out.html).toContain('<html dir="rtl" lang="dv"');
+    expect(out.html).toMatch(/<p dir="ltr" style="[^"]*text-align:left[^"]*" class="rb-t">Reference/);
+  });
+
+  it("keeps code left to right and styles links", () => {
+    const html = styleEmailHtml(markdownToHtml("ބަލާ [ލިންކް](https://example.com)\n\n```\ncode\n```"), "rtl");
+    expect(html).toMatch(/<a href="https:\/\/example.com" style="[^"]*" class="rb-a">/);
+    expect(html).toMatch(/<pre style="[^"]*text-align:left/);
+  });
+});
+
