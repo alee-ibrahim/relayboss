@@ -128,3 +128,26 @@
     @apply font-sans;
     }
 }
+/*
+ * Touch screens (phones, tablets): 44px touch targets, and 16px form text so iOS Safari does not zoom into a field
+ * on focus. Unlayered so it wins over the components' utility classes; mouse-driven desktops keep the compact sizes.
+ */
+@media (pointer: coarse) {
+  [data-slot="button"],
+  [data-slot="native-select"],
+  [data-slot="input"],
+  [data-slot="tabs-trigger"] {
+    min-height: 44px;
+  }
+  [data-slot="button"] {
+    min-width: 44px;
+  }
+  [data-slot="tabs-list"] {
+    height: auto;
+  }
+  input,
+  select,
+  textarea {
+    font-size: 16px;
+  }
+}

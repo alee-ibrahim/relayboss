@@ -42,7 +42,7 @@ export function WhatsAppPage() {
                 {Object.entries(s.detail).map(([k, v]) => (
                   <TableRow key={k}>
                     <TableCell>{k}</TableCell>
-                    <TableCell>{typeof v === "string" ? v : JSON.stringify(v)}</TableCell>
+                    <TableCell className="whitespace-normal break-all">{typeof v === "string" ? v : JSON.stringify(v)}</TableCell>
                   </TableRow>
                 ))}
               </TableBody>

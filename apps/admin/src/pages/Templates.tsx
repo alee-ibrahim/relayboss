@@ -5,13 +5,14 @@ import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardAction, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
-import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import { ResponsiveDialog, ResponsiveDialogFooter } from "@/components/responsive-dialog";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { NativeSelect, NativeSelectOption } from "@/components/ui/native-select";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { Textarea } from "@/components/ui/textarea";
 import { api, unwrap, type TemplateItem } from "@/lib/api";
+import { cardActionStack, cardHeaderStack, pageIntro } from "@/lib/responsive";
 import { TemplatePreviewDialog } from "@/pages/TemplatePreview";
 
 type Channel = "whatsapp" | "sms" | "email";
@@ -69,7 +70,7 @@ export function TemplatesPage() {
 
   return (
     <div className="flex flex-col gap-4">
-      <div className="flex items-center justify-between">
+      <div className={pageIntro}>
         <p className="text-muted-foreground">
           Each template has WhatsApp, SMS and email variants in Dhivehi and English. Use {"{{name}}"} for variables.
         </p>
@@ -84,13 +85,13 @@ export function TemplatesPage() {
 
       {list.data?.items.map((t) => (
         <Card key={t.id}>
-          <CardHeader>
-            <CardTitle>{t.key}</CardTitle>
-            <CardDescription>
+          <CardHeader className={cardHeaderStack}>
+            <CardTitle className="wrap-anywhere">{t.key}</CardTitle>
+            <CardDescription className="wrap-anywhere">
               {t.description || "No description"}
               {(t.emailSender || t.smsSender) && ` · sends as ${[t.emailSender, t.smsSender].filter(Boolean).join(", ")}`}
             </CardDescription>
-            <CardAction className="flex gap-2">
+            <CardAction className={cardActionStack}>
               <Button variant="outline" size="sm" disabled={t.variants.length === 0} onClick={() => setPreviewing(t)}>
                 Preview
               </Button>
@@ -103,7 +104,53 @@ export function TemplatesPage() {
             </CardAction>
           </CardHeader>
           <CardContent>
-            <Table>
+            {/* Phones and tablets: each variant stacked, with the body wrapped instead of truncated. */}
+            <ul className="flex flex-col divide-y lg:hidden">
+              {t.variants.map((v) => (
+                <li key={v.id} className="flex flex-col gap-2 py-3 first:pt-0 last:pb-0">
+                  <div className="flex flex-wrap items-center gap-1">
+                    <Badge>{v.channel}</Badge>
+                    <Badge variant="secondary">{v.lang}</Badge>
+                    {v.sms && (
+                      <Badge variant="secondary">
+                        {v.sms.encoding} · {v.sms.segments} SMS
+                      </Badge>
+                    )}
+                  </div>
+                  <p
+                    dir={v.lang === "dv" ? "rtl" : "ltr"}
+                    lang={v.lang}
+                    className={`line-clamp-4 whitespace-pre-wrap wrap-anywhere ${v.lang === "dv" ? "text-base" : ""}`}
+                  >
+                    {v.subject ? `${v.subject} — ` : ""}
+                    {v.body}
+                  </p>
+                  {v.variables.length > 0 && (
+                    <div className="flex flex-wrap gap-1">
+                      {v.variables.map((name) => (
+                        <Badge key={name} variant="outline">
+                          {name}
+                        </Badge>
+                      ))}
+                    </div>
+                  )}
+                  <div className="flex gap-2">
+                    <Button
+                      variant="outline"
+                      size="sm"
+                      onClick={() => setEditing({ templateId: t.id, templateKey: t.key, draft: draftFrom(v) })}
+                    >
+                      Edit
+                    </Button>
+                    <Button variant="ghost" size="sm" onClick={() => remove.mutate({ templateId: t.id, variantId: v.id })}>
+                      Delete
+                    </Button>
+                  </div>
+                </li>
+              ))}
+              {t.variants.length === 0 && <li className="text-muted-foreground">No variants yet.</li>}
+            </ul>
+            <Table className="max-lg:hidden">
               <TableHeader>
                 <TableRow>
                   <TableHead>Channel</TableHead>
@@ -195,11 +242,7 @@ function TemplateSendersDialog({ template, onClose }: { template: TemplateItem; 
   });
 
   return (
-    <Dialog open onOpenChange={(o) => !o && onClose()}>
-      <DialogContent>
-        <DialogHeader>
-          <DialogTitle>Senders for {template.key}</DialogTitle>
-        </DialogHeader>
+    <ResponsiveDialog open onClose={onClose} title={`Senders for ${template.key}`}>
         <form
           className="flex flex-col gap-4"
           onSubmit={(e) => {
@@ -238,14 +281,13 @@ function TemplateSendersDialog({ template, onClose }: { template: TemplateItem; 
               <AlertDescription>{save.error.message}</AlertDescription>
             </Alert>
           )}
-          <DialogFooter>
+          <ResponsiveDialogFooter>
             <Button type="submit" disabled={save.isPending}>
               Save
             </Button>
-          </DialogFooter>
+          </ResponsiveDialogFooter>
         </form>
-      </DialogContent>
-    </Dialog>
+    </ResponsiveDialog>
   );
 }
 
@@ -264,11 +306,7 @@ function NewTemplateDialog({ open, onClose }: { open: boolean; onClose: () => vo
   });
 
   return (
-    <Dialog open={open} onOpenChange={(o) => !o && onClose()}>
-      <DialogContent>
-        <DialogHeader>
-          <DialogTitle>New template</DialogTitle>
-        </DialogHeader>
+    <ResponsiveDialog open={open} onClose={onClose} title="New template">
         <form
           className="flex flex-col gap-4"
           onSubmit={(e) => {
@@ -289,14 +327,13 @@ function NewTemplateDialog({ open, onClose }: { open: boolean; onClose: () => vo
               <AlertDescription>{create.error.message}</AlertDescription>
             </Alert>
           )}
-          <DialogFooter>
+          <ResponsiveDialogFooter>
             <Button type="submit" disabled={create.isPending}>
               Create
             </Button>
-          </DialogFooter>
+          </ResponsiveDialogFooter>
         </form>
-      </DialogContent>
-    </Dialog>
+    </ResponsiveDialog>
   );
 }
 
@@ -347,22 +384,18 @@ function VariantDialog({
   });
 
   return (
-    <Dialog open onOpenChange={(o) => !o && onClose()}>
-      <DialogContent className="sm:max-w-2xl">
-        <DialogHeader>
-          <DialogTitle>{templateKey}</DialogTitle>
-        </DialogHeader>
+    <ResponsiveDialog open onClose={onClose} title={templateKey} className="sm:max-w-2xl">
         <form
-          className="flex max-h-[70vh] flex-col gap-4 overflow-auto"
+          className="flex flex-col gap-4 md:max-h-[70vh] md:overflow-auto"
           onSubmit={(e) => {
             e.preventDefault();
             save.mutate();
           }}
         >
-          <div className="flex gap-4">
+          <div className="grid grid-cols-2 gap-4 sm:flex">
             <div className="flex flex-col gap-2">
               <Label htmlFor="v-channel">Channel</Label>
-              <NativeSelect id="v-channel" value={d.channel} onChange={(e) => set("channel", e.target.value as Channel)}>
+              <NativeSelect id="v-channel" className="max-sm:w-full" value={d.channel} onChange={(e) => set("channel", e.target.value as Channel)}>
                 <NativeSelectOption value="whatsapp">WhatsApp</NativeSelectOption>
                 <NativeSelectOption value="sms">SMS</NativeSelectOption>
                 <NativeSelectOption value="email">Email</NativeSelectOption>
@@ -370,7 +403,7 @@ function VariantDialog({
             </div>
             <div className="flex flex-col gap-2">
               <Label htmlFor="v-lang">Language</Label>
-              <NativeSelect id="v-lang" value={d.lang} onChange={(e) => set("lang", e.target.value as Lang)}>
+              <NativeSelect id="v-lang" className="max-sm:w-full" value={d.lang} onChange={(e) => set("lang", e.target.value as Lang)}>
                 <NativeSelectOption value="en">English</NativeSelectOption>
                 <NativeSelectOption value="dv">Dhivehi</NativeSelectOption>
               </NativeSelect>
@@ -405,7 +438,7 @@ function VariantDialog({
           {d.channel === "whatsapp" && (
             <div className="flex flex-col gap-2">
               <Label>Meta approved template (Cloud API only)</Label>
-              <div className="flex gap-2">
+              <div className="flex flex-col gap-2 sm:flex-row">
                 <Input placeholder="Template name" value={d.metaTemplateName} onChange={(e) => set("metaTemplateName", e.target.value)} />
                 <Input placeholder="Language code" value={d.metaLanguage} onChange={(e) => set("metaLanguage", e.target.value)} />
               </div>
@@ -422,13 +455,12 @@ function VariantDialog({
               <AlertDescription>{save.error.message}</AlertDescription>
             </Alert>
           )}
-          <DialogFooter>
+          <ResponsiveDialogFooter>
             <Button type="submit" disabled={save.isPending || !d.body}>
               Save
             </Button>
-          </DialogFooter>
+          </ResponsiveDialogFooter>
         </form>
-      </DialogContent>
-    </Dialog>
+    </ResponsiveDialog>
   );
 }

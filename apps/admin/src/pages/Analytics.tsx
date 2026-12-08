@@ -20,6 +20,7 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { api, unwrap } from "@/lib/api";
 import { fmtDuration, fmtPercent, localDayIso } from "@/lib/format";
+import { stickyCol } from "@/lib/responsive";
 
 const PRESETS = { "1": "Last 24 hours", "7": "Last 7 days", "30": "Last 30 days", "90": "Last 90 days", custom: "Custom" } as const;
 type Preset = keyof typeof PRESETS;
@@ -48,7 +49,7 @@ function Kpi({ title, value, note }: { title: string; value: string; note?: stri
     <Card size="sm">
       <CardHeader>
         <CardDescription>{title}</CardDescription>
-        <CardTitle className="text-2xl tabular-nums">{value}</CardTitle>
+        <CardTitle className="text-xl tabular-nums sm:text-2xl">{value}</CardTitle>
       </CardHeader>
       {note && <CardContent className="text-xs text-muted-foreground">{note}</CardContent>}
     </Card>
@@ -153,7 +154,7 @@ export function AnalyticsPage() {
             ))}
           </NativeSelect>
         </div>
-        <span className="pb-2 text-xs text-muted-foreground">Times in {TZ}</span>
+        <span className="text-xs text-muted-foreground sm:pb-2">Times in {TZ}</span>
       </div>
 
       {error && (
@@ -162,7 +163,7 @@ export function AnalyticsPage() {
         </Alert>
       )}
 
-      <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-5">
+      <div className="grid grid-cols-2 gap-3 sm:gap-4 lg:grid-cols-5">
         <Kpi title="Messages" value={totals ? String(totals.total) : "-"} note={totals ? `${totals.in_flight} in flight` : undefined} />
         <Kpi
           title="Delivered"
@@ -193,7 +194,7 @@ export function AnalyticsPage() {
         </CardHeader>
         <CardContent>
           {volume.data ? (
-            <ChartContainer config={volumeConfig} className="aspect-auto h-72 w-full">
+            <ChartContainer config={volumeConfig} className="aspect-auto h-56 w-full sm:h-72">
               <BarChart data={volume.data.points} accessibilityLayer>
                 <CartesianGrid vertical={false} />
                 <XAxis
@@ -276,7 +277,7 @@ export function AnalyticsPage() {
           <Table>
             <TableHeader>
               <TableRow>
-                <TableHead>Channel</TableHead>
+                <TableHead className={stickyCol}>Channel</TableHead>
                 <TableHead className="text-right">Attempted</TableHead>
                 <TableHead className="text-right">Delivered</TableHead>
                 <TableHead className="text-right">Read</TableHead>
@@ -290,7 +291,7 @@ export function AnalyticsPage() {
             <TableBody>
               {channels.data?.channels.map((c) => (
                 <TableRow key={c.channel}>
-                  <TableCell>{CHANNEL_LABEL[c.channel]}</TableCell>
+                  <TableCell className={stickyCol}>{CHANNEL_LABEL[c.channel]}</TableCell>
                   <TableCell className="text-right tabular-nums">{c.total}</TableCell>
                   <TableCell className="text-right tabular-nums">
                     {c.delivered} ({fmtPercent(c.delivery_rate)})
@@ -319,7 +320,7 @@ export function AnalyticsPage() {
             <Table>
               <TableHeader>
                 <TableRow>
-                  <TableHead>App</TableHead>
+                  <TableHead className={stickyCol}>App</TableHead>
                   <TableHead className="text-right">Messages</TableHead>
                   <TableHead className="text-right">Delivered</TableHead>
                   <TableHead className="text-right">Failed</TableHead>
@@ -328,7 +329,7 @@ export function AnalyticsPage() {
               <TableBody>
                 {breakdown.data?.apps.map((a) => (
                   <TableRow key={a.app}>
-                    <TableCell>
+                    <TableCell className={stickyCol}>
                       <Link to={`/messages?app=${encodeURIComponent(a.app)}`}>{a.app}</Link>
                     </TableCell>
                     <Counts {...a} />
@@ -354,7 +355,7 @@ export function AnalyticsPage() {
             <Table>
               <TableHeader>
                 <TableRow>
-                  <TableHead>Template</TableHead>
+                  <TableHead className={stickyCol}>Template</TableHead>
                   <TableHead className="text-right">Messages</TableHead>
                   <TableHead className="text-right">Delivered</TableHead>
                   <TableHead className="text-right">Failed</TableHead>
@@ -363,7 +364,7 @@ export function AnalyticsPage() {
               <TableBody>
                 {breakdown.data?.templates.map((t) => (
                   <TableRow key={t.template}>
-                    <TableCell>
+                    <TableCell className={stickyCol}>
                       <Link to={`/messages?template=${encodeURIComponent(t.template)}`}>{t.template}</Link>
                     </TableCell>
                     <Counts {...t} />
