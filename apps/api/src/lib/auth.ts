@@ -28,7 +28,8 @@ export interface AdminPrincipal {
   scopes: AdminScope[];
 }
 
-export type AdminEnv = { Variables: { admin: AdminPrincipal } };
+/** `auditDetail`: what a route changed, added to its audit log entry (never secrets). */
+export type AdminEnv = { Variables: { admin: AdminPrincipal; auditDetail?: Record<string, unknown> } };
 
 export function bearer(header: string | undefined | null): string | null {
   const m = header?.match(/^Bearer\s+(.+)$/i);
@@ -211,7 +212,7 @@ export function adminAuth(deps: Pick<Deps, "db" | "config">): MiddlewareHandler<
     c.set("admin", who);
     await next();
     if (who.kind === "token" || c.req.method !== "GET") {
-      await audit(deps, who, `${c.req.method} ${c.req.path}`, { target: c.req.path, status: c.res.status });
+      await audit(deps, who, `${c.req.method} ${c.req.path}`, { target: c.req.path, status: c.res.status, detail: c.get("auditDetail") });
     }
   };
 }

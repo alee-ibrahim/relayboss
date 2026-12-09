@@ -117,6 +117,14 @@ in its current state, and `Idempotent-Replayed: true`.
 
 `409` — admin API: an app or sender with that id already exists.
 
+### has_messages
+
+`409` — admin API: only apps that never sent a message can be deleted. Disable the app instead.
+
+### revoked
+
+`409` — admin API: a revoked API key cannot be changed.
+
 ### gone
 
 `410` — admin API: the attachment is past its retention and was deleted.
@@ -168,6 +176,14 @@ listed in `channels`) but `content.subject` is missing. Add a subject, or leave 
 ### unknown_sender
 
 `422` — admin API: the sender is not one of the app's senders.
+
+### not_editable
+
+`422` — admin API: SMS senders have no settings to edit; remove the sender and add another.
+
+### no_webhook
+
+`422` — admin API: the app has no status webhook URL to test.
 
 ### domain_not_allowed
 
