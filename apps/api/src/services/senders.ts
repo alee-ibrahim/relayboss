@@ -152,6 +152,28 @@ export async function setDefaultSender(deps: Pick<Deps, "db">, appId: string, se
   });
 }
 
+/** Change an email sender's display name and reply-to. SMS sender IDs have nothing to edit (remove and add instead). */
+export async function updateSender(
+  deps: Pick<Deps, "db">,
+  appId: string,
+  senderId: string,
+  patch: { displayName?: string | null; replyTo?: string | null },
+) {
+  const [s] = await deps.db.select().from(appSenders).where(and(eq(appSenders.id, senderId), eq(appSenders.appId, appId)));
+  if (!s) throw new ApiError(404, "not_found", "sender not found");
+  if (s.channel !== "email") throw new ApiError(422, "not_editable", "SMS senders have no settings; remove it and add another");
+  const set: { displayName?: string | null; replyTo?: string | null } = {};
+  if (patch.displayName !== undefined) set.displayName = patch.displayName?.trim() || null;
+  if (patch.replyTo !== undefined) {
+    const replyTo = patch.replyTo?.trim() ? emailAddressOf(patch.replyTo) : null;
+    if (patch.replyTo?.trim() && !replyTo) throw new ApiError(422, "invalid_sender", "reply-to is not a valid email address");
+    set.replyTo = replyTo;
+  }
+  if (Object.keys(set).length === 0) return s;
+  const [row] = await deps.db.update(appSenders).set(set).where(eq(appSenders.id, s.id)).returning();
+  return row ?? { ...s, ...set };
+}
+
 export async function removeSender(deps: Pick<Deps, "db">, appId: string, senderId: string) {
   await deps.db.delete(appSenders).where(and(eq(appSenders.id, senderId), eq(appSenders.appId, appId)));
 }

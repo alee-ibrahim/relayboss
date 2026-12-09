@@ -43,7 +43,7 @@ export function buildWebhookEvent(job: NotifyJob, message: MessageView): Webhook
 }
 
 /** Headers of a signed webhook request. */
-export function webhookHeaders(secret: string, event: Pick<WebhookEvent, "id" | "type">, body: string, now = new Date()) {
+export function webhookHeaders(secret: string, event: { id: string; type: string }, body: string, now = new Date()) {
   const signature = signWebhook(secret, body, now);
   return {
     "content-type": "application/json",
@@ -216,4 +216,41 @@ export async function pruneWebhookDeliveries(deps: Pick<Deps, "db">, now = new D
     .where(lt(webhookDeliveries.updatedAt, before))
     .returning({ id: webhookDeliveries.eventId });
   return rows.length;
+}
+
+export interface WebhookPingResult {
+  ok: boolean;
+  /** HTTP status the app answered with; null when the request failed. */
+  status: number | null;
+  durationMs: number;
+  error: string | null;
+}
+
+/**
+ * POST a signed `ping` event to an app's webhook URL (admin "Send test"), once, without retries:
+ * `{ id, object: "event", type: "ping", created_at, data: { app } }`, signed like every status event.
+ */
+export async function pingWebhook(
+  app: { id: string; statusWebhookUrl: string; webhookSecret: string },
+  fetchFn: typeof fetch = fetch,
+  now = new Date(),
+): Promise<WebhookPingResult> {
+  const event = { id: `evt_${randomUUID()}`, object: "event", type: "ping", created_at: now.toISOString(), data: { app: app.id } };
+  const body = JSON.stringify(event);
+  const started = Date.now();
+  try {
+    const res = await fetchFn(app.statusWebhookUrl, {
+      method: "POST",
+      headers: webhookHeaders(app.webhookSecret, event, body, now),
+      body,
+      redirect: "manual",
+      signal: AbortSignal.timeout(10_000),
+    });
+    await res.body?.cancel().catch(() => {});
+    return { ok: res.ok, status: res.status, durationMs: Date.now() - started, error: null };
+  } catch (err) {
+    const e = err as Error;
+    const error = e.name === "TimeoutError" ? "no answer within 10 seconds" : e.message;
+    return { ok: false, status: null, durationMs: Date.now() - started, error };
+  }
 }

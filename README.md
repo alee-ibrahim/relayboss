@@ -484,10 +484,15 @@ Give an app a status webhook URL and RelayBoss POSTs an event for every channel 
 
 Headers: `RelayBoss-Event-Id`, `RelayBoss-Event-Type`, `RelayBoss-Timestamp` and
 `RelayBoss-Signature: t=<unix>,v1=<hex>`, where `v1` is HMAC-SHA256 of `"<t>.<raw body>"` with the app's webhook
-secret (shown once when the app is created). Check it in constant time, reject timestamps more than 5 minutes off,
-and deduplicate on the event `id` — or use `verifyWebhook(secret, rawBody, signatureHeader)` from
-`@relayboss/client`. 5xx/timeouts are retried with backoff (up to 8 times, same event id; other 4xx 3 times). Details in
+secret (shown once when the app is created or the secret is rotated). Check it in constant time, reject timestamps
+more than 5 minutes off, and deduplicate on the event `id` — or use `verifyWebhook(secret, rawBody, signatureHeader)`
+from `@relayboss/client`. 5xx/timeouts are retried with backoff (up to 8 times, same event id; other 4xx 3 times).
+Details in
 [docs/errors.md](docs/errors.md#status-webhooks).
+
+Webhook URLs must be `https://`. **Send test** on the app's page POSTs a signed
+`{ "id": "evt_…", "object": "event", "type": "ping", "created_at": "…", "data": { "app": "<app id>" } }` once (no
+retries) and shows the status code your endpoint answered; answer `2xx` and ignore it.
 
 </details>
 
