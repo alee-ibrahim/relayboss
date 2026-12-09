@@ -375,3 +375,39 @@ export const smsBalanceSamples = pgTable(
   },
   (t) => [index("sms_balance_samples_checked_idx").on(t.checkedAt)],
 );
+
+/**
+ * Status webhook deliveries to apps: one row per event, updated on every attempt (shown in the admin app detail).
+ * An app's webhook failing is the app's problem, so it is recorded here, not reported as a RelayBoss error.
+ */
+export const webhookDeliveries = pgTable(
+  "webhook_deliveries",
+  {
+    eventId: text("event_id").primaryKey(),
+    appId: text("app_id")
+      .notNull()
+      .references(() => apps.id, { onDelete: "cascade" }),
+    eventType: text("event_type").notNull(),
+    messageId: uuid("message_id").notNull(),
+    url: text("url").notNull(),
+    status: text("status", { enum: ["retrying", "delivered", "failed"] }).notNull(),
+    attempts: integer("attempts").notNull().default(0),
+    /** HTTP status of the last attempt; null for network errors. */
+    lastStatusCode: integer("last_status_code"),
+    /** Last failure, e.g. "HTTP 404" or "connect timeout". Null once delivered. */
+    lastError: text("last_error"),
+    createdAt: createdAt(),
+    updatedAt: updatedAt(),
+  },
+  (t) => [index("webhook_deliveries_app_idx").on(t.appId, t.createdAt)],
+);
+
+/** Per-app webhook health: when it started failing and whether operators were alerted (once per incident). */
+export const appWebhookHealth = pgTable("app_webhook_health", {
+  appId: text("app_id")
+    .primaryKey()
+    .references(() => apps.id, { onDelete: "cascade" }),
+  failingSince: timestamp("failing_since", { withTimezone: true }),
+  alertedAt: timestamp("alerted_at", { withTimezone: true }),
+  lastSuccessAt: timestamp("last_success_at", { withTimezone: true }),
+});

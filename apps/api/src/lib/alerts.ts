@@ -112,3 +112,31 @@ export async function alertConnection(
   }
   await postAlert(config, alert, fetchFn);
 }
+
+/** An app's status webhook has been failing for over an hour (sent once per incident). */
+export interface WebhookFailingAlert {
+  type: "app.webhook_failing";
+  app_id: string;
+  url: string;
+  failing_since: string;
+  last_error: string;
+  at: string;
+}
+
+/**
+ * Tell operators an app's status webhook keeps failing. The app's own problem, so a warning in error tracking,
+ * not an error. The caller sends it once per incident (see jobs/notify.ts). Never throws.
+ */
+export async function alertWebhookFailing(
+  config: Pick<Config, "ALERT_WEBHOOK_URL">,
+  alert: WebhookFailingAlert,
+  fetchFn: typeof fetch = fetch,
+): Promise<void> {
+  console.warn(`ALERT app ${alert.app_id} status webhook failing since ${alert.failing_since}: ${alert.last_error}`);
+  Sentry.captureMessage(`app webhook failing: ${alert.app_id}`, {
+    level: "warning",
+    tags: { app: alert.app_id, kind: "app_webhook" },
+    extra: { ...alert },
+  });
+  await postAlert(config, alert, fetchFn);
+}

@@ -525,5 +525,7 @@ import { verifyWebhook } from "@relayboss/client";
 const event = await verifyWebhook(process.env.RELAYBOSS_WEBHOOK_SECRET!, rawBody, req.headers["relayboss-signature"]);
 ```
 
-Non-2xx answers and timeouts (15 s) are retried with backoff (30 s doubling, up to 1 h, 8 retries) with the same
-event `id`. Events can arrive out of order; use `data.message` (current state) rather than the event type alone.
+5xx answers, 408, 429, network errors and timeouts (15 s) are retried with backoff (30 s doubling, up to 1 h,
+8 retries) with the same event `id`; other 4xx answers are tried 3 times, then dropped. Every attempt is shown under
+**Webhook deliveries** in the admin app detail, and operators get one alert when an app's webhook has been failing
+for over an hour. Events can arrive out of order; use `data.message` (current state) rather than the event type alone.
