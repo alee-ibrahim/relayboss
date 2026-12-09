@@ -15,6 +15,7 @@ import { addOptOut, listAppsWithSenders, removeOptOut } from "../services/admin"
 import { messageAttachment } from "../services/message-log";
 import { addSender, allowedEmailDomains, removeSender, senderView, setDefaultSender } from "../services/senders";
 import { getWhatsappStatus } from "../services/whatsapp-connection";
+import { webhookLog } from "../services/webhook-log";
 import { adminReadRoutes } from "./reads";
 
 const appIdSchema = z.string().regex(/^[a-z0-9][a-z0-9_-]{1,31}$/, "lowercase letters, digits, _ and -");
@@ -183,6 +184,9 @@ export function adminRoutes(deps: Deps) {
         .where(and(eq(apiKeys.id, c.req.param("keyId")), eq(apiKeys.appId, c.req.param("id"))));
       return c.json({ ok: true });
     })
+
+    // Status webhook deliveries to the app (latest first) and whether its webhook is failing.
+    .get("/apps/:id/webhook-deliveries", async (c) => c.json(await webhookLog(deps, c.req.param("id"))))
 
     .get("/sender-options", async (c) => {
       const sms = deps.providers.sms;

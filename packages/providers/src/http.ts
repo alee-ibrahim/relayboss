@@ -12,9 +12,57 @@ export interface ProviderErrorOptions {
   retryAfterSeconds?: number;
   code?: string | number;
   body?: unknown;
+  /** Host the request went to (for error reports). */
+  host?: string;
+  /** What RelayBoss was doing, e.g. "balance" or "queue.pull" (for error reports). */
+  operation?: string;
+  /** Original error (network failures). */
+  cause?: unknown;
+}
+
+const NETWORK_CODES: Record<string, string> = {
+  UND_ERR_CONNECT_TIMEOUT: "connect timeout",
+  UND_ERR_HEADERS_TIMEOUT: "response headers timeout",
+  UND_ERR_BODY_TIMEOUT: "response body timeout",
+  UND_ERR_SOCKET: "socket closed",
+  ECONNREFUSED: "connection refused",
+  ECONNRESET: "connection reset",
+  EHOSTUNREACH: "host unreachable",
+  ENETUNREACH: "network unreachable",
+  ENOTFOUND: "DNS lookup failed",
+  EAI_AGAIN: "DNS lookup failed (temporary)",
+  ETIMEDOUT: "connect timeout",
+  EPIPE: "connection closed",
+};
+
+/**
+ * Short, stable description of a fetch() failure: "connect timeout", "connection refused", "DNS lookup failed",
+ * "timed out", ... (undici hides the useful part in `err.cause`). Stable so error trackers group by it.
+ */
+export function describeNetworkError(err: unknown): string {
+  const e = err as { name?: string; code?: string; message?: string; cause?: unknown } | null;
+  if (!e) return "request failed";
+  if (e.name === "TimeoutError" || e.name === "AbortError") return "timed out";
+  const cause = e.cause as { name?: string; code?: string; message?: string } | undefined;
+  const code = cause?.code ?? e.code;
+  if (code && NETWORK_CODES[code]) return NETWORK_CODES[code];
+  if (cause?.name === "TimeoutError") return "timed out";
+  if (code) return code.toLowerCase();
+  return cause?.message ?? e.message ?? "request failed";
+}
+
+/** Host of a URL, or "" when it does not parse. */
+export function urlHost(url: string): string {
+  try {
+    return new URL(url).host;
+  } catch {
+    return "";
+  }
 }
 
 export class ProviderError extends Error {
+  readonly host?: string;
+  readonly operation?: string;
   readonly status?: number;
   readonly retryAfterSeconds?: number;
   /** The provider's own error code. */
@@ -28,8 +76,10 @@ export class ProviderError extends Error {
     message: string,
     opts: ProviderErrorOptions = {},
   ) {
-    super(`${provider}: ${message}`);
+    super(`${provider}: ${message}`, opts.cause === undefined ? undefined : { cause: opts.cause });
     this.name = "ProviderError";
+    this.host = opts.host;
+    this.operation = opts.operation;
     this.status = opts.status;
     this.retryAfterSeconds = opts.retryAfterSeconds;
     this.code = opts.code;
@@ -104,23 +154,31 @@ export async function requestJson<T>(
   provider: string,
   fetchFn: FetchLike,
   url: string,
-  init: RequestInit & { timeoutMs?: number },
+  init: RequestInit & { timeoutMs?: number; operation?: string },
   describe: Describe = () => ({}),
 ): Promise<T> {
-  const { timeoutMs = 30_000, ...rest } = init;
+  const { timeoutMs = 30_000, operation, ...rest } = init;
+  const host = urlHost(url);
+  const where = `${operation ?? (rest.method ?? "GET").toLowerCase()} ${host}`;
   let res: Response;
   try {
     res = await fetchFn(url, { ...rest, signal: rest.signal ?? AbortSignal.timeout(timeoutMs) });
   } catch (err) {
-    throw new ProviderError(provider, `request failed: ${(err as Error).message}`, {
+    // e.g. "msgowl: balance rest.msgowl.com: connect timeout"
+    throw new ProviderError(provider, `${where}: ${describeNetworkError(err)}`, {
       kind: "provider_unavailable",
       reason: "The provider could not be reached (network error or timeout); RelayBoss retries later.",
+      host,
+      operation,
+      cause: err,
     });
   }
   const body = await readBody(res);
   if (!res.ok) {
     const info = describe(body, res.status);
     throw new ProviderError(provider, info.message ?? `HTTP ${res.status}`, {
+      host,
+      operation,
       status: res.status,
       kind: info.kind,
       reason: info.reason,

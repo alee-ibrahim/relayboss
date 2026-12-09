@@ -3,6 +3,7 @@ import { PlusIcon } from "lucide-react";
 import { useState } from "react";
 import { PageHeader } from "@/components/page-header";
 import { CheckboxList } from "@/components/checkbox-list";
+import { WebhookDeliveries } from "@/components/webhook-deliveries";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -76,6 +77,7 @@ export function AppsPage() {
             <WhatsAppSenderForm app={a} />
             <EmailLayoutForm app={a} />
             <KeysTable app={a} />
+            {a.statusWebhookUrl && <WebhookDeliveries appId={a.id} />}
           </CardContent>
         </Card>
       ))}

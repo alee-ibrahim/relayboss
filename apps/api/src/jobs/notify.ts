@@ -1,7 +1,9 @@
 import { randomUUID } from "node:crypto";
-import { eq } from "drizzle-orm";
-import { apps } from "../db/schema";
+import { describeNetworkError, urlHost } from "@relayboss/providers";
+import { and, eq, isNull, lt, sql } from "drizzle-orm";
+import { appWebhookHealth, apps, webhookDeliveries } from "../db/schema";
 import type { Deps } from "../deps";
+import { alertWebhookFailing } from "../lib/alerts";
 import { signWebhook } from "../lib/crypto";
 import type { ChannelView, MessageView } from "../services/message-view";
 import { getMessage, viewMessage, WEBHOOK_EVENTS, type NotifyJob, type WebhookEventType } from "../services/messages";
@@ -53,15 +55,54 @@ export function webhookHeaders(secret: string, event: Pick<WebhookEvent, "id" | 
   };
 }
 
+
+/** pg-boss retries of a status webhook (with backoff from 30 s up to 1 h: about 4 h in all). */
+export const NOTIFY_RETRY_LIMIT = 8;
+/** A 4xx (other than 408/429) is the app refusing the event: stop after this many attempts. */
+export const NOTIFY_4XX_ATTEMPTS = 3;
+/** Alert operators once an app's webhook has been failing this long. */
+export const WEBHOOK_ALERT_AFTER_MS = 60 * 60 * 1000;
+/** Webhook delivery log rows are kept this long. */
+export const WEBHOOK_LOG_DAYS = 30;
+
+/**
+ * A status webhook attempt that failed because of the app (HTTP error, unreachable, timeout). Expected: the
+ * delivery log records it and pg-boss retries; it is never reported to error tracking (see jobs/queue.ts).
+ */
+export class WebhookDeliveryError extends Error {
+  readonly expected = true;
+  constructor(
+    readonly appId: string,
+    readonly host: string,
+    readonly detail: string,
+    readonly statusCode: number | null,
+  ) {
+    super(`webhook ${appId} (${host}): ${detail}`);
+    this.name = "WebhookDeliveryError";
+  }
+}
+
+/** Retry again, or give up on this event. `attempt` is 1-based. */
+export function webhookRetryDecision(statusCode: number | null, attempt: number): "retry" | "give_up" {
+  if (attempt > NOTIFY_RETRY_LIMIT) return "give_up";
+  const permanent = statusCode !== null && statusCode >= 400 && statusCode < 500 && statusCode !== 408 && statusCode !== 429;
+  if (permanent && attempt >= NOTIFY_4XX_ATTEMPTS) return "give_up";
+  return "retry";
+}
+
 /**
  * POST a status event to the app's webhook, signed with the app's secret:
  * `RelayBoss-Signature: t=<unix>,v1=<hex HMAC-SHA256 of "<t>.<body>">` (t is also in RelayBoss-Timestamp).
- * Non-2xx answers throw so pg-boss retries with backoff; the event id stays the same across retries.
+ * Every attempt is recorded in webhook_deliveries. Failures throw WebhookDeliveryError so pg-boss retries with
+ * backoff (5xx, timeouts, network errors; 4xx only a few times); the event id stays the same across retries.
+ * `retryCount` is pg-boss's (0 on the first attempt).
  */
 export async function notifyApp(
   deps: Pick<Deps, "db" | "config">,
   data: NotifyJob | LegacyJob,
+  retryCount = 0,
   fetchFn: typeof fetch = fetch,
+  now: () => Date = () => new Date(),
 ): Promise<void> {
   const job = normalizeJob(data);
   if (!job) return;
@@ -71,12 +112,108 @@ export async function notifyApp(
   if (!app?.statusWebhookUrl) return;
   const event = buildWebhookEvent(job, viewMessage(deps, full));
   const body = JSON.stringify(event);
-  const res = await fetchFn(app.statusWebhookUrl, {
-    method: "POST",
-    headers: webhookHeaders(app.webhookSecret, event, body),
-    body,
-    redirect: "manual",
-    signal: AbortSignal.timeout(15_000),
-  });
-  if (!res.ok) throw new Error(`webhook ${app.id} answered HTTP ${res.status}`);
+  const url = app.statusWebhookUrl;
+  const host = urlHost(url);
+  const attempt = retryCount + 1;
+
+  let statusCode: number | null = null;
+  let detail: string | null = null;
+  try {
+    const res = await fetchFn(url, {
+      method: "POST",
+      headers: webhookHeaders(app.webhookSecret, event, body),
+      body,
+      redirect: "manual",
+      signal: AbortSignal.timeout(15_000),
+    });
+    statusCode = res.status;
+    if (!res.ok) detail = `HTTP ${res.status}`;
+    await res.body?.cancel().catch(() => undefined);
+  } catch (err) {
+    detail = describeNetworkError(err);
+  }
+
+  const at = now();
+  const ok = detail === null;
+  const decision = ok ? null : webhookRetryDecision(statusCode, attempt);
+  const status = ok ? "delivered" : decision === "retry" ? "retrying" : "failed";
+  const row = {
+    eventId: job.eventId,
+    appId: app.id,
+    eventType: job.type,
+    messageId: job.messageId,
+    url,
+    status,
+    attempts: attempt,
+    lastStatusCode: statusCode,
+    lastError: detail,
+    updatedAt: at,
+  } as const;
+  await deps.db
+    .insert(webhookDeliveries)
+    .values(row)
+    .onConflictDoUpdate({
+      target: webhookDeliveries.eventId,
+      set: { status, attempts: attempt, url, lastStatusCode: statusCode, lastError: detail, updatedAt: at },
+    });
+  await recordWebhookHealth(deps, app.id, url, ok ? null : detail, at, fetchFn);
+
+  if (!ok && decision === "retry") throw new WebhookDeliveryError(app.id, host, detail!, statusCode);
+}
+
+/** Track when an app's webhook started failing; alert operators once when it has failed for over an hour. */
+async function recordWebhookHealth(
+  deps: Pick<Deps, "db" | "config">,
+  appId: string,
+  url: string,
+  failure: string | null,
+  at: Date,
+  fetchFn: typeof fetch,
+) {
+  if (!failure) {
+    await deps.db
+      .insert(appWebhookHealth)
+      .values({ appId, failingSince: null, alertedAt: null, lastSuccessAt: at })
+      .onConflictDoUpdate({ target: appWebhookHealth.appId, set: { failingSince: null, alertedAt: null, lastSuccessAt: at } });
+    return;
+  }
+  const [health] = await deps.db
+    .insert(appWebhookHealth)
+    .values({ appId, failingSince: at })
+    .onConflictDoUpdate({
+      target: appWebhookHealth.appId,
+      set: { failingSince: sql`coalesce(${appWebhookHealth.failingSince}, excluded.failing_since)` },
+    })
+    .returning();
+  if (!health?.failingSince || health.alertedAt) return;
+  if (at.getTime() - health.failingSince.getTime() < WEBHOOK_ALERT_AFTER_MS) return;
+  // Claim the alert so only one worker sends it.
+  const claimed = await deps.db
+    .update(appWebhookHealth)
+    .set({ alertedAt: at })
+    .where(and(eq(appWebhookHealth.appId, appId), isNull(appWebhookHealth.alertedAt)))
+    .returning({ appId: appWebhookHealth.appId });
+  if (!claimed.length) return;
+  await alertWebhookFailing(
+    deps.config,
+    {
+      type: "app.webhook_failing",
+      app_id: appId,
+      url,
+      failing_since: health.failingSince.toISOString(),
+      last_error: failure,
+      at: at.toISOString(),
+    },
+    fetchFn,
+  );
+}
+
+/** Delete webhook delivery log rows older than WEBHOOK_LOG_DAYS. */
+export async function pruneWebhookDeliveries(deps: Pick<Deps, "db">, now = new Date()): Promise<number> {
+  const before = new Date(now.getTime() - WEBHOOK_LOG_DAYS * 86_400_000);
+  const rows = await deps.db
+    .delete(webhookDeliveries)
+    .where(lt(webhookDeliveries.updatedAt, before))
+    .returning({ id: webhookDeliveries.eventId });
+  return rows.length;
 }
