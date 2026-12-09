@@ -115,7 +115,8 @@ describe("admin: edit apps", () => {
     ]) {
       const { db, updates } = fakeDb([[appRow()]]);
       const res = await createApp(testDeps({ db })).request("/admin/api/apps/vms", json("PATCH", body));
-      expect({ body, status: res.status }).toEqual({ body, status: 422 });
+      expect({ body, status: res.status }).toEqual({ body, status: 400 });
+      expect(await res.json()).toMatchObject({ code: "validation_failed" });
       expect(updates).toHaveLength(0);
     }
   });
@@ -132,7 +133,8 @@ describe("admin: edit apps", () => {
       "/admin/api/apps",
       json("POST", { id: "vms", name: "VMS", statusWebhookUrl: "http://vms.example.com" }),
     );
-    expect(res.status).toBe(422);
+    expect(res.status).toBe(400);
+    expect(await res.json()).toMatchObject({ code: "validation_failed" });
   });
 
   it("rotates the webhook secret, shows it once and never logs it", async () => {
@@ -226,7 +228,8 @@ describe("admin: edit keys and senders", () => {
     for (const body of [{}, { scopes: ["admin:write"] }, { scopes: [] }, { allowedChannels: ["fax"] }]) {
       const { db } = fakeDb([[keyRow()]]);
       const res = await createApp(testDeps({ db })).request(`/admin/api/apps/vms/keys/${id}`, json("PATCH", body));
-      expect({ body, status: res.status }).toEqual({ body, status: 422 });
+      expect({ body, status: res.status }).toEqual({ body, status: 400 });
+      expect(await res.json()).toMatchObject({ code: "validation_failed" });
     }
     const missing = fakeDb([[]]);
     expect((await createApp(testDeps({ db: missing.db })).request(`/admin/api/apps/vms/keys/${id}`, json("PATCH", { name: "x" }))).status).toBe(404);
