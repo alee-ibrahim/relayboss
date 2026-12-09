@@ -15,6 +15,7 @@ import { SidebarInset, SidebarProvider, SidebarTrigger } from "@/components/ui/s
 import { TooltipProvider } from "@/components/ui/tooltip";
 import { AgentsPage } from "@/pages/Agents";
 import { AnalyticsPage } from "@/pages/Analytics";
+import { AppDetailPage } from "@/pages/AppDetail";
 import { AppsPage } from "@/pages/Apps";
 import { CostRatesPage } from "@/pages/CostRates";
 import { CostsPage } from "@/pages/Costs";
@@ -77,6 +78,7 @@ export function App() {
               <Route path="/costs" element={<CostsPage />} />
               <Route path="/cost-rates" element={<CostRatesPage />} />
               <Route path="/apps" element={<AppsPage />} />
+              <Route path="/apps/:id" element={<AppDetailPage />} />
               <Route path="/senders" element={<SendersPage />} />
               <Route path="/opt-outs" element={<OptOutsPage />} />
               <Route path="/agents" element={<AgentsPage />} />

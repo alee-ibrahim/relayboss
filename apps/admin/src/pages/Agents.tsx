@@ -1,7 +1,9 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
 import { CheckboxList } from "@/components/checkbox-list";
-import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
+import { ConfirmDialog, type ConfirmRequest } from "@/components/confirm-dialog";
+import { SecretDialog, type OneTimeSecret } from "@/components/secret-dialog";
+import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
@@ -23,7 +25,8 @@ export function AgentsPage() {
   const tokens = useQuery({ queryKey: ["admin-tokens"], queryFn: async () => unwrap(await api["admin-tokens"].$get()) });
   const auditLog = useQuery({ queryKey: ["audit"], queryFn: async () => unwrap(await api.audit.$get({ query: {} })) });
   const [creating, setCreating] = useState(false);
-  const [secret, setSecret] = useState<string | null>(null);
+  const [secret, setSecret] = useState<OneTimeSecret | null>(null);
+  const [confirm, setConfirm] = useState<ConfirmRequest | null>(null);
   const [now] = useState(() => Date.now());
   const revoke = useMutation({
     mutationFn: async (id: string) => unwrap(await api["admin-tokens"][":id"].$delete({ param: { id } })),
@@ -47,12 +50,6 @@ export function AgentsPage() {
         }
       />
 
-      {secret && (
-        <Alert>
-          <AlertTitle>New admin token (shown once)</AlertTitle>
-          <AlertDescription className="font-mono break-all">{secret}</AlertDescription>
-        </Alert>
-      )}
 
       <Card>
         <CardHeader className={cardHeaderStack}>
@@ -106,7 +103,19 @@ export function AgentsPage() {
                       ) : expired ? (
                         <Badge variant="outline">expired</Badge>
                       ) : (
-                        <Button variant="ghost" size="sm" onClick={() => revoke.mutate(t.id)}>
+                        <Button
+                          variant="ghost"
+                          size="sm"
+                          onClick={() =>
+                            setConfirm({
+                              title: `Revoke ${t.name}?`,
+                              description: "The token stops working at once. This cannot be undone.",
+                              action: "Revoke",
+                              destructive: true,
+                              onConfirm: () => revoke.mutate(t.id),
+                            })
+                          }
+                        >
                           Revoke
                         </Button>
                       )}
@@ -160,7 +169,11 @@ export function AgentsPage() {
         </CardContent>
       </Card>
 
-      {creating && <NewTokenDialog onClose={() => setCreating(false)} onCreated={setSecret} />}
+      {creating && (
+        <NewTokenDialog onClose={() => setCreating(false)} onCreated={(value) => setSecret({ title: "New admin token", noun: "token", value })} />
+      )}
+      <SecretDialog secret={secret} onDone={() => setSecret(null)} />
+      <ConfirmDialog request={confirm} onClose={() => setConfirm(null)} />
     </div>
   );
 }

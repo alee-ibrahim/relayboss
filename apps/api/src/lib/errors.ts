@@ -62,6 +62,8 @@ export const API_ERRORS = {
     hint: "Send the original body again to get the original message, or use a new Idempotency-Key for a new message.",
   },
   exists: { status: 409, title: "Already exists", hint: "Pick another id or update the existing resource." },
+  has_messages: { status: 409, title: "App has messages", hint: "Disable the app instead; its message history is kept." },
+  revoked: { status: 409, title: "Revoked", hint: "Revoked keys cannot be changed; create a new key." },
   gone: { status: 410, title: "Gone", hint: "The resource expired and was removed; it cannot be restored." },
 
   payload_too_large: {
@@ -100,6 +102,8 @@ export const API_ERRORS = {
   app_disabled: { status: 422, title: "App disabled", hint: "Enable the app in the admin UI." },
   invalid_sender: { status: 422, title: "Invalid sender", hint: "Check the sender value's format for its channel." },
   unknown_sender: { status: 422, title: "Unknown sender", hint: "Add the sender to the app first." },
+  not_editable: { status: 422, title: "Not editable", hint: "Remove the sender and add another." },
+  no_webhook: { status: 422, title: "No webhook URL", hint: "Set the app's status webhook URL first." },
   domain_not_allowed: { status: 422, title: "Email domain not allowed", hint: "Use a domain listed in EMAIL_ALLOWED_DOMAINS." },
   invalid_value: { status: 422, title: "Invalid value", hint: "Check the value named in `detail`." },
   too_long: { status: 422, title: "Too long", hint: "Choose a shorter duration." },
