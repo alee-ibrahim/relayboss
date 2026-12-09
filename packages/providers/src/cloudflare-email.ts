@@ -89,6 +89,7 @@ export class CloudflareEmailProvider implements EmailProvider {
       this.fetchFn,
       this.url,
       {
+        operation: "send",
         method: "POST",
         headers: { authorization: `Bearer ${this.config.apiToken}`, "content-type": "application/json" },
         body: JSON.stringify({

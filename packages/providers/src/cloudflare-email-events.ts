@@ -82,6 +82,8 @@ export class CloudflareQueueConsumer {
       this.fetchFn,
       `${this.base}/pull`,
       {
+        operation: "queue.pull",
+        timeoutMs: 15_000,
         method: "POST",
         headers: this.headers(),
         body: JSON.stringify({ batch_size: Math.min(100, Math.max(1, batchSize)), visibility_timeout_ms: visibilityTimeoutMs }),
@@ -109,6 +111,8 @@ export class CloudflareQueueConsumer {
       this.fetchFn,
       `${this.base}/ack`,
       {
+        operation: "queue.ack",
+        timeoutMs: 15_000,
         method: "POST",
         headers: this.headers(),
         body: JSON.stringify({ acks: acks.map((lease_id) => ({ lease_id })), retries: retries.map((lease_id) => ({ lease_id })) }),

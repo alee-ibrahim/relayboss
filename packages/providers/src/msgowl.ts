@@ -156,6 +156,7 @@ export class MsgOwlProvider implements SmsProvider {
       this.fetchFn,
       `${this.base}/messages`,
       {
+        operation: "send",
         method: "POST",
         headers: { ...this.headers, "content-type": "application/json" },
         body: JSON.stringify({ recipients: message.to, sender_id: message.senderId || this.config.senderId, body: message.body }),
@@ -178,7 +179,7 @@ export class MsgOwlProvider implements SmsProvider {
       this.name,
       this.fetchFn,
       `${this.base}/sms_headers`,
-      { method: "GET", headers: this.headers },
+      { method: "GET", headers: this.headers, operation: "sender_ids", timeoutMs: 15_000 },
       describeMsgOwlError,
     );
     return (Array.isArray(res) ? res : [])
@@ -192,7 +193,7 @@ export class MsgOwlProvider implements SmsProvider {
       this.name,
       this.fetchFn,
       `${this.base}/balance`,
-      { method: "GET", headers: this.headers },
+      { method: "GET", headers: this.headers, operation: "balance", timeoutMs: 15_000 },
       describeMsgOwlError,
     );
     const n = Number(res?.balance);
@@ -204,7 +205,7 @@ export class MsgOwlProvider implements SmsProvider {
       this.name,
       this.fetchFn,
       `${this.base}/messages/${encodeURIComponent(providerMessageId)}`,
-      { method: "GET", headers: this.headers },
+      { method: "GET", headers: this.headers, operation: "status", timeoutMs: 15_000 },
       describeMsgOwlError,
     );
     const r = res?.recipients?.[0];

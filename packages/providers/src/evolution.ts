@@ -116,6 +116,7 @@ export class EvolutionProvider implements WhatsAppProvider {
       this.fetchFn,
       `${this.base}${path}/${encodeURIComponent(instance)}`,
       {
+        operation: path.replace(/^\/+/, ""),
         method: "POST",
         headers: { apikey: this.config.apiKey, "content-type": "application/json" },
         body: JSON.stringify(body),
@@ -177,7 +178,7 @@ export class EvolutionProvider implements WhatsAppProvider {
         this.name,
         this.fetchFn,
         `${this.base}/instance/connectionState/${encodeURIComponent(instance)}`,
-        { method: "GET", headers: { apikey: this.config.apiKey } },
+        { method: "GET", headers: { apikey: this.config.apiKey }, operation: "connection_state", timeoutMs: 10_000 },
         describeEvolutionError,
       );
       const state = res.instance?.state ?? "unknown";
