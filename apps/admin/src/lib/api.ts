@@ -78,6 +78,12 @@ export async function downloadAttachment(messageId: string, attachment: { id: st
 export type AppList = InferResponseType<typeof api.apps.$get, 200>;
 export type AppItem = AppList["items"][number];
 export type Contact = InferResponseType<typeof api.contacts.$get, 200>["items"][number];
+export type ContactDetail = InferResponseType<(typeof api.contacts)[":id"]["$get"], 200>;
+
+/** What to call a contact: its name, else its number or address (old unnamed entries). */
+export function contactLabel(c: { name: string | null; phone?: string | null; email?: string | null }): string {
+  return c.name ?? c.phone ?? c.email ?? "Unnamed";
+}
 
 export interface PublicConfig {
   authDisabled: boolean;

@@ -40,12 +40,12 @@ async function fetchOptOuts(f: { app: string; channel: string; q: string }) {
   );
 }
 
-function channelLabel(o: Pick<OptOutItem, "kind" | "channel">) {
+export function channelLabel(o: Pick<OptOutItem, "kind" | "channel">) {
   if (o.channel) return CHANNEL_NAMES[o.channel];
   return o.kind === "email" ? "Email" : "WhatsApp + SMS";
 }
 
-function Scope({ app }: { app: string | null }) {
+export function OptOutScope({ app }: { app: string | null }) {
   return app ? (
     <Link to={`/apps/${app}`} className="font-mono text-xs underline-offset-4 hover:underline">
       {app}
@@ -173,7 +173,7 @@ export function OptOutsPage() {
                     </Button>
                   </div>
                   <div className="flex flex-wrap items-center gap-2 text-xs">
-                    <Scope app={o.app} />
+                    <OptOutScope app={o.app} />
                     <Badge variant="outline">{channelLabel(o)}</Badge>
                     <span className="text-muted-foreground">
                       {o.source === "app" ? "by the app" : "by an admin"} · <RelativeTime iso={o.created_at} />
@@ -211,7 +211,7 @@ export function OptOutsPage() {
                       )}
                     </TableCell>
                     <TableCell>
-                      <Scope app={o.app} />
+                      <OptOutScope app={o.app} />
                     </TableCell>
                     <TableCell>
                       <Badge variant="outline">{channelLabel(o)}</Badge>
@@ -248,18 +248,25 @@ export function OptOutsPage() {
   );
 }
 
-function AddOptOutDialog({
+/**
+ * Add an opt-out. With `recipient` (a contact's page) the number or address is fixed: pick which one when the
+ * contact has both.
+ */
+export function AddOptOutDialog({
   apps,
   defaultApp,
+  recipient,
   onClose,
 }: {
   apps: Array<{ id: string; name: string; optOutLockedChannels: string[] }>;
   defaultApp: string;
+  recipient?: { phone: string | null; email: string | null };
   onClose: () => void;
 }) {
   const qc = useQueryClient();
-  const [kind, setKind] = useState<Kind>("phone");
-  const [value, setValue] = useState("");
+  const [kind, setKind] = useState<Kind>(recipient && !recipient.phone ? "email" : "phone");
+  const [typed, setValue] = useState("");
+  const value = recipient ? ((kind === "phone" ? recipient.phone : recipient.email) ?? "") : typed;
   const [app, setApp] = useState(defaultApp);
   const [channel, setChannel] = useState<"" | Channel>("");
   const [reason, setReason] = useState("");
@@ -282,6 +289,7 @@ function AddOptOutDialog({
       ),
     onSuccess: () => {
       void qc.invalidateQueries({ queryKey: ["opt-outs"] });
+      void qc.invalidateQueries({ queryKey: ["contact"] });
       onClose();
     },
   });
@@ -295,27 +303,46 @@ function AddOptOutDialog({
           add.mutate();
         }}
       >
-        <div className="grid grid-cols-[auto_1fr] gap-2">
-          <NativeSelect
-            aria-label="Type"
-            value={kind}
-            onChange={(e) => {
-              setKind(e.target.value as Kind);
-              setChannel("");
-            }}
-          >
-            <NativeSelectOption value="phone">Phone</NativeSelectOption>
-            <NativeSelectOption value="email">Email</NativeSelectOption>
-          </NativeSelect>
-          <Input
-            aria-label={kind === "phone" ? "Phone number" : "Email address"}
-            autoFocus
-            type={kind === "email" ? "email" : "tel"}
-            placeholder={kind === "phone" ? "+960 7xx xxxx" : "someone@example.com"}
-            value={value}
-            onChange={(e) => setValue(e.target.value)}
-          />
-        </div>
+        {recipient ? (
+          <div className="flex flex-col gap-2">
+            <Label htmlFor="opt-out-recipient">Recipient</Label>
+            <NativeSelect
+              id="opt-out-recipient"
+              className="w-full"
+              disabled={!(recipient.phone && recipient.email)}
+              value={kind}
+              onChange={(e) => {
+                setKind(e.target.value as Kind);
+                setChannel("");
+              }}
+            >
+              {recipient.phone && <NativeSelectOption value="phone">Phone {recipient.phone}</NativeSelectOption>}
+              {recipient.email && <NativeSelectOption value="email">Email {recipient.email}</NativeSelectOption>}
+            </NativeSelect>
+          </div>
+        ) : (
+          <div className="grid grid-cols-[auto_1fr] gap-2">
+            <NativeSelect
+              aria-label="Type"
+              value={kind}
+              onChange={(e) => {
+                setKind(e.target.value as Kind);
+                setChannel("");
+              }}
+            >
+              <NativeSelectOption value="phone">Phone</NativeSelectOption>
+              <NativeSelectOption value="email">Email</NativeSelectOption>
+            </NativeSelect>
+            <Input
+              aria-label={kind === "phone" ? "Phone number" : "Email address"}
+              autoFocus
+              type={kind === "email" ? "email" : "tel"}
+              placeholder={kind === "phone" ? "+960 7xx xxxx" : "someone@example.com"}
+              value={typed}
+              onChange={(e) => setValue(e.target.value)}
+            />
+          </div>
+        )}
         <div className="grid gap-4 sm:grid-cols-2">
           <div className="flex flex-col gap-2">
             <Label htmlFor="opt-out-app">From</Label>
