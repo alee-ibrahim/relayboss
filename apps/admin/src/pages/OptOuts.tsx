@@ -149,7 +149,7 @@ export function OptOutsPage() {
           <Skeleton className="h-12 w-full" />
         </div>
       ) : items.length === 0 ? (
-        <Empty className="border">
+        <Empty className="flex-none border py-10">
           <EmptyHeader>
             <EmptyMedia variant="icon">
               <ShieldOffIcon />
@@ -162,7 +162,7 @@ export function OptOutsPage() {
         </Empty>
       ) : (
         <>
-          <ul className="flex flex-col gap-2 md:hidden">
+          <ul className="flex flex-col gap-2 lg:hidden">
             {items.map((o) => (
               <li key={o.id}>
                 <Card className="gap-1 p-3">
@@ -185,14 +185,14 @@ export function OptOutsPage() {
             ))}
           </ul>
 
-          <Card className="gap-0 py-0 max-md:hidden">
+          <Card className="gap-0 py-0 max-lg:hidden">
             <Table>
               <TableHeader>
                 <TableRow className="hover:bg-transparent">
                   <TableHead className={`pl-4 ${stickyCol}`}>Recipient</TableHead>
                   <TableHead>App</TableHead>
                   <TableHead>Channel</TableHead>
-                  <TableHead>Reason</TableHead>
+                  <TableHead className="max-xl:hidden">Reason</TableHead>
                   <TableHead>Added</TableHead>
                   <TableHead />
                 </TableRow>
@@ -200,14 +200,25 @@ export function OptOutsPage() {
               <TableBody>
                 {items.map((o) => (
                   <TableRow key={o.id}>
-                    <TableCell className={`pl-4 font-medium ${stickyCol}`}>{o.value}</TableCell>
+                    <TableCell className={`max-w-64 pl-4 ${stickyCol}`}>
+                      <span className="block truncate font-medium" title={o.value}>
+                        {o.value}
+                      </span>
+                      {o.reason && (
+                        <span className="block truncate text-xs text-muted-foreground xl:hidden" title={o.reason}>
+                          {o.reason}
+                        </span>
+                      )}
+                    </TableCell>
                     <TableCell>
                       <Scope app={o.app} />
                     </TableCell>
                     <TableCell>
                       <Badge variant="outline">{channelLabel(o)}</Badge>
                     </TableCell>
-                    <TableCell className="max-w-64 truncate text-muted-foreground">{o.reason ?? "-"}</TableCell>
+                    <TableCell className="max-w-64 truncate text-muted-foreground max-xl:hidden" title={o.reason ?? undefined}>
+                      {o.reason ?? "-"}
+                    </TableCell>
                     <TableCell className="text-muted-foreground">
                       <RelativeTime iso={o.created_at} />
                       <span className="block text-xs">{o.source === "app" ? "by the app" : "by an admin"}</span>
@@ -276,7 +287,7 @@ function AddOptOutDialog({
   });
 
   return (
-    <ResponsiveDialog open onClose={onClose} title="Add opt-out">
+    <ResponsiveDialog open onClose={onClose} title="Add opt-out" className="sm:max-w-md">
       <form
         className="flex flex-col gap-4"
         onSubmit={(e) => {
