@@ -6,12 +6,17 @@ import { problemResponse } from "../lib/problem-schema";
 import { zodHook } from "../lib/validate";
 import { getBreakdown, getChannelStats, getVolume } from "../services/analytics";
 import { getRatesView, recalculateEstimates, resetRates, saveRates } from "../services/cost";
+import { listContacts, setWhatsappConfirmed } from "../services/contacts";
 import { costMonthCsv, getCostSummary } from "../services/cost-analytics";
 import { getMessageLogDetail, listMessages } from "../services/message-log";
 import {
   AnalyticsQuery,
   BreakdownSchema,
   ChannelStatsSchema,
+  ContactConfirmInput,
+  ContactListQuery,
+  ContactListSchema,
+  ContactSchema,
   CostExportQuery,
   CostRatesSchema,
   CostRatesViewSchema,
@@ -150,6 +155,35 @@ const recalcRoute = createRoute({
   responses: { 200: json(RecalculateResultSchema, "What changed"), ...writeErrors },
 });
 
+const contactsRoute = createRoute({
+  method: "get",
+  path: "/contacts",
+  tags: ["admin"],
+  summary: "WhatsApp contacts: cached lookups and the admin-set WhatsApp confirmed flag (confirmed first, then latest lookup)",
+  security,
+  request: { query: ContactListQuery },
+  responses: { 200: json(ContactListSchema, "Contacts"), ...errors },
+});
+
+const confirmContactRoute = createRoute({
+  method: "put",
+  path: "/contacts/{phone}/whatsapp-confirmed",
+  tags: ["admin"],
+  summary:
+    "Tick or untick WhatsApp confirmed: when ticked, WhatsApp messages the server accepted get no missing-receipt backup SMS " +
+    "(also those already waiting). Failed sends and numbers not on WhatsApp still fall back to SMS",
+  security,
+  request: {
+    params: z.object({ phone: z.string().min(3).max(32) }),
+    body: { content: { "application/json": { schema: ContactConfirmInput } }, required: true },
+  },
+  responses: {
+    200: json(ContactSchema, "The contact"),
+    ...writeErrors,
+    404: problemResponse("Unknown contact", [["not_found", "unknown contact: RelayBoss lists a number once it has sent to it with auto routing"]]),
+  },
+});
+
 /**
  * Documented admin endpoints (message log, analytics, cost rates), documented in /openapi.json under "admin".
  * Mounted inside adminRoutes, so they share its authentication: a signed-in admin or an admin token with admin:read.
@@ -189,5 +223,13 @@ export function adminReadRoutes(deps: Deps) {
     .openapi(recalcRoute, async (c) => {
       const body = c.req.valid("json") ?? {};
       return c.json(await recalculateEstimates(deps, body), 200);
+    })
+    .openapi(contactsRoute, async (c) => c.json(await listContacts(deps, c.req.valid("query")), 200))
+    .openapi(confirmContactRoute, async (c) => {
+      const { phone } = c.req.valid("param");
+      const { confirmed } = c.req.valid("json");
+      const contact = await setWhatsappConfirmed(deps, phone, confirmed, c.var.admin.name ?? c.var.admin.sub);
+      c.set("auditDetail", { phone: contact.phone, whatsapp_confirmed: confirmed });
+      return c.json(contact, 200);
     });
 }

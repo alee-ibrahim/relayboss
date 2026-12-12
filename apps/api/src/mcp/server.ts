@@ -11,6 +11,7 @@ import { hasScope, type AdminScope } from "../lib/scopes";
 import { listAppsWithSenders } from "../services/admin";
 import { addOptOut, listOptOuts, removeOptOut } from "../services/opt-outs";
 import { getAnalyticsSummary } from "../services/analytics";
+import { listContacts, setWhatsappConfirmed } from "../services/contacts";
 import { getCostSummary } from "../services/cost-analytics";
 import { getMessageLogDetail, listMessages } from "../services/message-log";
 import { EmailLayoutBody } from "../routes/v1";
@@ -108,6 +109,34 @@ export function mcpTools(deps: Deps): McpTool[] {
         // API key details stay out of agent hands.
         items: (await listAppsWithSenders(deps)).map((a) => ({ ...a, keys: undefined })),
       }),
+    }),
+    tool({
+      name: "list_contacts",
+      title: "List WhatsApp contacts",
+      description:
+        "Numbers RelayBoss has looked up on WhatsApp (on_whatsapp, when checked) and whether an admin marked them " +
+        "WhatsApp confirmed (no missing-receipt backup SMS). Filter by q (digits in the number), whatsapp_confirmed or on_whatsapp.",
+      scope: "admin:read",
+      readOnly: true,
+      inputSchema: z.object({
+        q: z.string().trim().max(32).optional().describe("Digits anywhere in the phone number"),
+        whatsapp_confirmed: z.boolean().optional(),
+        on_whatsapp: z.boolean().optional(),
+        limit: z.number().int().min(1).max(500).default(100),
+      }),
+      run: async (args) => listContacts(deps, args),
+    }),
+    tool({
+      name: "set_whatsapp_confirmed",
+      title: "Set WhatsApp confirmed",
+      description:
+        "Tick or untick WhatsApp confirmed on a known contact. Only on a person's explicit request: when ticked, WhatsApp " +
+        "messages the server accepted get no backup SMS if no delivery receipt arrives (also those already waiting). " +
+        "Failed WhatsApp sends and numbers not on WhatsApp still fall back to SMS.",
+      scope: "admin:write",
+      readOnly: false,
+      inputSchema: z.object({ phone: z.string().min(3).max(32), confirmed: z.boolean() }),
+      run: async ({ phone, confirmed }, who) => setWhatsappConfirmed(deps, phone, confirmed, who.name ?? who.sub),
     }),
     tool({
       name: "whatsapp_status",

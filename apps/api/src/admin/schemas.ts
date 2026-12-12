@@ -401,3 +401,37 @@ export const CostExportQuery = z.object({
     .openapi({ description: "Calendar month (YYYY-MM). Default: the previous month" }),
   tz: z.string().max(64).optional().openapi({ description: "IANA time zone the month is taken in. Default UTC" }),
 });
+
+const boolParam = z
+  .enum(["true", "false"])
+  .transform((v) => v === "true")
+  .optional();
+
+export const ContactListQuery = z.object({
+  q: z.string().trim().max(32).optional().openapi({ description: "Digits anywhere in the phone number" }),
+  whatsapp_confirmed: boolParam.openapi({ description: "Only contacts an admin marked WhatsApp confirmed (true) or not (false)" }),
+  on_whatsapp: boolParam.openapi({ description: "Only numbers the last lookup found on WhatsApp (true) or not (false)" }),
+  limit: z.coerce.number().int().min(1).max(500).default(200),
+});
+
+export const ContactSchema = z
+  .object({
+    phone: z.string().openapi({ description: "Phone number, digits with country code" }),
+    on_whatsapp: z.boolean().openapi({ description: "Last WhatsApp lookup result" }),
+    provider: z.string().openapi({ description: "WhatsApp provider that did the lookup" }),
+    checked_at: z.string().openapi({ description: "When the number was last looked up" }),
+    whatsapp_confirmed: z.boolean().openapi({
+      description:
+        "Set by hand by an admin: the number gets WhatsApp messages though its phone sends no delivery receipts, so the " +
+        "missing-receipt SMS fallback is skipped. A failed WhatsApp send still falls back to SMS. Never set automatically.",
+    }),
+    whatsapp_confirmed_by: z.string().nullable().openapi({ description: "Admin who last changed whatsapp_confirmed" }),
+    whatsapp_confirmed_at: z.string().nullable().openapi({ description: "When whatsapp_confirmed last changed" }),
+  })
+  .openapi("WhatsAppContact");
+
+export const ContactListSchema = z.object({ items: z.array(ContactSchema) }).openapi("WhatsAppContactList");
+
+export const ContactConfirmInput = z
+  .object({ confirmed: z.boolean().openapi({ description: "Tick (true) or untick (false) WhatsApp confirmed" }) })
+  .openapi("WhatsAppContactConfirmInput");
