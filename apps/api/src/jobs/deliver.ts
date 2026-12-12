@@ -1,11 +1,12 @@
 import { deliveryError, ProviderError, type DeliveryError, type SendResult } from "@relayboss/providers";
 import { needsSmsFallback, phoneText, type MetaTemplatePayload } from "@relayboss/shared";
 import { and, eq, gt, lt } from "drizzle-orm";
-import { deliveries, messages, type SentContent } from "../db/schema";
+import { deliveries, deliveryEvents, messages, type SentContent } from "../db/schema";
 import type { Deps } from "../deps";
 import { alertOperators } from "../lib/alerts";
 import { downloadUrl, loadMedia } from "../services/attachments";
 import { balanceBurn, BURN_WINDOW_DAYS, costAtSend, costFromReport, daysLeft, readBalanceSamples, storeSmsBalance } from "../services/cost";
+import { isWhatsappConfirmed, missingReceiptDecision } from "../services/contacts";
 import { renderEmailContent } from "../services/email-render";
 import { optedOutNow } from "../services/opt-outs";
 import { emailAddressOf, emailNameOf } from "../services/senders";
@@ -317,11 +318,24 @@ export async function checkSmsBalance(deps: Deps, now = Date.now()): Promise<num
   }
 }
 
-/** Fallback timer: WhatsApp not delivered in time -> SMS. */
+/**
+ * Fallback timer: WhatsApp not delivered in time -> SMS. Skipped when WhatsApp accepted the message and an admin
+ * marked the number "WhatsApp confirmed" (its phone sends no receipts); checked now, so ticking it cancels
+ * fallbacks already waiting.
+ */
 export async function runSmsFallback(deps: Deps, deliveryId: string): Promise<void> {
   const row = await loadDelivery(deps, deliveryId);
   if (!row || row.d.supersededBy) return;
   if (!needsSmsFallback(row.d.status)) return;
+  const confirmed = row.d.channel === "whatsapp" && row.m.toPhone ? await isWhatsappConfirmed(deps, row.m.toPhone) : false;
+  if (missingReceiptDecision(row.d, confirmed) === "skip_confirmed") {
+    await deps.db.insert(deliveryEvents).values({
+      deliveryId: row.d.id,
+      status: row.d.status,
+      detail: { sms_fallback: "skipped", reason: "whatsapp_confirmed" },
+    });
+    return;
+  }
   await triggerSmsFallback(deps, row.d);
 }
 

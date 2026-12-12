@@ -4,6 +4,7 @@ import {
   BotIcon,
   ChevronsUpDownIcon,
   CoinsIcon,
+  ContactRoundIcon,
   InboxIcon,
   KeyRoundIcon,
   LayoutDashboardIcon,
@@ -72,6 +73,7 @@ export const NAV_GROUPS: Array<{ label: string; items: NavItem[] }> = [
     label: "Channels",
     items: [
       { to: "/whatsapp", label: "WhatsApp", icon: MessageCircleIcon },
+      { to: "/contacts", label: "Contacts", icon: ContactRoundIcon },
       { to: "/opt-outs", label: "Opt-outs", icon: ShieldOffIcon },
     ],
   },

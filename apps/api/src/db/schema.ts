@@ -336,12 +336,21 @@ export const optOuts = pgTable(
   ],
 );
 
-/** Cached "is this number on WhatsApp" lookups. */
+/** Cached "is this number on WhatsApp" lookups, plus the admin-set "WhatsApp confirmed" flag. */
 export const whatsappContacts = pgTable("whatsapp_contacts", {
   phone: text("phone").primaryKey(),
   onWhatsapp: boolean("on_whatsapp").notNull(),
   provider: text("provider").notNull(),
   checkedAt: timestamp("checked_at", { withTimezone: true }).notNull().defaultNow(),
+  /**
+   * Set by hand by an admin (never automatically) for a number known to get WhatsApp messages although its phone
+   * sends no delivery receipts: the timed missing-receipt SMS fallback is skipped for it. A failed WhatsApp send,
+   * or a number not on WhatsApp, still falls back to SMS.
+   */
+  whatsappConfirmed: boolean("whatsapp_confirmed").notNull().default(false),
+  /** Admin who last ticked or unticked `whatsapp_confirmed` (name or subject), and when. */
+  whatsappConfirmedBy: text("whatsapp_confirmed_by"),
+  whatsappConfirmedAt: timestamp("whatsapp_confirmed_at", { withTimezone: true }),
 });
 
 /**

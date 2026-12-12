@@ -77,6 +77,7 @@ export async function downloadAttachment(messageId: string, attachment: { id: st
 }
 export type AppList = InferResponseType<typeof api.apps.$get, 200>;
 export type AppItem = AppList["items"][number];
+export type Contact = InferResponseType<typeof api.contacts.$get, 200>["items"][number];
 
 export interface PublicConfig {
   authDisabled: boolean;
