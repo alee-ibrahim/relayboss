@@ -4,7 +4,7 @@ import { CHANNELS, resolveEmailLayout } from "@relayboss/shared";
 import { and, desc, eq, isNull, lt } from "drizzle-orm";
 import { randomBytes } from "node:crypto";
 import { z } from "zod";
-import { adminAudit, adminTokens, apiKeys, apps, messages, optOuts } from "../db/schema";
+import { adminAudit, adminTokens, apiKeys, apps, messages } from "../db/schema";
 import type { Deps } from "../deps";
 import { adminAuth, userOnly, type AdminEnv } from "../lib/auth";
 import { generateAdminToken, generateApiKey } from "../lib/crypto";
@@ -12,7 +12,8 @@ import { ApiError } from "../lib/errors";
 import { zodHook } from "../lib/validate";
 import { ADMIN_SCOPES, API_KEY_SCOPES } from "../lib/scopes";
 import { pingWebhook } from "../jobs/notify";
-import { addOptOut, appView, listAppsWithSenders, removeOptOut } from "../services/admin";
+import { appView, listAppsWithSenders } from "../services/admin";
+import { addOptOut, listOptOuts, OPT_OUT_KINDS, removeOptOut, removeOptOutById } from "../services/opt-outs";
 import { messageAttachment } from "../services/message-log";
 import { addSender, allowedEmailDomains, removeSender, senderView, setDefaultSender, updateSender } from "../services/senders";
 import { getWhatsappStatus } from "../services/whatsapp-connection";
@@ -26,7 +27,22 @@ const appSchema = z.object({
   name: z.string().trim().min(1).max(100),
   statusWebhookUrl: webhookUrlSchema.nullable().optional(),
   rateLimitPerMinute: z.number().int().min(1).max(100_000).optional(),
+  /** Channels recipients cannot opt out of for this app (opt-outs are ignored on them). */
+  optOutLockedChannels: z
+    .array(z.enum(CHANNELS))
+    .max(3)
+    .transform((v) => [...new Set(v)])
+    .optional(),
   disabled: z.boolean().optional(),
+});
+
+/** Admin opt-out: app null/omitted = every app; channel omitted = every channel. */
+export const optOutSchema = z.object({
+  kind: z.enum(["phone", "email"]),
+  value: z.string().min(3).max(320),
+  app: z.string().max(32).nullable().optional(),
+  channel: z.enum(CHANNELS).nullable().optional(),
+  reason: z.string().trim().max(500).optional(),
 });
 
 /** An app's default email header/footer (messages can override it). RelayBoss adds none of its own. */
@@ -302,23 +318,47 @@ export function adminRoutes(deps: Deps) {
       });
     })
 
-    .get("/opt-outs", async (c) => {
-      const rows = await db.select().from(optOuts).orderBy(desc(optOuts.createdAt)).limit(1000);
-      return c.json({ items: rows.map((r) => ({ ...r, createdAt: r.createdAt.toISOString() })) });
-    })
-
-    .post(
+    .get(
       "/opt-outs",
-      zValidator("json", z.object({ kind: z.enum(["phone", "email"]), value: z.string().min(3).max(200), reason: z.string().max(500).optional() }), zodHook),
+      zValidator(
+        "query",
+        z.object({
+          app: z.string().max(32).optional(),
+          global: z.enum(["true", "false"]).optional(),
+          channel: z.enum(CHANNELS).optional(),
+          kind: z.enum(OPT_OUT_KINDS).optional(),
+          q: z.string().trim().max(200).optional(),
+        }),
+        zodHook,
+      ),
       async (c) => {
-        const { kind, value, reason } = c.req.valid("json");
-        return c.json(await addOptOut(deps, kind, value, reason), 201);
+        const q = c.req.valid("query");
+        return c.json({ items: await listOptOuts(deps, { ...q, global: q.global === "true", q: q.q || undefined }) });
       },
     )
 
+    .post("/opt-outs", zValidator("json", optOutSchema, zodHook), async (c) => {
+      const { app, ...body } = c.req.valid("json");
+      const { optOut, created } = await addOptOut(deps, { ...body, appId: app ?? null, source: "admin" });
+      c.set("auditDetail", { optOut: optOut.id, app: optOut.app, channel: optOut.channel });
+      return c.json(optOut, created ? 201 : 200);
+    })
+
+    .delete("/opt-outs/:id", async (c) => {
+      const id = c.req.param("id");
+      const removed = z.uuid().safeParse(id).success ? await removeOptOutById(deps, id) : null;
+      if (!removed) throw new ApiError(404, "not_found", "opt-out not found");
+      return c.json({ ok: true });
+    })
+
+    // Older clients: remove the opt-out with exactly this scope (default: every app, every channel).
     .delete("/opt-outs/:kind/:value", async (c) => {
       const kind = c.req.param("kind") === "email" ? "email" : "phone";
-      await removeOptOut(deps, kind, c.req.param("value"));
+      const channel = c.req.query("channel");
+      await removeOptOut(deps, kind, c.req.param("value"), {
+        appId: c.req.query("app") || null,
+        channel: (CHANNELS as readonly string[]).includes(channel ?? "") ? (channel as (typeof CHANNELS)[number]) : null,
+      });
       return c.json({ ok: true });
     })
 

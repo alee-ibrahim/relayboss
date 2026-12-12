@@ -6,6 +6,7 @@ import {
   isLookupFresh,
   maskRecipient,
   needsSmsFallback,
+  NOT_OPTED_OUT,
   nextDeliveryStatus,
   normalizePhone,
   planDeliveries,
@@ -85,7 +86,7 @@ describe("planDeliveries", () => {
     phone: "9607111111",
     email: "someone@example.com",
     withContent: all,
-    optedOut: { phone: false, email: false },
+    optedOut: NOT_OPTED_OUT,
     onWhatsapp: null,
   };
 
@@ -110,12 +111,46 @@ describe("planDeliveries", () => {
   });
 
   it("auto: respects opt-outs", () => {
-    const plan = planDeliveries({ ...base, optedOut: { phone: true, email: true } });
+    const plan = planDeliveries({ ...base, optedOut: { whatsapp: true, sms: true, email: true } });
     expect(plan.deliveries).toEqual([
       { channel: "sms", status: "skipped", reason: "opted_out" },
       { channel: "email", status: "skipped", reason: "opted_out" },
     ]);
     expect(plan.smsFallback).toBe(false);
+  });
+
+  it("auto: opted out of WhatsApp only falls back to SMS straight away", () => {
+    const plan = planDeliveries({ ...base, onWhatsapp: true, optedOut: { ...NOT_OPTED_OUT, whatsapp: true } });
+    expect(plan).toEqual({
+      deliveries: [
+        { channel: "sms", status: "pending" },
+        { channel: "email", status: "pending" },
+      ],
+      smsFallback: false,
+    });
+  });
+
+  it("auto: opted out of SMS only sends WhatsApp without the SMS fallback", () => {
+    const plan = planDeliveries({ ...base, email: null, optedOut: { ...NOT_OPTED_OUT, sms: true } });
+    expect(plan).toEqual({ deliveries: [{ channel: "whatsapp", status: "pending" }], smsFallback: false });
+    const offWa = planDeliveries({ ...base, email: null, onWhatsapp: false, optedOut: { ...NOT_OPTED_OUT, sms: true } });
+    expect(offWa.deliveries).toEqual([{ channel: "sms", status: "skipped", reason: "opted_out" }]);
+  });
+
+  it("auto: opted out of email only still sends on the phone", () => {
+    const plan = planDeliveries({ ...base, onWhatsapp: false, optedOut: { ...NOT_OPTED_OUT, email: true } });
+    expect(plan.deliveries).toEqual([
+      { channel: "sms", status: "pending" },
+      { channel: "email", status: "skipped", reason: "opted_out" },
+    ]);
+  });
+
+  it("explicit: only the opted-out channel is skipped", () => {
+    const plan = planDeliveries({ ...base, requested: ["whatsapp", "sms"], optedOut: { ...NOT_OPTED_OUT, whatsapp: true } });
+    expect(plan.deliveries).toEqual([
+      { channel: "whatsapp", status: "skipped", reason: "opted_out" },
+      { channel: "sms", status: "pending" },
+    ]);
   });
 
   it("explicit channels are honoured and explained when skipped", () => {

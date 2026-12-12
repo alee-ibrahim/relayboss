@@ -8,7 +8,8 @@ import type { Deps } from "../deps";
 import { audit, bearer, isAdminToken, verifyAdminToken, type AdminPrincipal } from "../lib/auth";
 import { ApiError, problemResponse } from "../lib/errors";
 import { hasScope, type AdminScope } from "../lib/scopes";
-import { addOptOut, listAppsWithSenders, removeOptOut } from "../services/admin";
+import { listAppsWithSenders } from "../services/admin";
+import { addOptOut, listOptOuts, removeOptOut } from "../services/opt-outs";
 import { getAnalyticsSummary } from "../services/analytics";
 import { getCostSummary } from "../services/cost-analytics";
 import { getMessageLogDetail, listMessages } from "../services/message-log";
@@ -121,26 +122,55 @@ export function mcpTools(deps: Deps): McpTool[] {
       run: async () => getWhatsappStatus(deps),
     }),
     tool({
+      name: "list_opt_outs",
+      title: "List opt-outs",
+      description:
+        "Recipient opt-outs, newest first. Each has app (null = every app) and channel (null = every channel). " +
+        "Filter by app, global (only every-app ones), channel (opt-outs that block it), kind or q (recipient substring).",
+      scope: "admin:read",
+      readOnly: true,
+      inputSchema: z.object({
+        app: z.string().max(32).optional(),
+        global: z.boolean().optional(),
+        channel: z.enum(CHANNELS).optional(),
+        kind: z.enum(["phone", "email"]).optional(),
+        q: z.string().max(200).optional(),
+      }),
+      run: async (f) => ({ items: await listOptOuts(deps, { ...f, limit: 200 }) }),
+    }),
+    tool({
       name: "add_opt_out",
       title: "Add opt-out",
-      description: "Stop all messages to a phone number or email address.",
+      description:
+        "Stop messages to a phone number or email address: from one app (app) or every app (leave app out), on one " +
+        "channel (channel: whatsapp or sms for a phone) or every channel (leave channel out).",
       scope: "admin:write",
       readOnly: false,
       inputSchema: z.object({
         kind: z.enum(["phone", "email"]),
         value: z.string().min(3).max(200),
+        app: z.string().max(32).optional(),
+        channel: z.enum(CHANNELS).optional(),
         reason: z.string().max(500).optional(),
       }),
-      run: async ({ kind, value, reason }) => addOptOut(deps, kind, value, reason),
+      run: async ({ kind, value, app, channel, reason }) =>
+        (await addOptOut(deps, { kind, value, appId: app ?? null, channel: channel ?? null, reason, source: "admin" })).optOut,
     }),
     tool({
       name: "remove_opt_out",
       title: "Remove opt-out",
-      description: "Allow messages to a phone number or email address again.",
+      description:
+        "Allow messages to a phone number or email address again. Removes the opt-out with exactly this scope " +
+        "(app and channel as given; left out = every app / every channel).",
       scope: "admin:write",
       readOnly: false,
-      inputSchema: z.object({ kind: z.enum(["phone", "email"]), value: z.string().min(3).max(200) }),
-      run: async ({ kind, value }) => removeOptOut(deps, kind, value),
+      inputSchema: z.object({
+        kind: z.enum(["phone", "email"]),
+        value: z.string().min(3).max(200),
+        app: z.string().max(32).optional(),
+        channel: z.enum(CHANNELS).optional(),
+      }),
+      run: async ({ kind, value, app, channel }) => removeOptOut(deps, kind, value, { appId: app ?? null, channel: channel ?? null }),
     }),
     tool({
       name: "send_test_message",

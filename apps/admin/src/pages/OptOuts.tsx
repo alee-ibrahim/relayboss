@@ -1,120 +1,377 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { PlusIcon, ShieldOffIcon } from "lucide-react";
 import { useState } from "react";
+import { Link, useSearchParams } from "react-router";
+import { RelativeTime } from "@/components/cells";
+import { ConfirmDialog, type ConfirmRequest } from "@/components/confirm-dialog";
+import { PageHeader } from "@/components/page-header";
+import { ResponsiveDialog, ResponsiveDialogFooter } from "@/components/responsive-dialog";
 import { Alert, AlertDescription } from "@/components/ui/alert";
+import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import { Card } from "@/components/ui/card";
+import { Empty, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from "@/components/ui/empty";
 import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
 import { NativeSelect, NativeSelectOption } from "@/components/ui/native-select";
+import { Skeleton } from "@/components/ui/skeleton";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { api, unwrap } from "@/lib/api";
 import { stickyCol } from "@/lib/responsive";
-import { RelativeTime } from "@/components/cells";
-import { PageHeader } from "@/components/page-header";
-import { Badge } from "@/components/ui/badge";
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
-import { Empty, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from "@/components/ui/empty";
-import { PlusIcon, ShieldOffIcon } from "lucide-react";
+
+const CHANNELS = ["whatsapp", "sms", "email"] as const;
+type Channel = (typeof CHANNELS)[number];
+type Kind = "phone" | "email";
+const CHANNEL_NAMES: Record<Channel, string> = { whatsapp: "WhatsApp", sms: "SMS", email: "Email" };
+/** Scope filter value for opt-outs that apply to every app. */
+const GLOBAL = "*";
+
+type OptOutItem = Awaited<ReturnType<typeof fetchOptOuts>>["items"][number];
+
+async function fetchOptOuts(f: { app: string; channel: string; q: string }) {
+  return unwrap(
+    await api["opt-outs"].$get({
+      query: {
+        ...(f.app === GLOBAL ? { global: "true" as const } : f.app ? { app: f.app } : {}),
+        ...(f.channel ? { channel: f.channel as Channel } : {}),
+        ...(f.q.trim() ? { q: f.q.trim() } : {}),
+      },
+    }),
+  );
+}
+
+function channelLabel(o: Pick<OptOutItem, "kind" | "channel">) {
+  if (o.channel) return CHANNEL_NAMES[o.channel];
+  return o.kind === "email" ? "Email" : "WhatsApp + SMS";
+}
+
+function Scope({ app }: { app: string | null }) {
+  return app ? (
+    <Link to={`/apps/${app}`} className="font-mono text-xs underline-offset-4 hover:underline">
+      {app}
+    </Link>
+  ) : (
+    <Badge variant="secondary">All apps</Badge>
+  );
+}
 
 export function OptOutsPage() {
   const qc = useQueryClient();
-  const list = useQuery({ queryKey: ["opt-outs"], queryFn: async () => unwrap(await api["opt-outs"].$get()) });
-  const [kind, setKind] = useState<"phone" | "email">("phone");
-  const [value, setValue] = useState("");
-  const [reason, setReason] = useState("");
+  const [params, setParams] = useSearchParams();
+  const filter = { app: params.get("app") ?? "", channel: params.get("channel") ?? "", q: params.get("q") ?? "" };
+  const setFilter = (key: "app" | "channel" | "q", value: string) =>
+    setParams(
+      (p) => {
+        if (value) p.set(key, value);
+        else p.delete(key);
+        return p;
+      },
+      { replace: true },
+    );
 
-  const add = useMutation({
-    mutationFn: async () => unwrap(await api["opt-outs"].$post({ json: { kind, value, ...(reason ? { reason } : {}) } })),
-    onSuccess: () => {
-      setValue("");
-      setReason("");
-      void qc.invalidateQueries({ queryKey: ["opt-outs"] });
-    },
-  });
+  const apps = useQuery({ queryKey: ["apps"], queryFn: async () => unwrap(await api.apps.$get()) });
+  const list = useQuery({ queryKey: ["opt-outs", filter], queryFn: () => fetchOptOuts(filter) });
+  const [adding, setAdding] = useState(false);
+  const [confirm, setConfirm] = useState<ConfirmRequest | null>(null);
+
   const remove = useMutation({
-    mutationFn: async (v: { kind: string; value: string }) => unwrap(await api["opt-outs"][":kind"][":value"].$delete({ param: v })),
+    mutationFn: async (id: string) => unwrap(await api["opt-outs"][":id"].$delete({ param: { id } })),
     onSuccess: () => qc.invalidateQueries({ queryKey: ["opt-outs"] }),
   });
+  const askRemove = (o: OptOutItem) =>
+    setConfirm({
+      title: `Remove the opt-out for ${o.value}?`,
+      description: `${o.app ? `App ${o.app}` : "Every app"} may message them on ${channelLabel(o)} again.`,
+      action: "Remove",
+      destructive: true,
+      onConfirm: () => remove.mutate(o.id),
+    });
+
+  const items = list.data?.items ?? [];
+  const filtered = Boolean(filter.app || filter.channel || filter.q);
 
   return (
     <>
-      <PageHeader title="Opt-outs" description="Numbers and addresses here never get messages on any channel." />
-      <Card>
-        <CardHeader>
-          <CardTitle>Add an opt-out</CardTitle>
-          <CardDescription>Takes effect for the next message; queued deliveries to it are skipped.</CardDescription>
-        </CardHeader>
-        <CardContent>
+      <PageHeader
+        title="Opt-outs"
+        description="Recipients who must not get messages, from one app or all, on one channel or all."
+        actions={
+          <Button onClick={() => setAdding(true)}>
+            <PlusIcon />
+            Add opt-out
+          </Button>
+        }
+      />
+
+      <div className="grid grid-cols-2 gap-2 sm:flex sm:flex-wrap sm:items-center">
+        <Input
+          aria-label="Recipient"
+          type="search"
+          className="col-span-2 sm:w-64"
+          placeholder="Search number or address"
+          value={filter.q}
+          onChange={(e) => setFilter("q", e.target.value)}
+        />
+        <NativeSelect aria-label="App" className="w-full sm:w-44" value={filter.app} onChange={(e) => setFilter("app", e.target.value)}>
+          <NativeSelectOption value="">Any scope</NativeSelectOption>
+          <NativeSelectOption value={GLOBAL}>All apps (global)</NativeSelectOption>
+          {apps.data?.items.map((a) => (
+            <NativeSelectOption key={a.id} value={a.id}>
+              {a.name}
+            </NativeSelectOption>
+          ))}
+        </NativeSelect>
+        <NativeSelect aria-label="Channel" className="w-full sm:w-40" value={filter.channel} onChange={(e) => setFilter("channel", e.target.value)}>
+          <NativeSelectOption value="">Any channel</NativeSelectOption>
+          {CHANNELS.map((c) => (
+            <NativeSelectOption key={c} value={c}>
+              {CHANNEL_NAMES[c]}
+            </NativeSelectOption>
+          ))}
+        </NativeSelect>
+        {filtered && (
+          <Button variant="ghost" className="col-span-2 sm:col-span-1" onClick={() => setParams({}, { replace: true })}>
+            Clear
+          </Button>
+        )}
+      </div>
+
+      {(remove.error ?? list.error) && (
+        <Alert variant="destructive">
+          <AlertDescription>{(remove.error ?? list.error)?.message}</AlertDescription>
+        </Alert>
+      )}
+
+      {list.isPending ? (
+        <div className="flex flex-col gap-2">
+          <Skeleton className="h-12 w-full" />
+          <Skeleton className="h-12 w-full" />
+          <Skeleton className="h-12 w-full" />
+        </div>
+      ) : items.length === 0 ? (
+        <Empty className="flex-none border py-10">
+          <EmptyHeader>
+            <EmptyMedia variant="icon">
+              <ShieldOffIcon />
+            </EmptyMedia>
+            <EmptyTitle>{filtered ? "No matching opt-outs" : "No opt-outs"}</EmptyTitle>
+            <EmptyDescription>
+              {filtered ? "Try other filters." : "Everyone can be messaged. Add an opt-out to stop an app, or all apps, from messaging someone."}
+            </EmptyDescription>
+          </EmptyHeader>
+        </Empty>
+      ) : (
+        <>
+          <ul className="flex flex-col gap-2 lg:hidden">
+            {items.map((o) => (
+              <li key={o.id}>
+                <Card className="gap-1 p-3">
+                  <div className="flex items-start justify-between gap-2">
+                    <span className="min-w-0 break-all text-sm font-medium">{o.value}</span>
+                    <Button variant="ghost" size="sm" className="-mr-2 -mt-1 shrink-0" onClick={() => askRemove(o)}>
+                      Remove
+                    </Button>
+                  </div>
+                  <div className="flex flex-wrap items-center gap-2 text-xs">
+                    <Scope app={o.app} />
+                    <Badge variant="outline">{channelLabel(o)}</Badge>
+                    <span className="text-muted-foreground">
+                      {o.source === "app" ? "by the app" : "by an admin"} · <RelativeTime iso={o.created_at} />
+                    </span>
+                  </div>
+                  {o.reason && <p className="text-xs text-muted-foreground">{o.reason}</p>}
+                </Card>
+              </li>
+            ))}
+          </ul>
+
+          <Card className="gap-0 py-0 max-lg:hidden">
+            <Table>
+              <TableHeader>
+                <TableRow className="hover:bg-transparent">
+                  <TableHead className={`pl-4 ${stickyCol}`}>Recipient</TableHead>
+                  <TableHead>App</TableHead>
+                  <TableHead>Channel</TableHead>
+                  <TableHead className="max-xl:hidden">Reason</TableHead>
+                  <TableHead>Added</TableHead>
+                  <TableHead />
+                </TableRow>
+              </TableHeader>
+              <TableBody>
+                {items.map((o) => (
+                  <TableRow key={o.id}>
+                    <TableCell className={`max-w-64 pl-4 ${stickyCol}`}>
+                      <span className="block truncate font-medium" title={o.value}>
+                        {o.value}
+                      </span>
+                      {o.reason && (
+                        <span className="block truncate text-xs text-muted-foreground xl:hidden" title={o.reason}>
+                          {o.reason}
+                        </span>
+                      )}
+                    </TableCell>
+                    <TableCell>
+                      <Scope app={o.app} />
+                    </TableCell>
+                    <TableCell>
+                      <Badge variant="outline">{channelLabel(o)}</Badge>
+                    </TableCell>
+                    <TableCell className="max-w-64 truncate text-muted-foreground max-xl:hidden" title={o.reason ?? undefined}>
+                      {o.reason ?? "-"}
+                    </TableCell>
+                    <TableCell className="text-muted-foreground">
+                      <RelativeTime iso={o.created_at} />
+                      <span className="block text-xs">{o.source === "app" ? "by the app" : "by an admin"}</span>
+                    </TableCell>
+                    <TableCell className="pr-4 text-right">
+                      <Button variant="ghost" size="sm" onClick={() => askRemove(o)}>
+                        Remove
+                      </Button>
+                    </TableCell>
+                  </TableRow>
+                ))}
+              </TableBody>
+            </Table>
+          </Card>
+        </>
+      )}
+
+      {adding && (
+        <AddOptOutDialog
+          apps={apps.data?.items ?? []}
+          defaultApp={filter.app && filter.app !== GLOBAL ? filter.app : ""}
+          onClose={() => setAdding(false)}
+        />
+      )}
+      <ConfirmDialog request={confirm} onClose={() => setConfirm(null)} />
+    </>
+  );
+}
+
+function AddOptOutDialog({
+  apps,
+  defaultApp,
+  onClose,
+}: {
+  apps: Array<{ id: string; name: string; optOutLockedChannels: string[] }>;
+  defaultApp: string;
+  onClose: () => void;
+}) {
+  const qc = useQueryClient();
+  const [kind, setKind] = useState<Kind>("phone");
+  const [value, setValue] = useState("");
+  const [app, setApp] = useState(defaultApp);
+  const [channel, setChannel] = useState<"" | Channel>("");
+  const [reason, setReason] = useState("");
+  const channels: Channel[] = kind === "email" ? [] : ["whatsapp", "sms"];
+  const locked = apps.find((a) => a.id === app)?.optOutLockedChannels ?? [];
+  const lockedHere = (channel ? [channel] : kind === "email" ? ["email"] : ["whatsapp", "sms"]).filter((c) => locked.includes(c));
+
+  const add = useMutation({
+    mutationFn: async () =>
+      unwrap(
+        await api["opt-outs"].$post({
+          json: {
+            kind,
+            value,
+            app: app || null,
+            channel: channel || null,
+            ...(reason.trim() ? { reason: reason.trim() } : {}),
+          },
+        }),
+      ),
+    onSuccess: () => {
+      void qc.invalidateQueries({ queryKey: ["opt-outs"] });
+      onClose();
+    },
+  });
+
+  return (
+    <ResponsiveDialog open onClose={onClose} title="Add opt-out" className="sm:max-w-md">
       <form
-        className="flex flex-col gap-2 sm:flex-row sm:flex-wrap sm:items-end"
+        className="flex flex-col gap-4"
         onSubmit={(e) => {
           e.preventDefault();
           add.mutate();
         }}
       >
-        <NativeSelect aria-label="Type" className="max-sm:w-full" value={kind} onChange={(e) => setKind(e.target.value as "phone" | "email")}>
-          <NativeSelectOption value="phone">Phone</NativeSelectOption>
-          <NativeSelectOption value="email">Email</NativeSelectOption>
-        </NativeSelect>
-        <Input aria-label="Phone or email" className="sm:w-64" placeholder={kind === "phone" ? "+960 7xx xxxx" : "someone@example.com"} value={value} onChange={(e) => setValue(e.target.value)} />
-        <Input aria-label="Reason" className="sm:w-64" placeholder="Reason (optional)" value={reason} onChange={(e) => setReason(e.target.value)} />
-        <Button type="submit" disabled={!value || add.isPending}>
-          <PlusIcon />
-          Add
-        </Button>
+        <div className="grid grid-cols-[auto_1fr] gap-2">
+          <NativeSelect
+            aria-label="Type"
+            value={kind}
+            onChange={(e) => {
+              setKind(e.target.value as Kind);
+              setChannel("");
+            }}
+          >
+            <NativeSelectOption value="phone">Phone</NativeSelectOption>
+            <NativeSelectOption value="email">Email</NativeSelectOption>
+          </NativeSelect>
+          <Input
+            aria-label={kind === "phone" ? "Phone number" : "Email address"}
+            autoFocus
+            type={kind === "email" ? "email" : "tel"}
+            placeholder={kind === "phone" ? "+960 7xx xxxx" : "someone@example.com"}
+            value={value}
+            onChange={(e) => setValue(e.target.value)}
+          />
+        </div>
+        <div className="grid gap-4 sm:grid-cols-2">
+          <div className="flex flex-col gap-2">
+            <Label htmlFor="opt-out-app">From</Label>
+            <NativeSelect id="opt-out-app" className="w-full" value={app} onChange={(e) => setApp(e.target.value)}>
+              <NativeSelectOption value="">All apps</NativeSelectOption>
+              {apps.map((a) => (
+                <NativeSelectOption key={a.id} value={a.id}>
+                  {a.name}
+                </NativeSelectOption>
+              ))}
+            </NativeSelect>
+          </div>
+          <div className="flex flex-col gap-2">
+            <Label htmlFor="opt-out-channel">On</Label>
+            <NativeSelect
+              id="opt-out-channel"
+              className="w-full"
+              disabled={kind === "email"}
+              value={channel}
+              onChange={(e) => setChannel(e.target.value as "" | Channel)}
+            >
+              <NativeSelectOption value="">{kind === "email" ? "Email" : "All channels"}</NativeSelectOption>
+              {channels.map((c) => (
+                <NativeSelectOption key={c} value={c}>
+                  {CHANNEL_NAMES[c]} only
+                </NativeSelectOption>
+              ))}
+            </NativeSelect>
+          </div>
+        </div>
+        <div className="flex flex-col gap-2">
+          <Label htmlFor="opt-out-reason">Reason</Label>
+          <Input id="opt-out-reason" placeholder="Optional" value={reason} onChange={(e) => setReason(e.target.value)} />
+        </div>
+        {lockedHere.length > 0 && (
+          <Alert>
+            <AlertDescription>
+              This app ignores opt-outs on {lockedHere.map((c) => CHANNEL_NAMES[c as Channel]).join(" and ")} (set on the app page), so
+              this opt-out has no effect there.
+            </AlertDescription>
+          </Alert>
+        )}
+        {add.error && (
+          <Alert variant="destructive">
+            <AlertDescription>{add.error.message}</AlertDescription>
+          </Alert>
+        )}
+        <ResponsiveDialogFooter>
+          <Button type="button" variant="outline" onClick={onClose}>
+            Cancel
+          </Button>
+          <Button type="submit" disabled={!value.trim() || add.isPending}>
+            Add
+          </Button>
+        </ResponsiveDialogFooter>
       </form>
-        </CardContent>
-      </Card>
-      {(add.error ?? list.error) && (
-        <Alert variant="destructive">
-          <AlertDescription>{(add.error ?? list.error)?.message}</AlertDescription>
-        </Alert>
-      )}
-      <Card className="gap-0 py-0">
-      <Table>
-        <TableHeader>
-          <TableRow className="hover:bg-transparent">
-            <TableHead className={`pl-4 ${stickyCol}`}>Value</TableHead>
-            <TableHead>Type</TableHead>
-            <TableHead>Reason</TableHead>
-            <TableHead>Added</TableHead>
-            <TableHead />
-          </TableRow>
-        </TableHeader>
-        <TableBody>
-          {list.data?.items.map((o) => (
-            <TableRow key={`${o.kind}:${o.value}`}>
-              <TableCell className={`pl-4 font-medium ${stickyCol}`}>{o.value}</TableCell>
-              <TableCell>
-                <Badge variant="outline">{o.kind}</Badge>
-              </TableCell>
-              <TableCell className="text-muted-foreground">{o.reason ?? "-"}</TableCell>
-              <TableCell className="text-muted-foreground">
-                <RelativeTime iso={o.createdAt} />
-              </TableCell>
-              <TableCell className="pr-4 text-right">
-                <Button variant="ghost" size="sm" onClick={() => remove.mutate({ kind: o.kind, value: o.value })}>
-                  Remove
-                </Button>
-              </TableCell>
-            </TableRow>
-          ))}
-          {list.data?.items.length === 0 && (
-            <TableRow className="hover:bg-transparent">
-              <TableCell colSpan={5}>
-                <Empty className="border-0 py-10">
-                  <EmptyHeader>
-                    <EmptyMedia variant="icon">
-                      <ShieldOffIcon />
-                    </EmptyMedia>
-                    <EmptyTitle>No opt-outs</EmptyTitle>
-                    <EmptyDescription>Everyone can be messaged. Add a number or address above to stop that.</EmptyDescription>
-                  </EmptyHeader>
-                </Empty>
-              </TableCell>
-            </TableRow>
-          )}
-        </TableBody>
-      </Table>
-      </Card>
-    </>
+    </ResponsiveDialog>
   );
 }
