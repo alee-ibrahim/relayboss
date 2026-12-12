@@ -46,6 +46,7 @@ export function ContactDetailPage() {
     queryFn: async () => unwrap(await api.contacts[":id"].$get({ param: { id } })),
   });
   const apps = useQuery({ queryKey: ["apps"], queryFn: async () => unwrap(await api.apps.$get()) });
+  const appName = (appId: string | null) => (appId ? apps.data?.items.find((a) => a.id === appId)?.name : undefined);
 
   const refresh = () => {
     void qc.invalidateQueries({ queryKey: ["contact"] });
@@ -132,7 +133,7 @@ export function ContactDetailPage() {
   const askRemoveOptOut = (o: OptOut) =>
     setConfirm({
       title: `Remove this opt-out?`,
-      description: `${o.app ? `App ${o.app}` : "Every app"} may message ${o.value} on ${channelLabel(o)} again.`,
+      description: `${o.app ? (appName(o.app) ?? o.app) : "Every app"} may message ${o.value} on ${channelLabel(o)} again.`,
       action: "Remove",
       destructive: true,
       onConfirm: () => removeOptOut.mutate(o.id),
@@ -257,7 +258,7 @@ export function ContactDetailPage() {
                     <li key={o.id} className="flex items-center justify-between gap-2 py-1.5 first:pt-0 last:pb-0">
                       <div className="flex min-w-0 flex-col gap-1">
                         <div className="flex flex-wrap items-center gap-1.5 text-xs">
-                          <OptOutScope app={o.app} />
+                          <OptOutScope app={o.app} name={appName(o.app)} />
                           <Badge variant="outline">{channelLabel(o)}</Badge>
                           {both && <span className="truncate text-muted-foreground">{o.value}</span>}
                         </div>

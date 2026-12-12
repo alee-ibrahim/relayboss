@@ -1,9 +1,10 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { PlusIcon, ShieldOffIcon } from "lucide-react";
+import { PlusIcon, ShieldOffIcon, UserPlusIcon } from "lucide-react";
 import { useState } from "react";
 import { Link, useSearchParams } from "react-router";
 import { RelativeTime } from "@/components/cells";
 import { ConfirmDialog, type ConfirmRequest } from "@/components/confirm-dialog";
+import { ContactFormDialog, type ContactDraft } from "@/components/contact-form-dialog";
 import { PageHeader } from "@/components/page-header";
 import { ResponsiveDialog, ResponsiveDialogFooter } from "@/components/responsive-dialog";
 import { Alert, AlertDescription } from "@/components/ui/alert";
@@ -17,6 +18,7 @@ import { NativeSelect, NativeSelectOption } from "@/components/ui/native-select"
 import { Skeleton } from "@/components/ui/skeleton";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { api, unwrap } from "@/lib/api";
+import { fmtPhone } from "@/lib/format";
 import { stickyCol } from "@/lib/responsive";
 
 const CHANNELS = ["whatsapp", "sms", "email"] as const;
@@ -45,13 +47,57 @@ export function channelLabel(o: Pick<OptOutItem, "kind" | "channel">) {
   return o.kind === "email" ? "Email" : "WhatsApp + SMS";
 }
 
-export function OptOutScope({ app }: { app: string | null }) {
+/** The app's display name (its id when unknown), linked to the app; "All apps" for every-app opt-outs. */
+export function OptOutScope({ app, name }: { app: string | null; name?: string | null }) {
   return app ? (
-    <Link to={`/apps/${app}`} className="font-mono text-xs underline-offset-4 hover:underline">
-      {app}
+    <Link to={`/apps/${app}`} className="text-xs font-medium underline-offset-4 hover:underline" title={app}>
+      {name ?? app}
     </Link>
   ) : (
     <Badge variant="secondary">All apps</Badge>
+  );
+}
+
+/** The opt-out's number (readable) or email address. */
+export function fmtRecipient(o: Pick<OptOutItem, "kind" | "value">) {
+  return o.kind === "phone" ? fmtPhone(o.value) : o.value;
+}
+
+/**
+ * Contact name (linked to the contact) over the number or address and organisation; with no contact, the number or
+ * address and an "Add to contacts" action.
+ */
+function OptOutRecipient({ o, onAddContact, wrapName }: { o: OptOutItem; onAddContact: () => void; wrapName?: boolean }) {
+  const address = fmtRecipient(o);
+  if (o.contact) {
+    const secondary = [o.contact.name ? address : "Unnamed contact", o.contact.organisation].filter(Boolean).join(" · ");
+    return (
+      <div className="min-w-0">
+        <Link
+          to={`/contacts/${o.contact.id}`}
+          className={`block font-medium underline-offset-4 hover:underline ${wrapName ? "line-clamp-2 break-words" : "truncate"}`}
+          title={o.contact.name ?? address}
+        >
+          {o.contact.name ?? address}
+        </Link>
+        {secondary && (
+          <span className="block truncate text-xs text-muted-foreground tabular-nums" title={secondary}>
+            {secondary}
+          </span>
+        )}
+      </div>
+    );
+  }
+  return (
+    <div className="flex min-w-0 flex-col items-start">
+      <span className={`block max-w-full font-medium tabular-nums ${wrapName ? "break-all" : "truncate"}`} title={address}>
+        {address}
+      </span>
+      <Button variant="link" size="xs" className="h-auto p-0 text-xs text-muted-foreground" onClick={onAddContact}>
+        <UserPlusIcon />
+        Add to contacts
+      </Button>
+    </div>
   );
 }
 
@@ -72,7 +118,10 @@ export function OptOutsPage() {
   const apps = useQuery({ queryKey: ["apps"], queryFn: async () => unwrap(await api.apps.$get()) });
   const list = useQuery({ queryKey: ["opt-outs", filter], queryFn: () => fetchOptOuts(filter) });
   const [adding, setAdding] = useState(false);
+  const [addingContact, setAddingContact] = useState<ContactDraft | null>(null);
   const [confirm, setConfirm] = useState<ConfirmRequest | null>(null);
+  const addContact = (o: OptOutItem) =>
+    setAddingContact(o.kind === "phone" ? { phone: fmtPhone(o.value) } : { email: o.value });
 
   const remove = useMutation({
     mutationFn: async (id: string) => unwrap(await api["opt-outs"][":id"].$delete({ param: { id } })),
@@ -80,8 +129,8 @@ export function OptOutsPage() {
   });
   const askRemove = (o: OptOutItem) =>
     setConfirm({
-      title: `Remove the opt-out for ${o.value}?`,
-      description: `${o.app ? `App ${o.app}` : "Every app"} may message them on ${channelLabel(o)} again.`,
+      title: `Remove the opt-out for ${o.contact?.name ?? fmtRecipient(o)}?`,
+      description: `${o.app ? (o.app_name ?? o.app) : "Every app"} may message them on ${channelLabel(o)} again.`,
       action: "Remove",
       destructive: true,
       onConfirm: () => remove.mutate(o.id),
@@ -107,8 +156,8 @@ export function OptOutsPage() {
         <Input
           aria-label="Recipient"
           type="search"
-          className="col-span-2 sm:w-64"
-          placeholder="Search number or address"
+          className="col-span-2 sm:w-72"
+          placeholder="Search name, number or address"
           value={filter.q}
           onChange={(e) => setFilter("q", e.target.value)}
         />
@@ -166,14 +215,14 @@ export function OptOutsPage() {
             {items.map((o) => (
               <li key={o.id}>
                 <Card className="gap-1 p-3">
-                  <div className="flex items-start justify-between gap-2">
-                    <span className="min-w-0 break-all text-sm font-medium">{o.value}</span>
+                  <div className="flex items-start justify-between gap-2 text-sm">
+                    <OptOutRecipient o={o} wrapName onAddContact={() => addContact(o)} />
                     <Button variant="ghost" size="sm" className="-mr-2 -mt-1 shrink-0" onClick={() => askRemove(o)}>
                       Remove
                     </Button>
                   </div>
                   <div className="flex flex-wrap items-center gap-2 text-xs">
-                    <OptOutScope app={o.app} />
+                    <OptOutScope app={o.app} name={o.app_name} />
                     <Badge variant="outline">{channelLabel(o)}</Badge>
                     <span className="text-muted-foreground">
                       {o.source === "app" ? "by the app" : "by an admin"} · <RelativeTime iso={o.created_at} />
@@ -200,18 +249,16 @@ export function OptOutsPage() {
               <TableBody>
                 {items.map((o) => (
                   <TableRow key={o.id}>
-                    <TableCell className={`max-w-64 pl-4 ${stickyCol}`}>
-                      <span className="block truncate font-medium" title={o.value}>
-                        {o.value}
-                      </span>
+                    <TableCell className={`max-w-72 pl-4 ${stickyCol}`}>
+                      <OptOutRecipient o={o} onAddContact={() => addContact(o)} />
                       {o.reason && (
                         <span className="block truncate text-xs text-muted-foreground xl:hidden" title={o.reason}>
                           {o.reason}
                         </span>
                       )}
                     </TableCell>
-                    <TableCell>
-                      <OptOutScope app={o.app} />
+                    <TableCell className="max-w-48 truncate">
+                      <OptOutScope app={o.app} name={o.app_name} />
                     </TableCell>
                     <TableCell>
                       <Badge variant="outline">{channelLabel(o)}</Badge>
@@ -243,6 +290,7 @@ export function OptOutsPage() {
           onClose={() => setAdding(false)}
         />
       )}
+      {addingContact && <ContactFormDialog initial={addingContact} onClose={() => setAddingContact(null)} />}
       <ConfirmDialog request={confirm} onClose={() => setConfirm(null)} />
     </>
   );

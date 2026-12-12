@@ -9,7 +9,7 @@ import { audit, bearer, isAdminToken, verifyAdminToken, type AdminPrincipal } fr
 import { ApiError, problemResponse } from "../lib/errors";
 import { hasScope, type AdminScope } from "../lib/scopes";
 import { listAppsWithSenders } from "../services/admin";
-import { addOptOut, listOptOuts, removeOptOut } from "../services/opt-outs";
+import { addOptOut, listOptOutsForAdmin, removeOptOut } from "../services/opt-outs";
 import { getAnalyticsSummary } from "../services/analytics";
 import { createContact, deleteContact, getContact, listContacts, setWhatsappConfirmed, updateContact } from "../services/contacts";
 import { getCostSummary } from "../services/cost-analytics";
@@ -211,8 +211,10 @@ export function mcpTools(deps: Deps): McpTool[] {
       name: "list_opt_outs",
       title: "List opt-outs",
       description:
-        "Recipient opt-outs, newest first. Each has app (null = every app) and channel (null = every channel). " +
-        "Filter by app, global (only every-app ones), channel (opt-outs that block it), kind or q (recipient substring).",
+        "Recipient opt-outs, newest first. Each has app (null = every app) with app_name, channel (null = every channel) " +
+        "and contact ({id, name, organisation} of the contact with that number or address, or null). " +
+        "Filter by app, global (only every-app ones), channel (opt-outs that block it), kind or q (number or address " +
+        "substring, contact name, or the number's digits).",
       scope: "admin:read",
       readOnly: true,
       inputSchema: z.object({
@@ -222,7 +224,7 @@ export function mcpTools(deps: Deps): McpTool[] {
         kind: z.enum(["phone", "email"]).optional(),
         q: z.string().max(200).optional(),
       }),
-      run: async (f) => ({ items: await listOptOuts(deps, { ...f, limit: 200 }) }),
+      run: async (f) => ({ items: await listOptOutsForAdmin(deps, { ...f, limit: 200 }) }),
     }),
     tool({
       name: "add_opt_out",

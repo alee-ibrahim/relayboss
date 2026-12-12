@@ -9,6 +9,7 @@ import { getRatesView, recalculateEstimates, resetRates, saveRates } from "../se
 import { createContact, deleteContact, getContact, listContacts, setWhatsappConfirmed, updateContact } from "../services/contacts";
 import { costMonthCsv, getCostSummary } from "../services/cost-analytics";
 import { getMessageLogDetail, listMessages } from "../services/message-log";
+import { listOptOutsForAdmin } from "../services/opt-outs";
 import {
   AnalyticsQuery,
   BreakdownSchema,
@@ -29,6 +30,8 @@ import {
   MessageDetailSchema,
   MessageListQuery,
   MessageListSchema,
+  OptOutListQuery,
+  OptOutListSchema,
   VolumeSchema,
 } from "./schemas";
 
@@ -170,6 +173,16 @@ const contactsRoute = createRoute({
   responses: { 200: json(ContactListSchema, "Contacts"), ...errors },
 });
 
+const optOutsRoute = createRoute({
+  method: "get",
+  path: "/opt-outs",
+  tags: ["admin"],
+  summary: "Opt-outs, newest first, with the app's display name and the contact that has the number or address (if any)",
+  security,
+  request: { query: OptOutListQuery },
+  responses: { 200: json(OptOutListSchema, "Opt-outs"), ...errors },
+});
+
 const contactNotFound = problemResponse("Unknown contact", [["not_found", "contact not found"]]);
 const contactConflict = problemResponse("Another contact has this phone number or email address", [
   ["contact_exists", "Aisha Ahmed already has this phone number.", { contact_id: "6f1c2b9e-0000-4000-8000-000000000001" }],
@@ -276,6 +289,10 @@ export function adminReadRoutes(deps: Deps) {
     .openapi(recalcRoute, async (c) => {
       const body = c.req.valid("json") ?? {};
       return c.json(await recalculateEstimates(deps, body), 200);
+    })
+    .openapi(optOutsRoute, async (c) => {
+      const q = c.req.valid("query");
+      return c.json({ items: await listOptOutsForAdmin(deps, { ...q, global: q.global === "true", q: q.q || undefined }) }, 200);
     })
     .openapi(contactsRoute, async (c) => c.json(await listContacts(deps, c.req.valid("query")), 200))
     .openapi(contactRoute, async (c) => c.json(await getContact(deps, c.req.valid("param").id), 200))
