@@ -1,6 +1,6 @@
 import { NOT_OPTED_OUT, normalizeEmail, normalizePhone, type Channel, type OptedOut } from "@relayboss/shared";
-import { and, desc, eq, ilike, inArray, isNull, or, type SQL } from "drizzle-orm";
-import { apps, optOuts } from "../db/schema";
+import { and, desc, eq, ilike, inArray, isNull, or, sql, type SQL } from "drizzle-orm";
+import { apps, contacts, optOuts } from "../db/schema";
 import type { Deps } from "../deps";
 import { ApiError } from "../lib/errors";
 
@@ -126,12 +126,15 @@ export interface OptOutFilter {
   kind?: OptOutKind;
   /** Recipient, exact (as stored). */
   value?: string;
-  /** Recipient: substring of the stored number or address. */
+  /** Recipient: substring of the stored number or address (admin list: also the contact's name, or the number's digits). */
   q?: string;
   limit?: number;
 }
 
-export async function listOptOuts(deps: Pick<Deps, "db">, f: OptOutFilter = {}): Promise<OptOutView[]> {
+const escapeLike = (s: string) => s.replace(/[\\%_]/g, (m) => `\\${m}`);
+
+/** Filter conditions; `q` matches the stored value, plus the contact's name and digits of the number when joined. */
+function optOutConds(f: OptOutFilter, withContact: boolean): SQL | undefined {
   const conds: SQL[] = [];
   if (f.app) conds.push(eq(optOuts.appId, f.app));
   else if (f.global) conds.push(isNull(optOuts.appId));
@@ -142,14 +145,82 @@ export async function listOptOuts(deps: Pick<Deps, "db">, f: OptOutFilter = {}):
   }
   if (f.kind) conds.push(eq(optOuts.kind, f.kind));
   if (f.value) conds.push(eq(optOuts.value, f.value));
-  if (f.q) conds.push(ilike(optOuts.value, `%${f.q.replace(/[\\%_]/g, (m) => `\\${m}`)}%`));
+  const q = f.q?.trim();
+  if (q) {
+    const any: SQL[] = [ilike(optOuts.value, `%${escapeLike(q)}%`)];
+    if (withContact) {
+      any.push(ilike(contacts.name, `%${escapeLike(q)}%`));
+      // "+960 793 6690" or "793-6690" still finds 9607936690.
+      const digits = q.replace(/\D/g, "");
+      if (digits.length >= 3 && digits !== q) any.push(and(eq(optOuts.kind, "phone"), sql`${optOuts.value} like ${`%${digits}%`}`)!);
+    }
+    conds.push(any.length > 1 ? or(...any)! : any[0]!);
+  }
+  return conds.length ? and(...conds) : undefined;
+}
+
+export async function listOptOuts(deps: Pick<Deps, "db">, f: OptOutFilter = {}): Promise<OptOutView[]> {
   const rows = await deps.db
     .select()
     .from(optOuts)
-    .where(conds.length ? and(...conds) : undefined)
+    .where(optOutConds(f, false))
     .orderBy(desc(optOuts.createdAt))
     .limit(f.limit ?? 1000);
   return rows.map(optOutView);
+}
+
+/** The address-book contact an opt-out's number or address belongs to (admin views only; never sent to apps). */
+export interface OptOutContact {
+  id: string;
+  name: string | null;
+  organisation: string | null;
+}
+
+export interface AdminOptOutView extends OptOutView {
+  /** Display name of the app; null for every-app opt-outs. */
+  app_name: string | null;
+  contact: OptOutContact | null;
+}
+
+/**
+ * Admin list: one query, left-joining the contact with the same (normalised, unique) phone number or email address,
+ * and the app for its display name. `q` also matches the contact's name.
+ */
+export function adminOptOutsQuery(deps: Pick<Deps, "db">, f: OptOutFilter = {}) {
+  return deps.db
+    .select({
+      o: optOuts,
+      appName: apps.name,
+      contactId: contacts.id,
+      contactName: contacts.name,
+      contactOrganisation: contacts.organisation,
+    })
+    .from(optOuts)
+    .leftJoin(apps, eq(apps.id, optOuts.appId))
+    .leftJoin(
+      contacts,
+      or(
+        and(eq(optOuts.kind, "phone"), eq(contacts.phone, optOuts.value)),
+        and(eq(optOuts.kind, "email"), eq(contacts.email, optOuts.value)),
+      ),
+    )
+    .where(optOutConds(f, true))
+    .orderBy(desc(optOuts.createdAt))
+    .limit(f.limit ?? 1000);
+}
+
+type AdminOptOutRow = Awaited<ReturnType<typeof adminOptOutsQuery>>[number];
+
+export function adminOptOutView(r: AdminOptOutRow): AdminOptOutView {
+  return {
+    ...optOutView(r.o),
+    app_name: r.appName ?? null,
+    contact: r.contactId ? { id: r.contactId, name: r.contactName ?? null, organisation: r.contactOrganisation ?? null } : null,
+  };
+}
+
+export async function listOptOutsForAdmin(deps: Pick<Deps, "db">, f: OptOutFilter = {}): Promise<AdminOptOutView[]> {
+  return (await adminOptOutsQuery(deps, f)).map(adminOptOutView);
 }
 
 export interface NewOptOut {

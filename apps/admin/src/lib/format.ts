@@ -1,3 +1,16 @@
+/**
+ * A stored (normalised, digits-only, with country code) phone number, easier to read: "9607936690" → "+960 793 6690",
+ * "12025550199" → "+1 202 555 0199". Other countries get the "+" only; anything not all digits is shown as stored.
+ */
+export function fmtPhone(phone: string): string {
+  if (!/^\d{7,15}$/.test(phone)) return phone;
+  const mv = /^960(\d{3})(\d{4})$/.exec(phone);
+  if (mv) return `+960 ${mv[1]} ${mv[2]}`;
+  const nanp = /^1(\d{3})(\d{3})(\d{4})$/.exec(phone);
+  if (nanp) return `+1 ${nanp[1]} ${nanp[2]} ${nanp[3]}`;
+  return `+${phone}`;
+}
+
 export function fmtTime(iso: string | null | undefined): string {
   return iso ? new Date(iso).toLocaleString() : "-";
 }
