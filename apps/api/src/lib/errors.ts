@@ -64,6 +64,11 @@ export const API_ERRORS = {
   exists: { status: 409, title: "Already exists", hint: "Pick another id or update the existing resource." },
   has_messages: { status: 409, title: "App has messages", hint: "Disable the app instead; its message history is kept." },
   revoked: { status: 409, title: "Revoked", hint: "Revoked keys cannot be changed; create a new key." },
+  opt_out_locked: {
+    status: 409,
+    title: "Opt-out not allowed",
+    hint: "An admin locked this channel for the app (e.g. one-time codes); recipients cannot opt out of it.",
+  },
   gone: { status: 410, title: "Gone", hint: "The resource expired and was removed; it cannot be restored." },
 
   payload_too_large: {

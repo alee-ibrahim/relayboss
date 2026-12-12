@@ -15,13 +15,18 @@ export type SkipReason =
   /** Only on messages from before RelayBoss relayed WhatsApp through Meta as given. */
   | "meta_template_required";
 
+export type OptedOut = Record<Channel, boolean>;
+
+export const NOT_OPTED_OUT: OptedOut = Object.freeze({ whatsapp: false, sms: false, email: false });
+
 export interface PlanInput {
   requested: RequestedChannels;
   phone?: string | null;
   email?: string | null;
   /** Channels the message content can go out on (email needs a subject). */
   withContent: ReadonlySet<Channel>;
-  optedOut: { phone: boolean; email: boolean };
+  /** Channels the recipient opted out of for this app (app-scoped and global opt-outs combined). */
+  optedOut: OptedOut;
   /** Cached WhatsApp lookup: true/false, or null when unknown or stale. */
   onWhatsapp: boolean | null;
   /** Channels the API key may use. Null/undefined = all. */
@@ -52,7 +57,7 @@ function addressFor(channel: Channel, input: PlanInput): string | null | undefin
 }
 
 function optedOutFor(channel: Channel, input: PlanInput): boolean {
-  return channel === "email" ? input.optedOut.email : input.optedOut.phone;
+  return input.optedOut[channel];
 }
 
 /** Why a channel cannot be used for this message (opt-outs included unless `ignoreOptOut`), or null when it can. */
@@ -94,20 +99,17 @@ export function planDeliveries(input: PlanInput): Plan {
   let smsFallback = false;
 
   if (input.phone) {
-    if (input.optedOut.phone) {
-      deliveries.push({ channel: "sms", status: "skipped", reason: "opted_out" });
+    // Opt-outs are per channel: opted out of WhatsApp only -> SMS; of SMS only -> WhatsApp without the SMS fallback.
+    const canSms = usable("sms", input) && !input.optedOut.sms;
+    const waDown = Boolean(input.whatsappDownSince) && canSms;
+    const canWhatsapp = usable("whatsapp", input) && !input.optedOut.whatsapp && input.onWhatsapp !== false && !waDown;
+    if (canWhatsapp) {
+      deliveries.push({ channel: "whatsapp", status: "pending" });
+      smsFallback = canSms;
+    } else if (canSms) {
+      deliveries.push({ channel: "sms", status: "pending" });
     } else {
-      const canSms = usable("sms", input);
-      const waDown = Boolean(input.whatsappDownSince) && canSms;
-      const canWhatsapp = usable("whatsapp", input) && input.onWhatsapp !== false && !waDown;
-      if (canWhatsapp) {
-        deliveries.push({ channel: "whatsapp", status: "pending" });
-        smsFallback = canSms;
-      } else if (canSms) {
-        deliveries.push({ channel: "sms", status: "pending" });
-      } else {
-        deliveries.push({ channel: "sms", status: "skipped", reason: blockReason("sms", input) ?? "no_content" });
-      }
+      deliveries.push({ channel: "sms", status: "skipped", reason: blockReason("sms", input) ?? "no_content" });
     }
   }
 
@@ -189,7 +191,7 @@ export function skipReasonText(
     case "provider_not_configured":
       return `No ${name} provider is configured on this RelayBoss.`;
     case "opted_out":
-      return channel === "email" ? "The recipient opted out of email." : "The recipient opted out of SMS and WhatsApp.";
+      return `The recipient opted out of ${name}.`;
     case "not_on_whatsapp":
       return `The number is not on WhatsApp${opts.lookupCheckedAt ? ` (checked ${day(opts.lookupCheckedAt)})` : ""}.`;
     case "whatsapp_disconnected":

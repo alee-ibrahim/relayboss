@@ -1,7 +1,7 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { PlusIcon } from "lucide-react";
 import { useState, type ReactNode } from "react";
-import { useNavigate, useParams } from "react-router";
+import { Link, useNavigate, useParams } from "react-router";
 import { CheckboxList } from "@/components/checkbox-list";
 import { ConfirmDialog, type ConfirmRequest } from "@/components/confirm-dialog";
 import { PageHeader } from "@/components/page-header";
@@ -24,7 +24,7 @@ import { fmtRelative, fmtTime } from "@/lib/format";
 import { cardActionStack, cardHeaderStack } from "@/lib/responsive";
 import { AppStatusBadge } from "@/pages/Apps";
 
-const KEY_SCOPES = ["messages:send", "messages:read", "attachments:write"] as const;
+const KEY_SCOPES = ["messages:send", "messages:read", "attachments:write", "opt-outs:read", "opt-outs:write"] as const;
 const CHANNELS = ["whatsapp", "sms", "email"] as const;
 type KeyScope = (typeof KEY_SCOPES)[number];
 type Channel = (typeof CHANNELS)[number];
@@ -122,6 +122,7 @@ export function AppDetailPage() {
       <KeysCard app={app} actions={actions} />
       <SendersCard app={app} actions={actions} />
       <EmailLayoutCard key={`e-${JSON.stringify(app.emailLayout)}`} app={app} />
+      <OptOutSettingsCard key={`o-${app.optOutLockedChannels.join(",")}`} app={app} />
       <DangerCard app={app} actions={actions} />
 
       <ConfirmDialog request={confirm} onClose={() => setConfirm(null)} />
@@ -789,6 +790,60 @@ function EmailLayoutCard({ app }: { app: AppItem }) {
           <Field id="el-footer" label="Footer (Markdown)">
             <Textarea rows={2} {...field("footer")} />
           </Field>
+          <ErrorAlert error={save.error} />
+        </CardContent>
+        <CardFooter>
+          <Button type="submit" disabled={save.isPending || !changed}>
+            Save
+          </Button>
+        </CardFooter>
+      </form>
+    </Card>
+  );
+}
+
+const CHANNEL_NAMES: Record<Channel, string> = { whatsapp: "WhatsApp", sms: "SMS", email: "Email" };
+
+/** Which channels recipients may opt out of for this app; the others ignore opt-outs (one-time codes, alerts). */
+function OptOutSettingsCard({ app }: { app: AppItem }) {
+  const initial = CHANNELS.filter((c) => !app.optOutLockedChannels.includes(c));
+  const [allowed, setAllowed] = useState<Channel[]>(initial);
+  const changed = initial.length !== allowed.length || initial.some((c) => !allowed.includes(c));
+  const save = useAppMutation(async () =>
+    unwrap(
+      await api.apps[":id"].$patch({
+        param: { id: app.id },
+        json: { optOutLockedChannels: CHANNELS.filter((c) => !allowed.includes(c)) },
+      }),
+    ),
+  );
+  const locked = CHANNELS.filter((c) => !allowed.includes(c));
+
+  return (
+    <Card>
+      <CardHeader className={cardHeaderStack}>
+        <CardTitle>Opt-outs</CardTitle>
+        <CardDescription>Channels recipients can opt out of for this app. Untick a channel for one-time codes or alerts that must arrive.</CardDescription>
+        <CardAction className={cardActionStack}>
+          <Button variant="outline" size="sm" nativeButton={false} render={<Link to={`/opt-outs?app=${encodeURIComponent(app.id)}`} />}>
+            View opt-outs
+          </Button>
+        </CardAction>
+      </CardHeader>
+      <form
+        className="contents"
+        onSubmit={(e) => {
+          e.preventDefault();
+          save.mutate();
+        }}
+      >
+        <CardContent className="flex flex-col gap-3">
+          <CheckboxList idPrefix="opt-out-allowed" options={CHANNELS} value={allowed} onChange={setAllowed} />
+          {locked.length > 0 && (
+            <p className="text-sm text-muted-foreground">
+              {locked.map((c) => CHANNEL_NAMES[c]).join(" and ")}: opt-outs (this app's and global ones) are ignored, and the app cannot add them.
+            </p>
+          )}
           <ErrorAlert error={save.error} />
         </CardContent>
         <CardFooter>

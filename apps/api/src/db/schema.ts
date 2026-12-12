@@ -9,9 +9,9 @@ import {
   jsonb,
   numeric,
   pgTable,
-  primaryKey,
   text,
   timestamp,
+  unique,
   uniqueIndex,
   uuid,
 } from "drizzle-orm/pg-core";
@@ -73,7 +73,15 @@ export const apps = pgTable("apps", {
   whatsappSender: text("whatsapp_sender"),
   /** Default email header/footer for text/Markdown messages, set by an admin. Null = none (RelayBoss adds none). */
   emailLayout: jsonb("email_layout").$type<EmailLayoutOptions>(),
-  disabled: boolean("disabled").notNull().default(false),
+  /**
+   * Channels recipients cannot opt out of for this app (e.g. SMS for one-time codes or security alerts): opt-outs
+   * of any scope are ignored on them for this app, and the app cannot add opt-outs for them. Empty = all honoured.
+   */
+  optOutLockedChannels: text("opt_out_locked_channels", { enum: ["whatsapp", "sms", "email"] })
+    .array()
+    .notNull()
+    .default(sql`'{}'::text[]`),
+  disabled:boolean("disabled").notNull().default(false),
   createdAt: createdAt(),
 });
 
@@ -305,15 +313,27 @@ export const attachments = pgTable(
   (t) => [index("attachments_sha_idx").on(t.sha256), index("attachments_expiry_idx").on(t.expiresAt)],
 );
 
+/**
+ * Recipients who must not be messaged. Scoped by app (null = every app) and channel (null = every channel the
+ * address can get: WhatsApp and SMS for a phone, email for an address). Email opt-outs are stored with channel null.
+ */
 export const optOuts = pgTable(
   "opt_outs",
   {
+    id: uuid("id").primaryKey().defaultRandom(),
     kind: text("kind", { enum: ["phone", "email"] }).notNull(),
     value: text("value").notNull(),
+    appId: text("app_id").references(() => apps.id, { onDelete: "cascade" }),
+    channel: text("channel", { enum: ["whatsapp", "sms", "email"] }),
     reason: text("reason"),
+    /** Who added it: an admin (UI, admin API, MCP) or the app itself (POST /v1/opt-outs). */
+    source: text("source", { enum: ["admin", "app"] }).notNull().default("admin"),
     createdAt: createdAt(),
   },
-  (t) => [primaryKey({ columns: [t.kind, t.value] })],
+  (t) => [
+    unique("opt_outs_scope_unique").on(t.kind, t.value, t.appId, t.channel).nullsNotDistinct(),
+    index("opt_outs_app_idx").on(t.appId, t.createdAt),
+  ],
 );
 
 /** Cached "is this number on WhatsApp" lookups. */

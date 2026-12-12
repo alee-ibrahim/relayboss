@@ -169,6 +169,26 @@ export interface Attachment {
   expires_at: string;
 }
 
+/** A recipient this app must not message on `channel` (null = every channel). `app` null = set by an admin for every app. */
+export interface OptOut {
+  id: string;
+  kind: "phone" | "email";
+  value: string;
+  app: string | null;
+  channel: Channel | null;
+  reason: string | null;
+  source: "admin" | "app";
+  created_at: string;
+}
+
+export interface NewOptOut {
+  kind: "phone" | "email";
+  value: string;
+  /** whatsapp or sms for a phone; leave out to opt out of every channel for this app. */
+  channel?: Channel;
+  reason?: string;
+}
+
 export type WebhookEventType = "message.sent" | "message.delivered" | "message.read" | "message.failed" | "message.fallback";
 
 export interface WebhookEvent {
@@ -313,6 +333,32 @@ export class RelayBoss {
     }
     const res = await this.call("/v1/attachments", init, opts);
     return (await res.json()) as Attachment;
+  }
+
+  /** GET /v1/opt-outs: this app's opt-outs (needs opt-outs:read). */
+  async listOptOuts(
+    filter: { kind?: "phone" | "email"; value?: string; channel?: Channel } = {},
+    opts: RequestOptions = {},
+  ): Promise<OptOut[]> {
+    const q = new URLSearchParams(Object.entries(filter).filter((e): e is [string, string] => Boolean(e[1])));
+    const res = await this.call(`/v1/opt-outs${q.size ? `?${q}` : ""}`, { method: "GET" }, opts);
+    return ((await res.json()) as { items: OptOut[] }).items;
+  }
+
+  /** POST /v1/opt-outs: stop this app's messages to a recipient on one channel or all (needs opt-outs:write). Safe to repeat. */
+  async addOptOut(body: NewOptOut, opts: RequestOptions = {}): Promise<OptOut> {
+    const res = await this.call(
+      "/v1/opt-outs",
+      { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) },
+      opts,
+    );
+    return (await res.json()) as OptOut;
+  }
+
+  /** DELETE /v1/opt-outs/{id}: remove one of this app's opt-outs (needs opt-outs:write). */
+  async removeOptOut(id: string, opts: RequestOptions = {}): Promise<OptOut> {
+    const res = await this.call(`/v1/opt-outs/${encodeURIComponent(id)}`, { method: "DELETE" }, opts);
+    return (await res.json()) as OptOut;
   }
 }
 

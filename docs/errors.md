@@ -125,6 +125,11 @@ in its current state, and `Idempotent-Replayed: true`.
 
 `409` — admin API: a revoked API key cannot be changed.
 
+### opt_out_locked
+
+`409` — `POST /v1/opt-outs`: the app does not let recipients opt out of that channel (an admin set it under the
+app's opt-out settings, e.g. for one-time codes or security alerts). `locked_channels` lists them.
+
 ### gone
 
 `410` — admin API: the attachment is past its retention and was deleted.
@@ -263,7 +268,7 @@ or `skip`, with a `reason_code` and a plain `reason`.
 | `requested` | send | Forced in `channels`. |
 | `no_address` | skip | No phone number / email address for this channel. |
 | `no_content` | skip | The content cannot go out on this channel (email without `content.subject`). |
-| `opted_out` | skip | The recipient is on the opt-out list. |
+| `opted_out` | skip | The recipient opted out of this channel, for this app or for every app (see [Opt-outs](../README.md#opt-outs)). Auto mode then uses the next allowed channel (WhatsApp opted out → SMS). A delivery already queued when an opt-out is added is skipped with this reason just before sending. |
 | `not_on_whatsapp` | skip | The number is known not to be on WhatsApp. |
 | `channel_not_allowed` | skip | The API key may not send on this channel. |
 | `provider_not_configured` | skip | No provider is configured for this channel. |
