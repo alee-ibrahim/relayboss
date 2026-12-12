@@ -196,6 +196,9 @@ The admin's address book: a name, a phone number and/or an email address (normal
 only), organisation and notes. Contacts are for admins; apps keep sending to plain numbers and addresses.
 
 - The message log shows the contact's name next to a recipient that matches a contact's phone or email.
+- The *Opt-outs* page (and `GET /admin/api/opt-outs`, MCP `list_opt_outs`) shows the contact with the opted-out
+  number or address, and searches contact names; a number with no contact can be added to contacts from there.
+  `/v1/opt-outs` never includes contacts: apps don't see the address book.
 - A contact's page shows its details, the last WhatsApp lookup of its number, the *WhatsApp confirmed* tick, its
   opt-outs (every app and channel, added and removed right there) and its latest messages.
 - Deleting a contact keeps the opt-outs of its number and address (they belong to the recipient) but drops
@@ -666,7 +669,7 @@ Authentik, ...):
 | Costs | Cost over time by channel, by app and sender, per (delivered) message, month to date with projection, SMS credits left, credits used per day and days left, monthly CSV per app. |
 | Cost rates | The rate table, display currency and exchange rates; recalculate estimates. |
 | Apps & keys | Apps, their senders, status webhooks, scoped API keys, and which channels recipients may opt out of. |
-| Opt-outs | Who must not be contacted, by app (or all apps) and channel (or all channels); filter by app, channel and recipient. |
+| Opt-outs | Who must not be contacted, by app (or all apps) and channel (or all channels), shown by contact name where the number or address is a contact's; filter by app, channel and recipient or name. |
 | Agents & audit | Admin tokens for AI agents and scripts, and the audit log of every admin change. |
 | WhatsApp | Provider connection status, and per instance: state, close reason, since when, last check; a banner while one is down. |
 | Contacts | Address book: name, phone, email, organisation, notes; per contact its WhatsApp status and *WhatsApp confirmed* tick, opt-outs and latest messages. |

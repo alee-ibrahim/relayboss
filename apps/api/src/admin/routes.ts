@@ -13,7 +13,7 @@ import { zodHook } from "../lib/validate";
 import { ADMIN_SCOPES, API_KEY_SCOPES } from "../lib/scopes";
 import { pingWebhook } from "../jobs/notify";
 import { appView, listAppsWithSenders } from "../services/admin";
-import { addOptOut, listOptOuts, OPT_OUT_KINDS, removeOptOut, removeOptOutById } from "../services/opt-outs";
+import { addOptOut, removeOptOut, removeOptOutById } from "../services/opt-outs";
 import { messageAttachment } from "../services/message-log";
 import { addSender, allowedEmailDomains, removeSender, senderView, setDefaultSender, updateSender } from "../services/senders";
 import { getWhatsappStatus } from "../services/whatsapp-connection";
@@ -318,25 +318,7 @@ export function adminRoutes(deps: Deps) {
       });
     })
 
-    .get(
-      "/opt-outs",
-      zValidator(
-        "query",
-        z.object({
-          app: z.string().max(32).optional(),
-          global: z.enum(["true", "false"]).optional(),
-          channel: z.enum(CHANNELS).optional(),
-          kind: z.enum(OPT_OUT_KINDS).optional(),
-          q: z.string().trim().max(200).optional(),
-        }),
-        zodHook,
-      ),
-      async (c) => {
-        const q = c.req.valid("query");
-        return c.json({ items: await listOptOuts(deps, { ...q, global: q.global === "true", q: q.q || undefined }) });
-      },
-    )
-
+    // GET /opt-outs (with contact names) is a documented read route in ./reads.
     .post("/opt-outs", zValidator("json", optOutSchema, zodHook), async (c) => {
       const { app, ...body } = c.req.valid("json");
       const { optOut, created } = await addOptOut(deps, { ...body, appId: app ?? null, source: "admin" });

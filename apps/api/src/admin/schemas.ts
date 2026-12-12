@@ -468,6 +468,29 @@ export const ContactOptOutSchema = z.object({
   created_at: z.string(),
 });
 
+export const OptOutListQuery = z.object({
+  app: z.string().max(32).optional().openapi({ description: "Only this app's opt-outs" }),
+  global: z.enum(["true", "false"]).optional().openapi({ description: "true: only opt-outs for every app" }),
+  channel: z.enum(CHANNELS).optional().openapi({ description: "Only opt-outs that block this channel" }),
+  kind: z.enum(["phone", "email"]).optional(),
+  q: z
+    .string()
+    .trim()
+    .max(200)
+    .optional()
+    .openapi({ description: "Number or address (substring), the contact's name (any case), or digits of the number (spaces and + ignored)" }),
+});
+
+export const AdminOptOutSchema = ContactOptOutSchema.extend({
+  app_name: z.string().nullable().openapi({ description: "Display name of the app; null for every-app opt-outs" }),
+  contact: z
+    .object({ id: z.string(), name: z.string().nullable(), organisation: z.string().nullable() })
+    .nullable()
+    .openapi({ description: "The contact with this phone number or email address, if any" }),
+}).openapi("AdminOptOut");
+
+export const OptOutListSchema = z.object({ items: z.array(AdminOptOutSchema) }).openapi("AdminOptOutList");
+
 export const ContactDetailSchema = ContactSchema.extend({
   opt_outs: z.array(ContactOptOutSchema).openapi({ description: "Opt-outs of the contact's phone number and email address, every scope" }),
   recent_messages: z.array(MessageListItemSchema).openapi({ description: "The latest 10 messages to the phone number or email address" }),

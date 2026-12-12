@@ -49,6 +49,7 @@ export function ContactFormDialog({
       void qc.invalidateQueries({ queryKey: ["contact"] });
       void qc.invalidateQueries({ queryKey: ["messages"] });
       void qc.invalidateQueries({ queryKey: ["message"] });
+      void qc.invalidateQueries({ queryKey: ["opt-outs"] });
       onSaved?.(c);
       onClose();
     },
