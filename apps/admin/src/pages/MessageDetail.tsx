@@ -23,6 +23,7 @@ function describeEvent(e: Event): string {
   const d = (e.detail ?? {}) as Record<string, unknown>;
   if (d.fallback_for) return "SMS fallback triggered";
   if (d.fallback === "sms") return "Handed over to SMS";
+  if (d.sms_fallback === "skipped" && d.reason === "whatsapp_confirmed") return "Backup SMS skipped: number marked WhatsApp confirmed";
   const parts = [
     typeof d.reason === "string" ? d.reason.replaceAll("_", " ") : null,
     typeof d.error === "string" ? d.error : null,
@@ -236,7 +237,13 @@ export function MessageDetailPage() {
       <Card>
         <CardContent className="grid gap-4 text-sm sm:grid-cols-2 lg:grid-cols-4">
           <Field label="To (email)">{m.to_email}</Field>
-          <Field label="To (phone)">{m.to_phone}</Field>
+          <Field label="To (phone)">
+            {m.to_phone && (
+              <Link to={`/contacts?q=${encodeURIComponent(m.to_phone)}`} className="underline-offset-4 hover:underline" title="Open the contact">
+                {m.to_phone}
+              </Link>
+            )}
+          </Field>
           <Field label="App">{m.app}</Field>
           <Field label="Channels requested">
             {m.requested_channels === "auto" ? `auto${m.sms_fallback ? " (SMS fallback on)" : ""}` : m.requested_channels.join(", ")}

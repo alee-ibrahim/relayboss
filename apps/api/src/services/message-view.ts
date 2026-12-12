@@ -117,6 +117,9 @@ function timelineFor(d: DeliveryRow, events: EventRow[]): TimelineEntry[] {
     const entry: TimelineEntry = { status, at: e.at.toISOString() };
     if (detail.fallback === "sms") entry.note = "Handed over to SMS.";
     else if (detail.fallback_for) entry.note = "SMS fallback created.";
+    else if (detail.sms_fallback === "skipped" && detail.reason === "whatsapp_confirmed") {
+      entry.note = "No receipt yet; backup SMS skipped because an admin marked this number WhatsApp confirmed.";
+    }
     else if (status === "failed" && detail.error && typeof detail.error === "object") {
       entry.note = String((detail.error as { reason?: unknown }).reason ?? "");
     } else if (status === "skipped" && typeof detail.reason === "string") {

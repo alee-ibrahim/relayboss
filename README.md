@@ -140,6 +140,12 @@ flowchart LR
 
 - WhatsApp lookups (Evolution) are cached for `WHATSAPP_LOOKUP_TTL_DAYS` (default 30). The Meta Cloud API has no
   lookup: an "undeliverable" error marks the number as not on WhatsApp and triggers the SMS fallback.
+- **WhatsApp confirmed.** Some phones get WhatsApp messages but never send delivery receipts, so every message to
+  them also goes out by SMS after `SMS_FALLBACK_MINUTES`. An admin can tick *WhatsApp confirmed* on that contact
+  (admin UI *Contacts*, `PUT /admin/api/contacts/{phone}/whatsapp-confirmed`, or the MCP tool
+  `set_whatsapp_confirmed`): WhatsApp messages the server accepted then get no missing-receipt SMS, including ones
+  already waiting for it (the timeline says "backup SMS skipped"). A failed WhatsApp send, or a number not on
+  WhatsApp, still falls back to SMS. RelayBoss never sets the flag by itself; who changed it and when is kept.
 - Every send response explains the decision per channel in `plan` (`send`, `fallback` or `skip`, with a reason
   such as "The number is on WhatsApp (checked 2026-12-05)." or "No email address given."). Channels the API key
   may not use, or with no provider configured, are routed around.
@@ -646,6 +652,7 @@ Authentik, ...):
 | Opt-outs | Who must not be contacted, by app (or all apps) and channel (or all channels); filter by app, channel and recipient. |
 | Agents & audit | Admin tokens for AI agents and scripts, and the audit log of every admin change. |
 | WhatsApp | Provider connection status, and per instance: state, close reason, since when, last check; a banner while one is down. |
+| Contacts | Numbers looked up on WhatsApp; tick *WhatsApp confirmed* for a number whose phone sends no receipts, so it gets no backup SMS. |
 
 **Delivery rate** is delivered (or read) deliveries over the deliveries a provider has answered for: `sent`,
 `delivered`, `read` or `failed`. Pending, skipped and cancelled deliveries are left out. `sent` means accepted by the
@@ -720,7 +727,8 @@ Tokens can never create API keys, apps or other admin tokens. Every token reques
 
 `POST /mcp` is a stateless [Model Context Protocol](https://modelcontextprotocol.io) endpoint (Streamable HTTP)
 authenticated with an admin token. Tools: `search_messages`, `get_message`, `analytics_summary`,
-`list_apps`, `whatsapp_status`, `list_opt_outs`, `add_opt_out`, `remove_opt_out` (both take an optional `app` and `channel`), `send_test_message` — a token only sees the
+`list_apps`, `whatsapp_status`, `list_contacts`, `set_whatsapp_confirmed`, `list_opt_outs`, `add_opt_out`,
+`remove_opt_out` (both take an optional `app` and `channel`), `send_test_message` — a token only sees the
 tools its scopes allow.
 
 ```json
