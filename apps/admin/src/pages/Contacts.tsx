@@ -8,7 +8,7 @@ import { PageHeader } from "@/components/page-header";
 import { TONE } from "@/components/status-badge";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
+import { Card, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Empty, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from "@/components/ui/empty";
 import { InputGroup, InputGroupAddon, InputGroupInput } from "@/components/ui/input-group";
@@ -26,26 +26,21 @@ const FILTERS = {
 } as const;
 type FilterKey = keyof typeof FILTERS;
 
-function WhatsAppBadges({ c }: { c: Contact }) {
+/** Whether the last lookup found the number on WhatsApp. The confirmed flag is the checkbox, not a badge. */
+function WhatsAppBadge({ c }: { c: Contact }) {
   return (
-    <div className="flex flex-wrap gap-1">
-      {c.whatsapp_confirmed && (
-        <Badge variant="secondary" className={TONE.success}>
-          WhatsApp confirmed
-        </Badge>
-      )}
-      <Badge variant="outline" className={c.on_whatsapp ? undefined : TONE.muted}>
-        {c.on_whatsapp ? "on WhatsApp" : "not on WhatsApp"}
-      </Badge>
-    </div>
+    <Badge variant="outline" className={c.on_whatsapp ? undefined : TONE.muted}>
+      {c.on_whatsapp ? "on WhatsApp" : "not on WhatsApp"}
+    </Badge>
   );
 }
 
-function ConfirmedToggle({ c, onToggle, disabled }: { c: Contact; onToggle: (c: Contact) => void; disabled: boolean }) {
+/** In the table the column header names the checkbox, so the visible label is left out there. */
+function ConfirmedToggle({ c, onToggle, disabled, label = true }: { c: Contact; onToggle: (c: Contact) => void; disabled: boolean; label?: boolean }) {
   return (
-    <label className="flex min-h-11 cursor-pointer items-center gap-2 text-sm md:min-h-8">
+    <label className="flex min-h-11 cursor-pointer items-center gap-2 text-sm lg:min-h-8">
       <Checkbox checked={c.whatsapp_confirmed} disabled={disabled} onCheckedChange={() => onToggle(c)} aria-label={`WhatsApp confirmed for ${c.phone}`} />
-      WhatsApp confirmed
+      {label && "WhatsApp confirmed"}
     </label>
   );
 }
@@ -169,55 +164,53 @@ export function ContactsPage() {
           ))}
         </div>
       ) : items?.length === 0 ? (
-        <Card>
-          <CardContent>
-            <Empty className="border-0 py-8">
-              <EmptyHeader>
-                <EmptyMedia variant="icon">
-                  <ContactRoundIcon />
-                </EmptyMedia>
-                <EmptyTitle>No contacts</EmptyTitle>
-                <EmptyDescription>
-                  {deferredQ || filter !== "all"
-                    ? "Nothing matches this search or filter."
-                    : "A number shows up here once RelayBoss has sent to it with auto routing."}
-                </EmptyDescription>
-              </EmptyHeader>
-            </Empty>
-          </CardContent>
-        </Card>
+        <Empty className="flex-none border py-10">
+          <EmptyHeader>
+            <EmptyMedia variant="icon">
+              <ContactRoundIcon />
+            </EmptyMedia>
+            <EmptyTitle>{deferredQ || filter !== "all" ? "No matching contacts" : "No contacts"}</EmptyTitle>
+            <EmptyDescription>
+              {deferredQ || filter !== "all"
+                ? "Nothing matches this search or filter."
+                : "A number shows up here once RelayBoss has sent to it with auto routing."}
+            </EmptyDescription>
+          </EmptyHeader>
+        </Empty>
       ) : (
         <>
-          {/* Phones: one compact card per contact. */}
-          <div className="flex flex-col gap-2 md:hidden">
+          {/* Below lg: one compact card per contact. */}
+          <ul className="flex flex-col gap-2 lg:hidden">
             {items?.map((c) => (
-              <Card key={c.phone} size="sm" className="gap-1 p-3">
-                <div className="flex items-start justify-between gap-2">
-                  <span className="font-medium break-all">{c.phone}</span>
-                  <WhatsAppBadges c={c} />
-                </div>
-                <div className="text-xs text-muted-foreground">
-                  Checked <RelativeTime iso={c.checked_at} /> · {c.provider}
-                </div>
-                <ConfirmedToggle c={c} onToggle={toggle} disabled={save.isPending} />
-                {c.whatsapp_confirmed_at && (
-                  <div className="text-xs">
-                    <ConfirmedBy c={c} />
+              <li key={c.phone}>
+                <Card className="gap-1 p-3">
+                  <div className="flex items-start justify-between gap-2">
+                    <span className="min-w-0 break-all text-sm font-medium">{c.phone}</span>
+                    <WhatsAppBadge c={c} />
                   </div>
-                )}
-              </Card>
+                  <div className="text-xs text-muted-foreground">
+                    Checked <RelativeTime iso={c.checked_at} /> · {c.provider}
+                  </div>
+                  <ConfirmedToggle c={c} onToggle={toggle} disabled={save.isPending} />
+                  {c.whatsapp_confirmed_at && (
+                    <div className="text-xs">
+                      <ConfirmedBy c={c} />
+                    </div>
+                  )}
+                </Card>
+              </li>
             ))}
-          </div>
+          </ul>
 
-          {/* Tablet and up: a table. */}
-          <Card className="hidden gap-0 py-0 md:flex">
+          {/* lg and up: a table. */}
+          <Card className="gap-0 py-0 max-lg:hidden">
             <Table>
               <TableHeader>
                 <TableRow className="hover:bg-transparent">
                   <TableHead className="pl-4">Phone</TableHead>
                   <TableHead>WhatsApp</TableHead>
-                  <TableHead>Last lookup</TableHead>
-                  <TableHead>Confirmed</TableHead>
+                  <TableHead className="max-xl:hidden">Last lookup</TableHead>
+                  <TableHead>WhatsApp confirmed</TableHead>
                   <TableHead className="pr-4">Changed</TableHead>
                 </TableRow>
               </TableHeader>
@@ -226,13 +219,13 @@ export function ContactsPage() {
                   <TableRow key={c.phone}>
                     <TableCell className="pl-4 font-medium">{c.phone}</TableCell>
                     <TableCell>
-                      <WhatsAppBadges c={c} />
+                      <WhatsAppBadge c={c} />
                     </TableCell>
-                    <TableCell className="text-muted-foreground">
+                    <TableCell className="text-muted-foreground max-xl:hidden">
                       <RelativeTime iso={c.checked_at} /> · {c.provider}
                     </TableCell>
                     <TableCell>
-                      <ConfirmedToggle c={c} onToggle={toggle} disabled={save.isPending} />
+                      <ConfirmedToggle c={c} onToggle={toggle} disabled={save.isPending} label={false} />
                     </TableCell>
                     <TableCell className="pr-4 text-xs whitespace-normal">
                       <ConfirmedBy c={c} />

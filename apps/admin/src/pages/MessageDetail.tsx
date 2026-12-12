@@ -239,7 +239,7 @@ export function MessageDetailPage() {
           <Field label="To (email)">{m.to_email}</Field>
           <Field label="To (phone)">
             {m.to_phone && (
-              <Link to={`/contacts?q=${encodeURIComponent(m.to_phone)}`} className="underline-offset-4 hover:underline" title="Open the contact">
+              <Link to={`/contacts?q=${encodeURIComponent(m.to_phone)}`} className="underline underline-offset-4" title="Open the contact">
                 {m.to_phone}
               </Link>
             )}
