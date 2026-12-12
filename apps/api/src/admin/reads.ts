@@ -6,7 +6,7 @@ import { problemResponse } from "../lib/problem-schema";
 import { zodHook } from "../lib/validate";
 import { getBreakdown, getChannelStats, getVolume } from "../services/analytics";
 import { getRatesView, recalculateEstimates, resetRates, saveRates } from "../services/cost";
-import { listContacts, setWhatsappConfirmed } from "../services/contacts";
+import { createContact, deleteContact, getContact, listContacts, setWhatsappConfirmed, updateContact } from "../services/contacts";
 import { costMonthCsv, getCostSummary } from "../services/cost-analytics";
 import { getMessageLogDetail, listMessages } from "../services/message-log";
 import {
@@ -14,9 +14,12 @@ import {
   BreakdownSchema,
   ChannelStatsSchema,
   ContactConfirmInput,
+  ContactCreateInput,
+  ContactDetailSchema,
   ContactListQuery,
   ContactListSchema,
   ContactSchema,
+  ContactUpdateInput,
   CostExportQuery,
   CostRatesSchema,
   CostRatesViewSchema,
@@ -38,6 +41,8 @@ const errors = {
 };
 
 const security = [{ adminToken: [] }];
+
+const adminName = (a: { name?: string | null; sub: string }) => a.name ?? a.sub;
 
 const listRoute = createRoute({
   method: "get",
@@ -159,10 +164,57 @@ const contactsRoute = createRoute({
   method: "get",
   path: "/contacts",
   tags: ["admin"],
-  summary: "WhatsApp contacts: cached lookups and the admin-set WhatsApp confirmed flag (confirmed first, then latest lookup)",
+  summary: "Contacts (address book): name, phone, email, organisation, notes, WhatsApp lookup and WhatsApp confirmed; A-Z by name",
   security,
   request: { query: ContactListQuery },
   responses: { 200: json(ContactListSchema, "Contacts"), ...errors },
+});
+
+const contactNotFound = problemResponse("Unknown contact", [["not_found", "contact not found"]]);
+const contactConflict = problemResponse("Another contact has this phone number or email address", [
+  ["contact_exists", "Aisha Ahmed already has this phone number.", { contact_id: "6f1c2b9e-0000-4000-8000-000000000001" }],
+]);
+const contactInvalid = problemResponse("Invalid phone number or email address, or neither given", [["invalid_value", "Not a valid phone number."]]);
+const contactId = z.object({ id: z.uuid() });
+
+const contactRoute = createRoute({
+  method: "get",
+  path: "/contacts/{id}",
+  tags: ["admin"],
+  summary: "One contact with its opt-outs (every app and channel) and the latest messages to it",
+  security,
+  request: { params: contactId },
+  responses: { 200: json(ContactDetailSchema, "The contact"), ...errors, 404: contactNotFound },
+});
+
+const createContactRoute = createRoute({
+  method: "post",
+  path: "/contacts",
+  tags: ["admin"],
+  summary: "Add a contact (name, and a phone number, an email address or both)",
+  security,
+  request: { body: { content: { "application/json": { schema: ContactCreateInput } }, required: true } },
+  responses: { 201: json(ContactSchema, "The new contact"), ...writeErrors, 409: contactConflict, 422: contactInvalid },
+});
+
+const updateContactRoute = createRoute({
+  method: "patch",
+  path: "/contacts/{id}",
+  tags: ["admin"],
+  summary: "Change a contact; fields left out stay as they are",
+  security,
+  request: { params: contactId, body: { content: { "application/json": { schema: ContactUpdateInput } }, required: true } },
+  responses: { 200: json(ContactSchema, "The contact"), ...writeErrors, 404: contactNotFound, 409: contactConflict, 422: contactInvalid },
+});
+
+const deleteContactRoute = createRoute({
+  method: "delete",
+  path: "/contacts/{id}",
+  tags: ["admin"],
+  summary: "Delete a contact. Opt-outs of its number and address stay; WhatsApp confirmed goes with it",
+  security,
+  request: { params: contactId },
+  responses: { 200: json(ContactSchema, "The deleted contact"), ...writeErrors, 404: contactNotFound },
 });
 
 const confirmContactRoute = createRoute({
@@ -170,8 +222,9 @@ const confirmContactRoute = createRoute({
   path: "/contacts/{phone}/whatsapp-confirmed",
   tags: ["admin"],
   summary:
-    "Tick or untick WhatsApp confirmed: when ticked, WhatsApp messages the server accepted get no missing-receipt backup SMS " +
-    "(also those already waiting). Failed sends and numbers not on WhatsApp still fall back to SMS",
+    "Tick or untick WhatsApp confirmed by phone number (ticking a number no contact has adds an unnamed contact). When ticked, " +
+    "WhatsApp messages the server accepted get no missing-receipt backup SMS (also those already waiting). Failed sends and " +
+    "numbers not on WhatsApp still fall back to SMS",
   security,
   request: {
     params: z.object({ phone: z.string().min(3).max(32) }),
@@ -180,7 +233,7 @@ const confirmContactRoute = createRoute({
   responses: {
     200: json(ContactSchema, "The contact"),
     ...writeErrors,
-    404: problemResponse("Unknown contact", [["not_found", "unknown contact: RelayBoss lists a number once it has sent to it with auto routing"]]),
+    404: problemResponse("No contact has this number (unticking)", [["not_found", "no contact has this phone number"]]),
   },
 });
 
@@ -225,11 +278,28 @@ export function adminReadRoutes(deps: Deps) {
       return c.json(await recalculateEstimates(deps, body), 200);
     })
     .openapi(contactsRoute, async (c) => c.json(await listContacts(deps, c.req.valid("query")), 200))
+    .openapi(contactRoute, async (c) => c.json(await getContact(deps, c.req.valid("param").id), 200))
+    .openapi(createContactRoute, async (c) => {
+      const contact = await createContact(deps, c.req.valid("json"), adminName(c.var.admin));
+      c.set("auditDetail", { contact: contact.id, created: true });
+      return c.json(contact, 201);
+    })
+    .openapi(updateContactRoute, async (c) => {
+      const body = c.req.valid("json");
+      const contact = await updateContact(deps, c.req.valid("param").id, body, adminName(c.var.admin));
+      c.set("auditDetail", { contact: contact.id, fields: Object.keys(body), whatsapp_confirmed: body.whatsapp_confirmed });
+      return c.json(contact, 200);
+    })
+    .openapi(deleteContactRoute, async (c) => {
+      const contact = await deleteContact(deps, c.req.valid("param").id);
+      c.set("auditDetail", { contact: contact.id, deleted: true });
+      return c.json(contact, 200);
+    })
     .openapi(confirmContactRoute, async (c) => {
       const { phone } = c.req.valid("param");
       const { confirmed } = c.req.valid("json");
-      const contact = await setWhatsappConfirmed(deps, phone, confirmed, c.var.admin.name ?? c.var.admin.sub);
-      c.set("auditDetail", { phone: contact.phone, whatsapp_confirmed: confirmed });
+      const contact = await setWhatsappConfirmed(deps, phone, confirmed, adminName(c.var.admin));
+      c.set("auditDetail", { contact: contact.id, whatsapp_confirmed: confirmed });
       return c.json(contact, 200);
     });
 }

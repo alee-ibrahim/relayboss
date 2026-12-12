@@ -1,7 +1,8 @@
 import { useMutation, useQuery } from "@tanstack/react-query";
-import { ArrowLeftIcon, ChevronDown, Download } from "lucide-react";
-import type { ReactNode } from "react";
+import { ArrowLeftIcon, ChevronDown, Download, UserPlusIcon } from "lucide-react";
+import { useState, type ReactNode } from "react";
 import { Link, useParams } from "react-router";
+import { ContactFormDialog } from "@/components/contact-form-dialog";
 import { PageHeader } from "@/components/page-header";
 import { CHANNEL_LABEL, StatusBadge } from "@/components/status-badge";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
@@ -197,6 +198,7 @@ export function MessageDetailPage() {
   const download = useMutation({
     mutationFn: async (a: { id: string; filename: string }) => downloadAttachment(id, a),
   });
+  const [addingContact, setAddingContact] = useState(false);
   const m = detail.data;
 
   if (detail.error) {
@@ -236,14 +238,20 @@ export function MessageDetailPage() {
 
       <Card>
         <CardContent className="grid gap-4 text-sm sm:grid-cols-2 lg:grid-cols-4">
-          <Field label="To (email)">{m.to_email}</Field>
-          <Field label="To (phone)">
-            {m.to_phone && (
-              <Link to={`/contacts?q=${encodeURIComponent(m.to_phone)}`} className="underline underline-offset-4" title="Open the contact">
-                {m.to_phone}
+          <Field label="Contact">
+            {m.contact ? (
+              <Link to={`/contacts/${m.contact.id}`} className="underline underline-offset-4" title="Open the contact">
+                {m.contact.name ?? "Unnamed contact"}
               </Link>
+            ) : (
+              <Button variant="link" size="sm" className="h-auto p-0" onClick={() => setAddingContact(true)}>
+                <UserPlusIcon />
+                Add to contacts
+              </Button>
             )}
           </Field>
+          <Field label="To (email)">{m.to_email}</Field>
+          <Field label="To (phone)">{m.to_phone}</Field>
           <Field label="App">{m.app}</Field>
           <Field label="Channels requested">
             {m.requested_channels === "auto" ? `auto${m.sms_fallback ? " (SMS fallback on)" : ""}` : m.requested_channels.join(", ")}
@@ -400,6 +408,7 @@ export function MessageDetailPage() {
       <Link to={`/messages?q=${encodeURIComponent(m.to_email ?? m.to_phone ?? "")}`} className={buttonVariants({ variant: "outline", size: "sm" }) + " self-start"}>
         Other messages to this recipient
       </Link>
+      {addingContact && <ContactFormDialog initial={{ phone: m.to_phone, email: m.to_email }} onClose={() => setAddingContact(false)} />}
     </div>
   );
 }

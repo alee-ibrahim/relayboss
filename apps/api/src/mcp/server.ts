@@ -11,7 +11,7 @@ import { hasScope, type AdminScope } from "../lib/scopes";
 import { listAppsWithSenders } from "../services/admin";
 import { addOptOut, listOptOuts, removeOptOut } from "../services/opt-outs";
 import { getAnalyticsSummary } from "../services/analytics";
-import { listContacts, setWhatsappConfirmed } from "../services/contacts";
+import { createContact, deleteContact, getContact, listContacts, setWhatsappConfirmed, updateContact } from "../services/contacts";
 import { getCostSummary } from "../services/cost-analytics";
 import { getMessageLogDetail, listMessages } from "../services/message-log";
 import { EmailLayoutBody } from "../routes/v1";
@@ -112,14 +112,15 @@ export function mcpTools(deps: Deps): McpTool[] {
     }),
     tool({
       name: "list_contacts",
-      title: "List WhatsApp contacts",
+      title: "List contacts",
       description:
-        "Numbers RelayBoss has looked up on WhatsApp (on_whatsapp, when checked) and whether an admin marked them " +
-        "WhatsApp confirmed (no missing-receipt backup SMS). Filter by q (digits in the number), whatsapp_confirmed or on_whatsapp.",
+        "The address book, A-Z by name: name, phone, email, organisation, notes, the last WhatsApp lookup of the number " +
+        "and whether an admin marked it WhatsApp confirmed (no missing-receipt backup SMS). Filter by q (name, organisation, " +
+        "email or digits of the number), whatsapp_confirmed or on_whatsapp.",
       scope: "admin:read",
       readOnly: true,
       inputSchema: z.object({
-        q: z.string().trim().max(32).optional().describe("Digits anywhere in the phone number"),
+        q: z.string().trim().max(200).optional().describe("Name, organisation or email (substring), or digits of the phone number"),
         whatsapp_confirmed: z.boolean().optional(),
         on_whatsapp: z.boolean().optional(),
         limit: z.number().int().min(1).max(500).default(100),
@@ -127,12 +128,68 @@ export function mcpTools(deps: Deps): McpTool[] {
       run: async (args) => listContacts(deps, args),
     }),
     tool({
+      name: "get_contact",
+      title: "Get contact",
+      description: "One contact by id, with its opt-outs (every app and channel) and the latest 10 messages to its phone or email.",
+      scope: "admin:read",
+      readOnly: true,
+      inputSchema: z.object({ id: z.uuid() }),
+      run: async ({ id }) => getContact(deps, id),
+    }),
+    tool({
+      name: "create_contact",
+      title: "Create contact",
+      description:
+        "Add a contact: a name and a phone number, an email address or both (normalised; each can belong to one contact only). " +
+        "Organisation and notes are optional.",
+      scope: "admin:write",
+      readOnly: false,
+      inputSchema: z.object({
+        name: z.string().trim().min(1).max(200),
+        phone: z.string().max(32).optional(),
+        email: z.string().max(254).optional(),
+        organisation: z.string().max(200).optional(),
+        notes: z.string().max(2000).optional(),
+      }),
+      run: async (args, who) => createContact(deps, args, who.name ?? who.sub),
+    }),
+    tool({
+      name: "update_contact",
+      title: "Update contact",
+      description:
+        "Change a contact by id. Fields left out stay as they are; an empty string clears phone, email, organisation or notes " +
+        "(a contact keeps a phone or an email). A new phone number unticks WhatsApp confirmed; use set_whatsapp_confirmed to tick it.",
+      scope: "admin:write",
+      readOnly: false,
+      inputSchema: z.object({
+        id: z.uuid(),
+        name: z.string().trim().min(1).max(200).optional(),
+        phone: z.string().max(32).optional(),
+        email: z.string().max(254).optional(),
+        organisation: z.string().max(200).optional(),
+        notes: z.string().max(2000).optional(),
+      }),
+      run: async ({ id, ...patch }, who) => updateContact(deps, id, patch, who.name ?? who.sub),
+    }),
+    tool({
+      name: "delete_contact",
+      title: "Delete contact",
+      description:
+        "Delete a contact by id. Only on a person's explicit request. Opt-outs of its number and address stay; " +
+        "WhatsApp confirmed is lost, so the number gets backup SMS again.",
+      scope: "admin:write",
+      readOnly: false,
+      inputSchema: z.object({ id: z.uuid() }),
+      run: async ({ id }) => deleteContact(deps, id),
+    }),
+    tool({
       name: "set_whatsapp_confirmed",
       title: "Set WhatsApp confirmed",
       description:
-        "Tick or untick WhatsApp confirmed on a known contact. Only on a person's explicit request: when ticked, WhatsApp " +
-        "messages the server accepted get no backup SMS if no delivery receipt arrives (also those already waiting). " +
-        "Failed WhatsApp sends and numbers not on WhatsApp still fall back to SMS.",
+        "Tick or untick WhatsApp confirmed on the contact with this phone number (ticking a number no contact has adds an " +
+        "unnamed contact). Only on a person's explicit request: when ticked, WhatsApp messages the server accepted get no " +
+        "backup SMS if no delivery receipt arrives (also those already waiting). Failed WhatsApp sends and numbers not on " +
+        "WhatsApp still fall back to SMS.",
       scope: "admin:write",
       readOnly: false,
       inputSchema: z.object({ phone: z.string().min(3).max(32), confirmed: z.boolean() }),

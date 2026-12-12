@@ -50,6 +50,11 @@ export const ChannelBadgeSchema = z.object({
   status: z.enum(DISPLAY_STATUSES),
 });
 
+export const ContactRefSchema = z
+  .object({ id: z.string(), name: z.string().nullable() })
+  .nullable()
+  .openapi("AdminContactRef", { description: "The contact with this recipient's email address or phone number, if any" });
+
 export const MessageListItemSchema = z
   .object({
     id: z.string(),
@@ -59,6 +64,7 @@ export const MessageListItemSchema = z
     status: z.enum(MESSAGE_STATUSES),
     to_phone: z.string().nullable(),
     to_email: z.string().nullable(),
+    contact: ContactRefSchema,
     senders: SendersSchema,
     channels: z.array(ChannelBadgeSchema),
   })
@@ -144,6 +150,7 @@ export const MessageDetailSchema = z
     updated_at: z.string(),
     to_phone: z.string().nullable(),
     to_email: z.string().nullable(),
+    contact: ContactRefSchema,
     requested_channels: z.union([z.literal("auto"), z.array(z.string())]),
     sms_fallback: z.boolean(),
     senders: SendersSchema,
@@ -408,18 +415,33 @@ const boolParam = z
   .optional();
 
 export const ContactListQuery = z.object({
-  q: z.string().trim().max(32).optional().openapi({ description: "Digits anywhere in the phone number" }),
+  q: z
+    .string()
+    .trim()
+    .max(200)
+    .optional()
+    .openapi({ description: "Name, organisation or email address (substring, any case), or digits anywhere in the phone number" }),
   whatsapp_confirmed: boolParam.openapi({ description: "Only contacts an admin marked WhatsApp confirmed (true) or not (false)" }),
-  on_whatsapp: boolParam.openapi({ description: "Only numbers the last lookup found on WhatsApp (true) or not (false)" }),
+  on_whatsapp: boolParam.openapi({ description: "Only contacts whose number the last lookup found on WhatsApp (true) or not (false)" }),
   limit: z.coerce.number().int().min(1).max(500).default(200),
 });
 
 export const ContactSchema = z
   .object({
-    phone: z.string().openapi({ description: "Phone number, digits with country code" }),
-    on_whatsapp: z.boolean().openapi({ description: "Last WhatsApp lookup result" }),
-    provider: z.string().openapi({ description: "WhatsApp provider that did the lookup" }),
-    checked_at: z.string().openapi({ description: "When the number was last looked up" }),
+    id: z.string(),
+    name: z.string().nullable().openapi({ description: "Null only for numbers carried over from the old WhatsApp-confirmed list" }),
+    phone: z.string().nullable().openapi({ description: "Phone number, normalised: digits with country code" }),
+    email: z.string().nullable().openapi({ description: "Email address, lower case" }),
+    organisation: z.string().nullable(),
+    notes: z.string().nullable(),
+    whatsapp: z
+      .object({
+        on_whatsapp: z.boolean().openapi({ description: "Last WhatsApp lookup result" }),
+        provider: z.string().openapi({ description: "WhatsApp provider that did the lookup" }),
+        checked_at: z.string().openapi({ description: "When the number was last looked up" }),
+      })
+      .nullable()
+      .openapi({ description: "Last WhatsApp lookup of the phone number (auto routing); null when never looked up" }),
     whatsapp_confirmed: z.boolean().openapi({
       description:
         "Set by hand by an admin: the number gets WhatsApp messages though its phone sends no delivery receipts, so the " +
@@ -427,10 +449,55 @@ export const ContactSchema = z
     }),
     whatsapp_confirmed_by: z.string().nullable().openapi({ description: "Admin who last changed whatsapp_confirmed" }),
     whatsapp_confirmed_at: z.string().nullable().openapi({ description: "When whatsapp_confirmed last changed" }),
+    created_by: z.string().nullable(),
+    created_at: z.string(),
+    updated_at: z.string(),
   })
-  .openapi("WhatsAppContact");
+  .openapi("Contact");
 
-export const ContactListSchema = z.object({ items: z.array(ContactSchema) }).openapi("WhatsAppContactList");
+export const ContactListSchema = z.object({ items: z.array(ContactSchema) }).openapi("ContactList");
+
+export const ContactOptOutSchema = z.object({
+  id: z.string(),
+  kind: z.enum(["phone", "email"]),
+  value: z.string(),
+  app: z.string().nullable().openapi({ description: "App it applies to; null = every app" }),
+  channel: z.enum(CHANNELS).nullable().openapi({ description: "Channel it applies to; null = every channel the address can get" }),
+  reason: z.string().nullable(),
+  source: z.enum(["admin", "app"]),
+  created_at: z.string(),
+});
+
+export const ContactDetailSchema = ContactSchema.extend({
+  opt_outs: z.array(ContactOptOutSchema).openapi({ description: "Opt-outs of the contact's phone number and email address, every scope" }),
+  recent_messages: z.array(MessageListItemSchema).openapi({ description: "The latest 10 messages to the phone number or email address" }),
+}).openapi("ContactDetail");
+
+const text = (max: number) => z.string().trim().max(max).nullable().optional();
+
+export const ContactCreateInput = z
+  .object({
+    name: z.string().trim().min(1).max(200),
+    phone: text(32).openapi({ description: "Normalised (country code added to local numbers). Give a phone, an email or both." }),
+    email: text(254),
+    organisation: text(200),
+    notes: text(2000),
+    whatsapp_confirmed: z.boolean().optional().openapi({ description: "Tick WhatsApp confirmed (needs a phone number)" }),
+  })
+  .openapi("ContactCreate");
+
+export const ContactUpdateInput = z
+  .object({
+    name: z.string().trim().min(1).max(200).optional(),
+    phone: text(32).openapi({ description: "null or \"\" clears it. A new or cleared number unticks WhatsApp confirmed unless this request ticks it." }),
+    email: text(254),
+    organisation: text(200),
+    notes: text(2000),
+    whatsapp_confirmed: z.boolean().optional().openapi({
+      description: "Tick or untick WhatsApp confirmed: no missing-receipt backup SMS for WhatsApp messages the server accepted (also those already waiting)",
+    }),
+  })
+  .openapi("ContactUpdate");
 
 export const ContactConfirmInput = z
   .object({ confirmed: z.boolean().openapi({ description: "Tick (true) or untick (false) WhatsApp confirmed" }) })
