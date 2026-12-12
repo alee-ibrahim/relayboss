@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { explainPlan, overallStatus, planDeliveries, publicStatus, skipReasonText, type Channel, type PlanInput } from "../src/index";
+import { explainPlan, NOT_OPTED_OUT, overallStatus, planDeliveries, publicStatus, skipReasonText, type Channel, type PlanInput } from "../src/index";
 
 const all = new Set<Channel>(["whatsapp", "sms", "email"]);
 const base: PlanInput = {
@@ -7,7 +7,7 @@ const base: PlanInput = {
   phone: "9607111111",
   email: "someone@example.com",
   withContent: all,
-  optedOut: { phone: false, email: false },
+  optedOut: NOT_OPTED_OUT,
   onWhatsapp: null,
 };
 const checkedAt = new Date("2026-12-05T08:00:00Z");
@@ -52,10 +52,15 @@ describe("explainPlan", () => {
   });
 
   it("auto: opt-outs, no subject, key limits and missing providers", () => {
-    expect(explain({ ...base, optedOut: { phone: true, email: true } }).map((e) => e.reason)).toEqual([
-      "The recipient opted out of SMS and WhatsApp.",
-      "The recipient opted out of SMS and WhatsApp.",
+    expect(explain({ ...base, optedOut: { whatsapp: true, sms: true, email: true } }).map((e) => e.reason)).toEqual([
+      "The recipient opted out of WhatsApp.",
+      "The recipient opted out of SMS.",
       "The recipient opted out of email.",
+    ]);
+    expect(explain({ ...base, optedOut: { ...NOT_OPTED_OUT, whatsapp: true } }).map((e) => [e.decision, e.reason])).toEqual([
+      ["skip", "The recipient opted out of WhatsApp."],
+      ["send", "Sent by SMS because WhatsApp cannot be used: the recipient opted out of WhatsApp."],
+      ["send", "An email address was given."],
     ]);
     const noSubject = explain({ ...base, withContent: new Set<Channel>(["whatsapp", "sms"]) });
     expect(noSubject[2]).toMatchObject({ decision: "skip", reason_code: "no_content", reason: "Email needs content.subject." });

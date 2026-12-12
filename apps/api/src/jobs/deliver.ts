@@ -7,6 +7,7 @@ import { alertOperators } from "../lib/alerts";
 import { downloadUrl, loadMedia } from "../services/attachments";
 import { balanceBurn, BURN_WINDOW_DAYS, costAtSend, costFromReport, daysLeft, readBalanceSamples, storeSmsBalance } from "../services/cost";
 import { renderEmailContent } from "../services/email-render";
+import { optedOutNow } from "../services/opt-outs";
 import { emailAddressOf, emailNameOf } from "../services/senders";
 import {
   applyDeliveryStatus,
@@ -84,6 +85,16 @@ export async function runDelivery(deps: Deps, deliveryId: string, retryCount: nu
   const row = await loadDelivery(deps, deliveryId);
   if (!row || row.d.status !== "pending") return;
   const { d, m } = row;
+
+  // Opted out after the message was accepted (or before an SMS fallback): skip, and hand WhatsApp over to SMS.
+  const address = d.channel === "email" ? m.toEmail : m.toPhone;
+  if (address && (await optedOutNow(deps, m.appId, d.channel, address))) {
+    if (d.channel === "whatsapp") await triggerSmsFallback(deps, d);
+    await deps.db.update(deliveries).set({ reason: "opted_out" }).where(eq(deliveries.id, d.id));
+    await applyDeliveryStatus(deps, d, "skipped", { detail: { reason: "opted_out" } });
+    return;
+  }
+
   await deps.db.update(deliveries).set({ attempts: d.attempts + 1 }).where(eq(deliveries.id, d.id));
 
   const content = m.content;

@@ -136,7 +136,7 @@ flowchart LR
 | Phone known **not** to be on WhatsApp | SMS straight away. |
 | WhatsApp instance disconnected (Evolution) | SMS straight away while it is down (WhatsApp is still queued if SMS cannot be used). |
 | Email address given (the content needs a `subject`) | Email as well. |
-| Recipient on the opt-out list | Nothing on that channel (recorded as `skipped: opted_out`). |
+| Recipient opted out of a channel (for this app or every app) | Nothing on that channel (`skipped: opted_out`); auto mode uses the next allowed channel, e.g. opted out of WhatsApp → SMS. |
 
 - WhatsApp lookups (Evolution) are cached for `WHATSAPP_LOOKUP_TTL_DAYS` (default 30). The Meta Cloud API has no
   lookup: an "undeliverable" error marks the number as not on WhatsApp and triggers the SMS fallback.
@@ -154,6 +154,34 @@ flowchart LR
   parameters → `whatsapp_template_invalid`), the delivery fails without retries, the SMS fallback goes out at once,
   and the plan's SMS entry says why (`reason_code: whatsapp_failed`, `whatsapp_error`). Evolution ignores
   `whatsapp.meta` and sends the text.
+
+### Opt-outs
+
+An opt-out stops messages to a phone number or email address. Each one has a scope:
+
+| App | Channel | Effect |
+| --- | --- | --- |
+| one app | one channel (`whatsapp` or `sms`) | That app does not use that channel for them; auto mode uses the next one (WhatsApp → SMS; SMS opted out → WhatsApp without the SMS fallback). |
+| one app | every channel | That app does not message them at all (WhatsApp and SMS for a phone, email for an address). |
+| every app | one / every channel | The same, for all apps. Only admins add these. |
+
+- Apps manage their own opt-outs with `GET/POST /v1/opt-outs` and `DELETE /v1/opt-outs/{id}` (key scopes
+  `opt-outs:read`, `opt-outs:write`), e.g. when a user turns WhatsApp off in the app's settings. Adding the same
+  opt-out twice returns the existing one. Admins manage all of them on the *Opt-outs* page, the admin API and MCP.
+- Opt-outs are checked when a message is accepted and again just before each delivery, so a queued delivery (or a
+  later SMS fallback) to someone who has just opted out is skipped with `opted_out`. A message whose every channel is
+  opted out ends `skipped`; nothing is retried.
+- Per app, an admin chooses which channels recipients may opt out of (app page, *Opt-outs*). A channel that is not
+  allowed — e.g. SMS for one-time codes or security alerts — ignores every opt-out for that app (its own and global
+  ones), and the app gets `409 opt_out_locked` if it tries to add one. By default all channels can be opted out of.
+- RelayBoss has no public unsubscribe page or SMS STOP handling: the app records the opt-out through the API (an
+  email footer can link to the app's own unsubscribe page).
+
+```bash
+curl -X POST https://relayboss.example.com/v1/opt-outs \
+  -H "Authorization: Bearer $RELAYBOSS_KEY" -H "Content-Type: application/json" \
+  -d '{"kind": "phone", "value": "+960 7xx xxxx", "channel": "whatsapp", "reason": "Turned off WhatsApp alerts"}'
+```
 
 ## Architecture
 
@@ -614,8 +642,8 @@ Authentik, ...):
 | Analytics | Volume, delivery/failure/fallback rates, time to deliver, top apps, failures by reason. |
 | Costs | Cost over time by channel, by app and sender, per (delivered) message, month to date with projection, SMS credits left, credits used per day and days left, monthly CSV per app. |
 | Cost rates | The rate table, display currency and exchange rates; recalculate estimates. |
-| Apps & keys | Apps, their senders, status webhooks and scoped API keys. |
-| Opt-outs | Phone numbers and email addresses that must not be contacted. |
+| Apps & keys | Apps, their senders, status webhooks, scoped API keys, and which channels recipients may opt out of. |
+| Opt-outs | Who must not be contacted, by app (or all apps) and channel (or all channels); filter by app, channel and recipient. |
 | Agents & audit | Admin tokens for AI agents and scripts, and the audit log of every admin change. |
 | WhatsApp | Provider connection status, and per instance: state, close reason, since when, last check; a banner while one is down. |
 
@@ -692,7 +720,7 @@ Tokens can never create API keys, apps or other admin tokens. Every token reques
 
 `POST /mcp` is a stateless [Model Context Protocol](https://modelcontextprotocol.io) endpoint (Streamable HTTP)
 authenticated with an admin token. Tools: `search_messages`, `get_message`, `analytics_summary`,
-`list_apps`, `whatsapp_status`, `add_opt_out`, `remove_opt_out`, `send_test_message` — a token only sees the
+`list_apps`, `whatsapp_status`, `list_opt_outs`, `add_opt_out`, `remove_opt_out` (both take an optional `app` and `channel`), `send_test_message` — a token only sees the
 tools its scopes allow.
 
 ```json
@@ -716,7 +744,7 @@ other countries.
 
 | Credential | Prefix | Used for | Limits |
 | --- | --- | --- | --- |
-| App API key | `rb_<app>_…` | `/v1/*` | Scopes `messages:send`, `messages:read`, `attachments:write`; optional channel list; per-app senders. Missing scope → `403 insufficient_scope`, channel → `403 channel_not_allowed`. |
+| App API key | `rb_<app>_…` | `/v1/*` | Scopes `messages:send`, `messages:read`, `attachments:write`, `opt-outs:read`, `opt-outs:write`; optional channel list; per-app senders. Missing scope → `403 insufficient_scope`, channel → `403 channel_not_allowed`. |
 | Admin session | OIDC token | Admin UI, `/admin/api/*` | Must carry `OIDC_ADMIN_CLAIM` = `OIDC_ADMIN_VALUE`. |
 | Admin token | `rba_…` | `/admin/api/*`, `/mcp` | `admin:read` / `admin:write`, expiring, revocable, audited; cannot mint credentials. |
 

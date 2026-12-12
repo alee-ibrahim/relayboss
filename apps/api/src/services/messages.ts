@@ -20,14 +20,15 @@ import {
   type WhatsAppMetaPayload,
 } from "@relayboss/shared";
 import { randomUUID } from "node:crypto";
-import { and, asc, eq, inArray, isNull, or } from "drizzle-orm";
-import { apps, deliveries, deliveryEvents, messages, optOuts, whatsappContacts } from "../db/schema";
+import { and, asc, eq, inArray, isNull } from "drizzle-orm";
+import { apps, deliveries, deliveryEvents, messages, whatsappContacts } from "../db/schema";
 import type { Deps } from "../deps";
 import { alertOperators } from "../lib/alerts";
 import { sha256Hex } from "../lib/crypto";
 import { ApiError } from "../lib/errors";
 import { sanitizeEmailHtml } from "../lib/sanitize";
 import { getAppAttachments } from "./attachments";
+import { recipientOptOuts } from "./opt-outs";
 import { costColumns, type CostRecord } from "./cost";
 import { buildMessageView, type MessageView } from "./message-view";
 import { listSenders, resolveSenders } from "./senders";
@@ -124,15 +125,6 @@ export async function cacheLookup(deps: Pick<Deps, "db">, phone: string, onWhats
     .insert(whatsappContacts)
     .values({ phone, onWhatsapp, provider, checkedAt: new Date() })
     .onConflictDoUpdate({ target: whatsappContacts.phone, set: { onWhatsapp, provider, checkedAt: new Date() } });
-}
-
-async function isOptedOut(deps: Pick<Deps, "db">, phone: string | null, email: string | null) {
-  const conds = [];
-  if (phone) conds.push(and(eq(optOuts.kind, "phone"), eq(optOuts.value, phone)));
-  if (email) conds.push(and(eq(optOuts.kind, "email"), eq(optOuts.value, email)));
-  if (conds.length === 0) return { phone: false, email: false };
-  const rows = await deps.db.select().from(optOuts).where(or(...conds));
-  return { phone: rows.some((r) => r.kind === "phone"), email: rows.some((r) => r.kind === "email") };
 }
 
 /** JSON with object keys sorted, so equal requests hash equally whatever the key order. */
@@ -244,7 +236,7 @@ export async function createMessage(deps: Deps, app: AppRow, input: SendInput, o
   const email = input.to.email ? normalizeEmail(input.to.email) : null;
   if (!phone && !email) throw new ApiError(422, "no_recipient", "Give to.phone, to.email or both.");
 
-  const optedOut = await isOptedOut(deps, phone, email);
+  const optedOut = await recipientOptOuts(deps, app, phone, email);
   const lookup = phone ? await readCachedLookup(deps, phone) : { onWhatsapp: null, checkedAt: null };
   // Auto mode routes around a disconnected WhatsApp instance.
   const whatsappDown =

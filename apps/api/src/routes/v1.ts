@@ -10,6 +10,7 @@ import { fetchAttachment, parseAllowedHosts, UrlFetchError } from "../lib/fetch-
 import { problemResponse } from "../lib/problem-schema";
 import { zodHook } from "../lib/validate";
 import { storeAttachment } from "../services/attachments";
+import { addOptOut, listOptOuts, normaliseOptOut, removeOptOutById } from "../services/opt-outs";
 import { createMessage, getMessage, viewMessage, WEBHOOK_EVENTS } from "../services/messages";
 
 /** JSON bodies of /v1 requests are small; files go through POST /v1/attachments. */
@@ -649,6 +650,126 @@ const uploadRoute = createRoute({
   },
 });
 
+const OptOutSchema = z
+  .object({
+    id: z.uuid(),
+    kind: z.enum(["phone", "email"]),
+    value: z.string().openapi({ description: "Phone number (digits, with country code) or email address, as normalized" }),
+    app: z.string().nullable().openapi({ description: "App it applies to; null = every app (set by an admin)" }),
+    channel: z
+      .enum(CHANNELS)
+      .nullable()
+      .openapi({ description: "Channel it applies to; null = every channel (WhatsApp and SMS for a phone, email for an address)" }),
+    reason: z.string().nullable(),
+    source: z.enum(["admin", "app"]).openapi({ description: "Added by an admin, or by the app through this API" }),
+    created_at: z.string(),
+  })
+  .openapi("OptOut", {
+    description:
+      "A recipient who must not get messages from this app on a channel (or on any channel). Routing skips the channel " +
+      '(plan reason "opted_out") and auto mode uses the next allowed one: opted out of WhatsApp -> SMS.',
+    example: {
+      id: "2b7e0c1a-4d5f-4e6a-8b9c-0d1e2f3a4b5c",
+      kind: "phone",
+      value: "9607xxxxxx",
+      app: "vms",
+      channel: "whatsapp",
+      reason: "Asked to stop WhatsApp messages",
+      source: "app",
+      created_at: "2026-12-12T08:00:00.000Z",
+    },
+  });
+
+const OptOutBody = z
+  .object({
+    kind: z.enum(["phone", "email"]),
+    value: z.string().min(3).max(320).openapi({ example: "+960 7xx xxxx" }),
+    channel: z
+      .enum(CHANNELS)
+      .optional()
+      .openapi({ description: "Only this channel (whatsapp or sms for a phone). Leave out to opt out of every channel for this app." }),
+    reason: z.string().trim().max(500).optional(),
+  })
+  .openapi("NewOptOut");
+
+const optOutListRoute = createRoute({
+  method: "get",
+  path: "/v1/opt-outs",
+  tags: ["opt-outs"],
+  summary: "List this app's opt-outs",
+  description: "Opt-outs added for this app (by the app or an admin). Opt-outs an admin set for every app are not listed.",
+  security: [{ bearer: [] }],
+  request: {
+    query: z.object({
+      kind: z.enum(["phone", "email"]).optional(),
+      value: z.string().max(320).optional().openapi({ description: "Recipient (exact, normalized like the send API)" }),
+      channel: z.enum(CHANNELS).optional().openapi({ description: "Only opt-outs that block this channel" }),
+    }),
+  },
+  responses: {
+    200: {
+      description: "Opt-outs, newest first (at most 1000)",
+      headers: rateLimitResponseHeaders,
+      content: { "application/json": { schema: z.object({ items: z.array(OptOutSchema) }).openapi("OptOutList") } },
+    },
+    ...commonErrors,
+    403: problemResponse("The key lacks opt-outs:read", [
+      ["insufficient_scope", 'This key or token lacks the "opt-outs:read" scope.', { required_scope: "opt-outs:read" }],
+    ]),
+    422: problemResponse("value is not a valid phone number or address", [["invalid_value", "not a valid phone number"]]),
+  },
+});
+
+const optOutCreateRoute = createRoute({
+  method: "post",
+  path: "/v1/opt-outs",
+  tags: ["opt-outs"],
+  summary: "Opt a recipient out of this app's messages (one channel or all)",
+  description:
+    "Stops this app's messages to the recipient on `channel`, or on every channel when it is left out. Safe to repeat: " +
+    "an existing opt-out with the same scope is returned with 200. Channels an admin locked for the app (e.g. SMS for " +
+    "one-time codes) cannot be opted out of (409 opt_out_locked).",
+  security: [{ bearer: [] }],
+  request: { body: { required: true, content: { "application/json": { schema: OptOutBody } } } },
+  responses: {
+    200: { description: "Already opted out", headers: rateLimitResponseHeaders, content: { "application/json": { schema: OptOutSchema } } },
+    201: { description: "Opted out", headers: rateLimitResponseHeaders, content: { "application/json": { schema: OptOutSchema } } },
+    400: problemResponse("Missing or malformed fields", [
+      ["validation_failed", "body.kind: Required.", { errors: [{ field: "body.kind", code: "required", message: "Required." }] }],
+    ]),
+    ...commonErrors,
+    403: problemResponse("The key lacks opt-outs:write", [
+      ["insufficient_scope", 'This key or token lacks the "opt-outs:write" scope.', { required_scope: "opt-outs:write" }],
+    ]),
+    409: problemResponse("The app does not let recipients opt out of that channel", [
+      ["opt_out_locked", "This app does not let recipients opt out of sms.", { locked_channels: ["sms"] }],
+    ]),
+    422: problemResponse("Not a valid number or address, or a channel the address cannot get", [
+      ["invalid_value", "a phone opt-out cannot be for email"],
+    ]),
+  },
+});
+
+const optOutDeleteRoute = createRoute({
+  method: "delete",
+  path: "/v1/opt-outs/{id}",
+  tags: ["opt-outs"],
+  summary: "Remove one of this app's opt-outs",
+  security: [{ bearer: [] }],
+  request: { params: z.object({ id: z.uuid() }) },
+  responses: {
+    200: { description: "Removed", headers: rateLimitResponseHeaders, content: { "application/json": { schema: OptOutSchema } } },
+    400: problemResponse("The id is not a UUID", [
+      ["validation_failed", "param.id: Must be a UUID.", { errors: [{ field: "param.id", code: "invalid_format", message: "Must be a UUID." }] }],
+    ]),
+    ...commonErrors,
+    403: problemResponse("The key lacks opt-outs:write", [
+      ["insufficient_scope", 'This key or token lacks the "opt-outs:write" scope.', { required_scope: "opt-outs:write" }],
+    ]),
+    404: problemResponse("No such opt-out for this app", [["not_found", "Opt-out 2b7e0c1a-4d5f-4e6a-8b9c-0d1e2f3a4b5c not found for this app."]]),
+  },
+});
+
 /** 415 unless the request's Content-Type is one of `types`. */
 function requireContentType(types: string[], detail: string): MiddlewareHandler {
   return async (c, next) => {
@@ -675,6 +796,14 @@ export function v1Routes(deps: Deps) {
   app.on("POST", "/v1/messages", requireApiScope("messages:send"));
   app.on("GET", "/v1/messages/:id", requireApiScope("messages:read"));
   app.on("POST", "/v1/attachments", requireApiScope("attachments:write"));
+  app.on("GET", "/v1/opt-outs", requireApiScope("opt-outs:read"));
+  app.on(["POST", "DELETE"], ["/v1/opt-outs", "/v1/opt-outs/:id"], requireApiScope("opt-outs:write"));
+  app.on(
+    "POST",
+    "/v1/opt-outs",
+    requireContentType(["application/json"], 'Send the body as JSON with "Content-Type: application/json".'),
+    limitBody(64 * 1024, "The request body"),
+  );
   app.on(
     "POST",
     "/v1/messages",
@@ -761,11 +890,32 @@ export function v1Routes(deps: Deps) {
     );
   });
 
+  app.openapi(optOutListRoute, async (c) => {
+    const q = c.req.valid("query");
+    // An exact recipient is normalized like the send API; its kind comes from the query or from the value.
+    const kind = q.kind ?? (q.value ? (q.value.includes("@") ? "email" : "phone") : undefined);
+    const value = q.value && kind ? normaliseOptOut(deps, kind, q.value) : undefined;
+    return c.json({ items: await listOptOuts(deps, { app: c.var.app.id, kind, value, channel: q.channel }) }, 200);
+  });
+
+  app.openapi(optOutCreateRoute, async (c) => {
+    const body = c.req.valid("json");
+    const { optOut, created } = await addOptOut(deps, { ...body, appId: c.var.app.id, source: "app" });
+    return created ? c.json(optOut, 201) : c.json(optOut, 200);
+  });
+
+  app.openapi(optOutDeleteRoute, async (c) => {
+    const { id } = c.req.valid("param");
+    const removed = await removeOptOutById(deps, id, c.var.app.id);
+    if (!removed) throw new ApiError(404, "not_found", `Opt-out ${id} not found for this app.`);
+    return c.json(removed, 200);
+  });
+
   app.openAPIRegistry.registerComponent("securitySchemes", "bearer", {
     type: "http",
     scheme: "bearer",
     description:
-      "App API key (rb_<app>_...). Scopes: messages:send, messages:read, attachments:write.",
+      "App API key (rb_<app>_...). Scopes: messages:send, messages:read, attachments:write, opt-outs:read, opt-outs:write.",
   });
   app.openAPIRegistry.register("WebhookEvent", WebhookEventSchema);
 
@@ -776,7 +926,7 @@ export const OPENAPI_INFO = {
   openapi: "3.1.0",
   info: {
     title: "RelayBoss API",
-    version: "0.2.0",
+    version: "0.3.0",
     description:
       "Send WhatsApp, SMS and email notifications through one API.\n\n" +
       "Every error is `application/problem+json` (RFC 9457) with a stable `code`, a `hint` and the `request_id`; " +
