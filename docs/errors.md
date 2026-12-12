@@ -117,6 +117,11 @@ in its current state, and `Idempotent-Replayed: true`.
 
 `409` — admin API: an app or sender with that id already exists.
 
+### contact_exists
+
+`409` — admin API: another contact already has that phone number or email address (`contact_id` names it). Edit
+that contact instead.
+
 ### has_messages
 
 `409` — admin API: only apps that never sent a message can be deleted. Disable the app instead.

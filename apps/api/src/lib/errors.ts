@@ -62,6 +62,11 @@ export const API_ERRORS = {
     hint: "Send the original body again to get the original message, or use a new Idempotency-Key for a new message.",
   },
   exists: { status: 409, title: "Already exists", hint: "Pick another id or update the existing resource." },
+  contact_exists: {
+    status: 409,
+    title: "Contact already exists",
+    hint: "Another contact has this phone number or email address (contact_id); edit that contact instead.",
+  },
   has_messages: { status: 409, title: "App has messages", hint: "Disable the app instead; its message history is kept." },
   revoked: { status: 409, title: "Revoked", hint: "Revoked keys cannot be changed; create a new key." },
   opt_out_locked: {

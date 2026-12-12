@@ -5,6 +5,7 @@ import { adminTokens, apiKeys, attachments, deliveries, deliveryEvents, messages
 import type { Db } from "../db/client";
 import type { Deps } from "../deps";
 import { ApiError } from "../lib/errors";
+import { contactsByRecipient } from "./contacts";
 import { getRates, toDisplay } from "./cost";
 
 /** Admin message log: the paged list and the full view of one message. Shared by the admin API and MCP. */
@@ -74,8 +75,9 @@ export function messageListConditions(deps: Pick<Deps, "config">, q: MessageList
   return conds;
 }
 
-export function messageListQuery(db: Db, deps: Pick<Deps, "config">, q: MessageListInput) {
+export function messageListQuery(db: Db, deps: Pick<Deps, "config">, q: MessageListInput, extra?: SQL) {
   const conds = messageListConditions(deps, q);
+  if (extra) conds.push(extra);
   return db
     .select({
       id: messages.id,
@@ -95,8 +97,9 @@ export function messageListQuery(db: Db, deps: Pick<Deps, "config">, q: MessageL
     .limit(q.limit + 1);
 }
 
-export async function listMessages(deps: Pick<Deps, "db" | "config">, q: MessageListInput): Promise<MessageList> {
-  const rows = await messageListQuery(deps.db, deps, q);
+/** `extra`: one more condition on messages (e.g. a contact's phone or email), for internal callers. */
+export async function listMessages(deps: Pick<Deps, "db" | "config">, q: MessageListInput, extra?: SQL): Promise<MessageList> {
+  const rows = await messageListQuery(deps.db, deps, q, extra);
   const page = rows.slice(0, q.limit);
   const ds = page.length
     ? await deps.db
@@ -116,6 +119,13 @@ export async function listMessages(deps: Pick<Deps, "db" | "config">, q: Message
         )
         .orderBy(asc(deliveries.createdAt))
     : [];
+  const contactOf = page.length
+    ? await contactsByRecipient(
+        deps,
+        page.map((m) => m.toPhone),
+        page.map((m) => m.toEmail),
+      )
+    : () => null;
   const last = page[page.length - 1];
   return {
     items: page.map((m) => ({
@@ -126,6 +136,7 @@ export async function listMessages(deps: Pick<Deps, "db" | "config">, q: Message
       status: m.status,
       to_phone: m.toPhone,
       to_email: m.toEmail,
+      contact: contactOf(m.toPhone, m.toEmail),
       senders: m.senders,
       channels: ds
         .filter((d) => d.messageId === m.id)
@@ -169,6 +180,7 @@ export async function getMessageLogDetail(deps: Pick<Deps, "db" | "config">, id:
   const channelOf = new Map(ds.map((d) => [d.id, d.channel]));
   const redacted = Boolean(m.redactedAt) || deps.config.MESSAGE_CONTENT_REDACT;
   const rates = ds.some((d) => d.costSource) ? await getRates(deps) : null;
+  const contact = (await contactsByRecipient(deps, [m.toPhone], [m.toEmail]))(m.toPhone, m.toEmail);
 
   return {
     id: m.id,
@@ -179,6 +191,7 @@ export async function getMessageLogDetail(deps: Pick<Deps, "db" | "config">, id:
     updated_at: m.updatedAt.toISOString(),
     to_phone: m.toPhone,
     to_email: m.toEmail,
+    contact,
     requested_channels: m.requestedChannels,
     sms_fallback: m.smsFallback,
     senders: m.senders,

@@ -236,6 +236,7 @@ describe("MCP endpoint", () => {
       "analytics_summary",
       "list_apps",
       "list_contacts",
+      "get_contact",
       "whatsapp_status",
       "list_opt_outs",
     ]);

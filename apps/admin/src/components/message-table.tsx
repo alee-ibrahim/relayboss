@@ -1,4 +1,4 @@
-import { AtSignIcon, InboxIcon, PhoneIcon } from "lucide-react";
+import { AtSignIcon, InboxIcon, PhoneIcon, UserRoundIcon } from "lucide-react";
 import type { ReactNode } from "react";
 import { Link, useNavigate } from "react-router";
 import { RelativeTime, Truncated } from "@/components/cells";
@@ -20,10 +20,16 @@ function senderOf(m: MessageItem): string {
   return [s.email?.address, s.sms, s.whatsapp].filter(Boolean).join(", ") || "default";
 }
 
+/** The recipient's contact name when there is one, else the address; the rest goes on the second line. */
+function recipientLines(m: Pick<MessageItem, "to_email" | "to_phone" | "contact">): { main: string; other: string | null } {
+  const addresses = [m.to_email, m.to_phone].filter((v): v is string => Boolean(v));
+  if (m.contact?.name) return { main: m.contact.name, other: addresses.join(" · ") || null };
+  return { main: addresses[0] ?? "-", other: addresses[1] ?? null };
+}
+
 function Recipient({ m }: { m: MessageItem }) {
-  const main = m.to_email ?? m.to_phone ?? "-";
-  const other = m.to_email && m.to_phone ? m.to_phone : null;
-  const Icon = m.to_email ? AtSignIcon : PhoneIcon;
+  const { main, other } = recipientLines(m);
+  const Icon = m.contact?.name ? UserRoundIcon : m.to_email ? AtSignIcon : PhoneIcon;
   return (
     <div className="flex min-w-0 items-center gap-2.5">
       <span className="flex size-8 shrink-0 items-center justify-center rounded-md bg-muted">
@@ -168,7 +174,7 @@ export function MessageCards({ items, loading, empty }: { items: MessageItem[] |
         <Link key={m.id} to={`/messages/${m.id}`} className="rounded-xl focus-visible:ring-3 focus-visible:ring-ring/50 focus-visible:outline-none">
           <Card size="sm" className="active:bg-muted/50">
             <CardHeader>
-              <CardTitle className="truncate">{[m.to_email, m.to_phone].filter(Boolean).join(", ")}</CardTitle>
+              <CardTitle className="truncate">{m.contact?.name ?? [m.to_email, m.to_phone].filter(Boolean).join(", ")}</CardTitle>
               <CardDescription className="truncate" dir="auto">
                 {messageTitle(m)}
               </CardDescription>

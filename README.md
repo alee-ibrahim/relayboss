@@ -141,9 +141,10 @@ flowchart LR
 - WhatsApp lookups (Evolution) are cached for `WHATSAPP_LOOKUP_TTL_DAYS` (default 30). The Meta Cloud API has no
   lookup: an "undeliverable" error marks the number as not on WhatsApp and triggers the SMS fallback.
 - **WhatsApp confirmed.** Some phones get WhatsApp messages but never send delivery receipts, so every message to
-  them also goes out by SMS after `SMS_FALLBACK_MINUTES`. An admin can tick *WhatsApp confirmed* on that contact
-  (admin UI *Contacts*, `PUT /admin/api/contacts/{phone}/whatsapp-confirmed`, or the MCP tool
-  `set_whatsapp_confirmed`): WhatsApp messages the server accepted then get no missing-receipt SMS, including ones
+  them also goes out by SMS after `SMS_FALLBACK_MINUTES`. An admin can tick *WhatsApp confirmed* on that
+  [contact](#contacts) (admin UI *Contacts*, `PATCH /admin/api/contacts/{id}` with `whatsapp_confirmed`,
+  `PUT /admin/api/contacts/{phone}/whatsapp-confirmed`, or the MCP tool `set_whatsapp_confirmed`; ticking a number
+  that is not a contact yet adds it): WhatsApp messages the server accepted then get no missing-receipt SMS, including ones
   already waiting for it (the timeline says "backup SMS skipped"). A failed WhatsApp send, or a number not on
   WhatsApp, still falls back to SMS. RelayBoss never sets the flag by itself; who changed it and when is kept.
 - Every send response explains the decision per channel in `plan` (`send`, `fallback` or `skip`, with a reason
@@ -188,6 +189,22 @@ curl -X POST https://relayboss.example.com/v1/opt-outs \
   -H "Authorization: Bearer $RELAYBOSS_KEY" -H "Content-Type: application/json" \
   -d '{"kind": "phone", "value": "+960 7xx xxxx", "channel": "whatsapp", "reason": "Turned off WhatsApp alerts"}'
 ```
+
+### Contacts
+
+The admin's address book: a name, a phone number and/or an email address (normalised; each belongs to one contact
+only), organisation and notes. Contacts are for admins; apps keep sending to plain numbers and addresses.
+
+- The message log shows the contact's name next to a recipient that matches a contact's phone or email.
+- A contact's page shows its details, the last WhatsApp lookup of its number, the *WhatsApp confirmed* tick, its
+  opt-outs (every app and channel, added and removed right there) and its latest messages.
+- Deleting a contact keeps the opt-outs of its number and address (they belong to the recipient) but drops
+  *WhatsApp confirmed*, so the number gets backup SMS again.
+- Admin API: `GET/POST /admin/api/contacts`, `GET/PATCH/DELETE /admin/api/contacts/{id}`; MCP: `list_contacts`,
+  `get_contact`, `create_contact`, `update_contact`, `delete_contact`, `set_whatsapp_confirmed`.
+- WhatsApp lookups stay a separate cache (`whatsapp_contacts`); a number shows up as a contact only when an admin
+  adds it. Upgrading from 0.6 moves every number someone ticked or unticked *WhatsApp confirmed* on into contacts
+  (without a name).
 
 ## Architecture
 
@@ -652,7 +669,7 @@ Authentik, ...):
 | Opt-outs | Who must not be contacted, by app (or all apps) and channel (or all channels); filter by app, channel and recipient. |
 | Agents & audit | Admin tokens for AI agents and scripts, and the audit log of every admin change. |
 | WhatsApp | Provider connection status, and per instance: state, close reason, since when, last check; a banner while one is down. |
-| Contacts | Numbers looked up on WhatsApp; tick *WhatsApp confirmed* for a number whose phone sends no receipts, so it gets no backup SMS. |
+| Contacts | Address book: name, phone, email, organisation, notes; per contact its WhatsApp status and *WhatsApp confirmed* tick, opt-outs and latest messages. |
 
 **Delivery rate** is delivered (or read) deliveries over the deliveries a provider has answered for: `sent`,
 `delivered`, `read` or `failed`. Pending, skipped and cancelled deliveries are left out. `sent` means accepted by the
@@ -720,14 +737,15 @@ are stored hashed, expire (at most `ADMIN_TOKEN_MAX_DAYS`) and can be revoked.
 
 | Scope | Allows |
 | --- | --- |
-| `admin:read` | message log and delivery status, analytics and costs, apps and senders, opt-outs, audit log, WhatsApp connection status |
-| `admin:write` | edit senders, add/remove opt-outs, send test messages, change cost rates and recalculate estimates |
+| `admin:read` | message log and delivery status, analytics and costs, apps and senders, opt-outs, contacts, audit log, WhatsApp connection status |
+| `admin:write` | edit senders, add/remove opt-outs, add/edit/delete contacts, send test messages, change cost rates and recalculate estimates |
 
 Tokens can never create API keys, apps or other admin tokens. Every token request goes to the audit log.
 
 `POST /mcp` is a stateless [Model Context Protocol](https://modelcontextprotocol.io) endpoint (Streamable HTTP)
 authenticated with an admin token. Tools: `search_messages`, `get_message`, `analytics_summary`,
-`list_apps`, `whatsapp_status`, `list_contacts`, `set_whatsapp_confirmed`, `list_opt_outs`, `add_opt_out`,
+`list_apps`, `whatsapp_status`, `list_contacts`, `get_contact`, `create_contact`, `update_contact`,
+`delete_contact`, `set_whatsapp_confirmed`, `list_opt_outs`, `add_opt_out`,
 `remove_opt_out` (both take an optional `app` and `channel`), `send_test_message` — a token only sees the
 tools its scopes allow.
 

@@ -3,6 +3,7 @@ import { sql } from "drizzle-orm";
 import {
   bigserial,
   boolean,
+  check,
   doublePrecision,
   index,
   integer,
@@ -336,22 +337,46 @@ export const optOuts = pgTable(
   ],
 );
 
-/** Cached "is this number on WhatsApp" lookups, plus the admin-set "WhatsApp confirmed" flag. */
+/** Cached "is this number on WhatsApp" lookups (auto routing). Not people: those are `contacts`. */
 export const whatsappContacts = pgTable("whatsapp_contacts", {
   phone: text("phone").primaryKey(),
   onWhatsapp: boolean("on_whatsapp").notNull(),
   provider: text("provider").notNull(),
   checkedAt: timestamp("checked_at", { withTimezone: true }).notNull().defaultNow(),
-  /**
-   * Set by hand by an admin (never automatically) for a number known to get WhatsApp messages although its phone
-   * sends no delivery receipts: the timed missing-receipt SMS fallback is skipped for it. A failed WhatsApp send,
-   * or a number not on WhatsApp, still falls back to SMS.
-   */
-  whatsappConfirmed: boolean("whatsapp_confirmed").notNull().default(false),
-  /** Admin who last ticked or unticked `whatsapp_confirmed` (name or subject), and when. */
-  whatsappConfirmedBy: text("whatsapp_confirmed_by"),
-  whatsappConfirmedAt: timestamp("whatsapp_confirmed_at", { withTimezone: true }),
 });
+
+/**
+ * The admin's address book: people with a name, a phone number and/or an email address (both normalised, each
+ * unique), organisation and notes. Matched to messages, opt-outs and WhatsApp lookups by phone and email.
+ */
+export const contacts = pgTable(
+  "contacts",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    /** Null only for contacts carried over from the old WhatsApp-confirmed list. */
+    name: text("name"),
+    phone: text("phone").unique("contacts_phone_unique"),
+    email: text("email").unique("contacts_email_unique"),
+    organisation: text("organisation"),
+    notes: text("notes"),
+    /**
+     * Set by hand by an admin (never automatically) for a number known to get WhatsApp messages although its phone
+     * sends no delivery receipts: the timed missing-receipt SMS fallback is skipped for it. A failed WhatsApp send,
+     * or a number not on WhatsApp, still falls back to SMS.
+     */
+    whatsappConfirmed: boolean("whatsapp_confirmed").notNull().default(false),
+    /** Admin who last ticked or unticked `whatsapp_confirmed` (name or subject), and when. */
+    whatsappConfirmedBy: text("whatsapp_confirmed_by"),
+    whatsappConfirmedAt: timestamp("whatsapp_confirmed_at", { withTimezone: true }),
+    createdBy: text("created_by"),
+    createdAt: createdAt(),
+    updatedAt: updatedAt(),
+  },
+  (t) => [
+    check("contacts_phone_or_email", sql`${t.phone} is not null or ${t.email} is not null`),
+    index("contacts_name_idx").on(t.name),
+  ],
+);
 
 /**
  * Last known WhatsApp session state per sending instance (Evolution), from CONNECTION_UPDATE webhooks, the

@@ -17,6 +17,7 @@ import { AgentsPage } from "@/pages/Agents";
 import { AnalyticsPage } from "@/pages/Analytics";
 import { AppDetailPage } from "@/pages/AppDetail";
 import { AppsPage } from "@/pages/Apps";
+import { ContactDetailPage } from "@/pages/ContactDetail";
 import { ContactsPage } from "@/pages/Contacts";
 import { CostRatesPage } from "@/pages/CostRates";
 import { CostsPage } from "@/pages/Costs";
@@ -83,6 +84,7 @@ export function App() {
               <Route path="/senders" element={<SendersPage />} />
               <Route path="/opt-outs" element={<OptOutsPage />} />
               <Route path="/contacts" element={<ContactsPage />} />
+              <Route path="/contacts/:id" element={<ContactDetailPage />} />
               <Route path="/agents" element={<AgentsPage />} />
               <Route
                 path="/whatsapp"

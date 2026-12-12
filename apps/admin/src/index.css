@@ -134,13 +134,26 @@
  */
 @media (pointer: coarse) {
   [data-slot="button"],
+  [data-slot="sidebar-trigger"],
+  [data-slot="dialog-close"],
+  [data-slot="alert-dialog-action"],
+  [data-slot="alert-dialog-cancel"],
+  button[data-slot="popover-trigger"],
+  button[data-slot="dropdown-menu-trigger"],
+  button[data-slot="drawer-trigger"],
   [data-slot="native-select"],
   [data-slot="input"],
+  [data-slot="input-group"],
   [data-slot="tabs-trigger"] {
     min-height: 44px;
   }
-  [data-slot="button"] {
+  [data-slot="button"],
+  [data-slot="sidebar-trigger"],
+  [data-slot="dialog-close"] {
     min-width: 44px;
+  }
+  [data-slot="input-group"] > [data-slot="input-group-control"] {
+    min-height: 42px;
   }
   [data-slot="tabs-list"] {
     height: auto;

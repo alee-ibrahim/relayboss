@@ -92,6 +92,13 @@
       "when": 1797056015039,
       "tag": "0012_whatsapp_confirmed",
       "breakpoints": true
+    },
+    {
+      "idx": 13,
+      "version": "7",
+      "when": 1797068384272,
+      "tag": "0013_contacts",
+      "breakpoints": true
     }
   ]
 }
