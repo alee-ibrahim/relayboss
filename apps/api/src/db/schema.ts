@@ -192,6 +192,8 @@ export const messages = pgTable(
     content: jsonb("content").$type<MessageContent>(),
     toPhone: text("to_phone"),
     toEmail: text("to_email"),
+    /** Entra object id from `to.user`, when the app addressed a person (phone/email then come from their contact). */
+    toUser: text("to_user"),
     /** "auto" or an explicit channel list. */
     requestedChannels: jsonb("requested_channels").$type<"auto" | string[]>().notNull(),
     smsFallback: boolean("sms_fallback").notNull().default(false),
@@ -347,7 +349,7 @@ export const whatsappContacts = pgTable("whatsapp_contacts", {
 
 /**
  * The admin's address book: people with a name, a phone number and/or an email address (both normalised, each
- * unique), organisation and notes. Matched to messages, opt-outs and WhatsApp lookups by phone and email.
+ * unique), organisation, notes and an optional Entra object id (`to.user`). Matched to messages, opt-outs and WhatsApp lookups by phone and email.
  */
 export const contacts = pgTable(
   "contacts",
@@ -359,6 +361,11 @@ export const contacts = pgTable(
     email: text("email").unique("contacts_email_unique"),
     organisation: text("organisation"),
     notes: text("notes"),
+    /**
+     * Microsoft Entra ID object id (a GUID, lower case) of the person, unique. Lets apps address the person with
+     * `to.user` instead of a phone number or email address.
+     */
+    entraOid: text("entra_oid").unique("contacts_entra_oid_unique"),
     /**
      * Set by hand by an admin (never automatically) for a number known to get WhatsApp messages although its phone
      * sends no delivery receipts: the timed missing-receipt SMS fallback is skipped for it. A failed WhatsApp send,

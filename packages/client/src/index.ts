@@ -91,7 +91,11 @@ export interface MetaTemplate {
 }
 
 export interface SendMessageRequest {
-  to: { phone?: string; email?: string };
+  /**
+   * `user`: a person by Entra object id; RelayBoss sends to their contact's phone and email (phone or email given
+   * here take the place of the contact's own).
+   */
+  to: { phone?: string; email?: string; user?: string };
   content: MessageContent;
   /**
    * Provider-specific WhatsApp payloads, relayed as given. `meta.template` is sent to the Meta Cloud API instead of
@@ -152,7 +156,8 @@ export interface Message {
   /** The email subject, when one was given (null once redacted). */
   subject: string | null;
   status: Status;
-  to: { phone: string | null; email: string | null };
+  /** `user`: the Entra object id when sent with `to.user`. */
+  to: { phone: string | null; email: string | null; user: string | null };
   plan: PlanEntry[];
   channels: MessageChannel[];
   created_at: string;
