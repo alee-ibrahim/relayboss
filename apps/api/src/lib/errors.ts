@@ -92,7 +92,12 @@ export const API_ERRORS = {
     title: "Invalid phone number",
     hint: "Give the number in international format (+960 7xx xxxx) or as a local number of the configured length.",
   },
-  no_recipient: { status: 422, title: "No recipient", hint: "Give to.phone, to.email or both." },
+  no_recipient: { status: 422, title: "No recipient", hint: "Give to.phone, to.email or to.user." },
+  unknown_user: {
+    status: 422,
+    title: "Unknown user",
+    hint: "Add the person's Entra object id to their contact, or send to.phone / to.email instead.",
+  },
   sms_too_long: {
     status: 422,
     title: "SMS too long",

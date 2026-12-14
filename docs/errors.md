@@ -27,7 +27,7 @@ Every error is `application/problem+json` ([RFC 9457](https://www.rfc-editor.org
   "hint": "Fix the fields listed in `errors` and send the request again.",
   "request_id": "req_6c0c5b7e-5d4f-4a51-9a39-2f1f4a3b9c10",
   "errors": [
-    { "field": "body.to", "code": "custom", "message": "Give to.phone, to.email or both." },
+    { "field": "body.to", "code": "custom", "message": "Give to.phone, to.email or to.user." },
     { "field": "body.content.text", "code": "required", "message": "Required." }
   ]
 }
@@ -155,7 +155,13 @@ of `LOCAL_NUMBER_LENGTH` digits.
 
 ### no_recipient
 
-`422` — neither `to.phone` nor `to.email` was given.
+`422` — none of `to.phone`, `to.email` and `to.user` was given.
+
+### unknown_user
+
+`422` — `to.user` is an Entra object id that no contact has. Add the id to the person's contact (admin API
+`PATCH /admin/api/contacts/{id}` with `entra_oid`, or the MCP tool `update_contact`), or send to `to.phone` /
+`to.email` instead.
 
 ### sms_too_long
 

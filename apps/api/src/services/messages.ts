@@ -28,6 +28,7 @@ import { sha256Hex } from "../lib/crypto";
 import { ApiError } from "../lib/errors";
 import { sanitizeEmailHtml } from "../lib/sanitize";
 import { getAppAttachments } from "./attachments";
+import { recipientByEntraOid } from "./contacts";
 import { recipientOptOuts } from "./opt-outs";
 import { costColumns, type CostRecord } from "./cost";
 import { buildMessageView, type MessageView } from "./message-view";
@@ -64,7 +65,11 @@ export interface NotifyJob {
 }
 
 export interface SendInput {
-  to: { phone?: string; email?: string };
+  /**
+   * Who gets it. `user` is an Entra object id: the person's contact gives the phone number and email address;
+   * `phone`/`email` given alongside it take the place of the contact's own.
+   */
+  to: { phone?: string; email?: string; user?: string };
   /** What to send; `text` is the fallback for every channel. `email.layout`: the app's header/footer, or false. */
   content: MessageContent & { email?: { layout?: EmailLayoutOptions | false } };
   /** Provider-specific WhatsApp payloads, relayed as given: `meta` goes to the Meta Cloud API unchanged. */
@@ -225,16 +230,18 @@ export async function createMessage(deps: Deps, app: AppRow, input: SendInput, o
     config,
   });
 
-  const phone = input.to.phone
+  const person = input.to.user ? await recipientByEntraOid(deps, input.to.user) : null;
+  const givenPhone = input.to.phone
     ? normalizePhone(input.to.phone, { defaultCountryCode: config.DEFAULT_COUNTRY_CODE, localLength: config.LOCAL_NUMBER_LENGTH })
     : null;
-  if (input.to.phone && !phone) {
+  if (input.to.phone && !givenPhone) {
     throw new ApiError(422, "invalid_phone", `"${input.to.phone}" is not a valid phone number.`, {
       errors: [{ field: "body.to.phone", code: "invalid_phone", message: "Not a valid phone number." }],
     });
   }
-  const email = input.to.email ? normalizeEmail(input.to.email) : null;
-  if (!phone && !email) throw new ApiError(422, "no_recipient", "Give to.phone, to.email or both.");
+  const phone = givenPhone ?? person?.phone ?? null;
+  const email = (input.to.email ? normalizeEmail(input.to.email) : null) ?? person?.email ?? null;
+  if (!phone && !email) throw new ApiError(422, "no_recipient", "Give to.phone, to.email or to.user.");
 
   const optedOut = await recipientOptOuts(deps, app, phone, email);
   const lookup = phone ? await readCachedLookup(deps, phone) : { onWhatsapp: null, checkedAt: null };
@@ -281,6 +288,7 @@ export async function createMessage(deps: Deps, app: AppRow, input: SendInput, o
         content,
         toPhone: phone,
         toEmail: email,
+        toUser: person?.oid ?? null,
         requestedChannels: input.channels,
         smsFallback: plan.smsFallback,
         senders,

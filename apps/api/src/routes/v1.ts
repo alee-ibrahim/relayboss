@@ -10,6 +10,7 @@ import { fetchAttachment, parseAllowedHosts, UrlFetchError } from "../lib/fetch-
 import { problemResponse } from "../lib/problem-schema";
 import { zodHook } from "../lib/validate";
 import { storeAttachment } from "../services/attachments";
+import { ENTRA_OID } from "../services/contacts";
 import { addOptOut, listOptOuts, normaliseOptOut, removeOptOutById } from "../services/opt-outs";
 import { createMessage, getMessage, viewMessage, WEBHOOK_EVENTS } from "../services/messages";
 
@@ -138,8 +139,18 @@ const SendMessageBody = z
       .object({
         phone: z.string().min(3).max(32).optional().openapi({ example: "+960 7xx xxxx" }),
         email: z.email().optional().openapi({ example: "someone@example.com" }),
+        user: z
+          .string()
+          .regex(ENTRA_OID, { message: "Must be an Entra object id (a GUID)." })
+          .optional()
+          .openapi({
+            description:
+              "A person, by Microsoft Entra ID object id. RelayBoss sends to the phone number and email address of the contact " +
+              "with this id (422 unknown_user if none); phone or email given alongside it take the place of the contact's own.",
+            example: "3f1c2b9e-0000-4000-8000-0000000000c1",
+          }),
       })
-      .refine((t) => t.phone || t.email, { message: "Give to.phone, to.email or both." }),
+      .refine((t) => t.phone || t.email || t.user, { message: "Give to.phone, to.email or to.user." }),
     content: ContentBody,
     whatsapp: WhatsAppBody.optional(),
     channels: z
@@ -235,7 +246,7 @@ const EXAMPLE_MESSAGE = {
   app: "vms",
   subject: "Visitor at Gate 1",
   status: "queued",
-  to: { phone: "9607771234", email: "host@example.com" },
+  to: { phone: "9607771234", email: "host@example.com", user: null },
   plan: [
     {
       channel: "whatsapp",
@@ -347,7 +358,13 @@ const MessageSchema = z
     status: z.enum(PUBLIC_STATUSES).openapi({
       description: "Overall: the furthest any live channel got (read > delivered > sent > sending > queued); failed when all failed",
     }),
-    to: z.object({ phone: z.string().nullable(), email: z.string().nullable() }).openapi({ description: "Recipient as normalized" }),
+    to: z
+      .object({
+        phone: z.string().nullable(),
+        email: z.string().nullable(),
+        user: z.string().nullable().openapi({ description: "Entra object id when the message was sent with to.user" }),
+      })
+      .openapi({ description: "Recipient as normalized (phone and email from the person's contact for to.user)" }),
     plan: z.array(PlanEntrySchema).openapi({ description: "Routing decision per channel, with the reason" }),
     channels: z.array(ChannelSchema),
     created_at: z.string(),
@@ -468,6 +485,13 @@ const sendRoute = createRoute({
                 },
               },
             },
+            person: {
+              summary: "A person by Entra object id (their contact's phone number and email address)",
+              value: {
+                to: { user: "3f1c2b9e-0000-4000-8000-0000000000c1" },
+                content: { subject: "Visitor at Gate 1", text: "Aisha is waiting for you at Gate 1." },
+              },
+            },
             dhivehi: {
               summary: "Dhivehi (email right to left, larger Thaana font)",
               value: { to: { phone: "+960 7771234" }, content: { text: "ފޮނުވިއްޖެ" } },
@@ -521,7 +545,7 @@ const sendRoute = createRoute({
         "2 fields are invalid: body.to, body.content.text.",
         {
           errors: [
-            { field: "body.to", code: "custom", message: "Give to.phone, to.email or both." },
+            { field: "body.to", code: "custom", message: "Give to.phone, to.email or to.user." },
             { field: "body.content.text", code: "required", message: "Required." },
           ],
         },
@@ -555,7 +579,12 @@ const sendRoute = createRoute({
         { errors: [{ field: "body.content.subject", code: "required", message: "Required to send email." }] },
       ],
       ["invalid_phone", '"12" is not a valid phone number.'],
-      ["no_recipient", "Give to.phone, to.email or both."],
+      ["no_recipient", "Give to.phone, to.email or to.user."],
+      [
+        "unknown_user",
+        "No contact has Entra object id 3f1c2b9e-0000-4000-8000-0000000000c1.",
+        { errors: [{ field: "body.to.user", code: "unknown_user", message: "No contact has this Entra object id." }] },
+      ],
       ["unknown_attachment", "unknown attachment(s): 3c2b1a09-8f7e-4d6c-9b5a-4f3e2d1c0b9a"],
     ]),
   },

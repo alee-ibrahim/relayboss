@@ -67,6 +67,7 @@ const message = (over: Partial<MessageRow> = {}): MessageRow => ({
   content: { text: "Aisha is at Gate 1." },
   toPhone: "9607771234",
   toEmail: null,
+  toUser: null,
   requestedChannels: "auto",
   smsFallback: true,
   senders: { sms: "Example" },

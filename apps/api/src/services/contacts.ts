@@ -7,8 +7,8 @@ import { listMessages } from "./message-log";
 import { listOptOuts, type OptOutView } from "./opt-outs";
 
 /**
- * Contacts: the admin's address book (name, phone, email, organisation, notes) and the hand-set "WhatsApp confirmed"
- * flag, which stops the missing-receipt backup SMS for a number whose phone never sends delivery receipts.
+ * Contacts: the admin's address book (name, phone, email, organisation, notes, Entra object id) and the hand-set
+ * "WhatsApp confirmed" flag, which stops the missing-receipt backup SMS for a number whose phone never sends delivery receipts.
  * WhatsApp lookups stay in `whatsapp_contacts` (a cache keyed by phone) and are joined in by phone.
  * Shared by the admin API and the MCP endpoint. Nothing here ever sets the flag on its own.
  */
@@ -24,6 +24,7 @@ export function contactView(r: ContactRow, lookup: LookupRow | null) {
     email: r.email,
     organisation: r.organisation,
     notes: r.notes,
+    entra_oid: r.entraOid,
     whatsapp:
       lookup && lookup.onWhatsapp !== null && lookup.checkedAt
         ? { on_whatsapp: lookup.onWhatsapp, provider: lookup.provider ?? "", checked_at: lookup.checkedAt.toISOString() }
@@ -51,6 +52,8 @@ export interface ContactFilter {
   q?: string;
   whatsapp_confirmed?: boolean;
   on_whatsapp?: boolean;
+  /** Exactly this Entra object id (any case). */
+  entra_oid?: string;
   limit?: number;
 }
 
@@ -66,6 +69,7 @@ export async function listContacts(deps: Pick<Deps, "db">, f: ContactFilter = {}
   }
   if (f.whatsapp_confirmed !== undefined) conds.push(eq(contacts.whatsappConfirmed, f.whatsapp_confirmed));
   if (f.on_whatsapp !== undefined) conds.push(eq(whatsappContacts.onWhatsapp, f.on_whatsapp));
+  if (f.entra_oid !== undefined) conds.push(eq(contacts.entraOid, f.entra_oid.trim().toLowerCase()));
   const rows = await selectWithLookup(deps)
     .where(conds.length ? and(...conds) : undefined)
     // Named contacts A-Z first, then the unnamed ones carried over from the old list.
@@ -104,6 +108,7 @@ export interface ContactInput {
   email?: string | null;
   organisation?: string | null;
   notes?: string | null;
+  entra_oid?: string | null;
   whatsapp_confirmed?: boolean;
 }
 
@@ -132,20 +137,38 @@ export function normaliseContactEmail(email: string | null | undefined): string 
   return n;
 }
 
-/** 409 when another contact already has this phone number or email address. */
-async function assertUnique(deps: Pick<Deps, "db">, phone: string | null | undefined, email: string | null | undefined, exceptId?: string) {
+/** A Microsoft Entra ID object id: a GUID in 8-4-4-4-12 hex form (any case; stored lower case). */
+export const ENTRA_OID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+/** Lower-cased Entra object id; null when blank, undefined when not given; 422 when not a GUID. */
+export function normaliseEntraOid(oid: string | null | undefined, field = "entra_oid"): string | null | undefined {
+  const v = clean(oid);
+  if (!v) return v;
+  if (!ENTRA_OID.test(v)) invalid(field, "invalid_entra_oid", "Not an Entra object id (a GUID such as 00000000-0000-0000-0000-000000000000).");
+  return v.toLowerCase();
+}
+
+/** 409 when another contact already has this phone number, email address or Entra object id. */
+async function assertUnique(
+  deps: Pick<Deps, "db">,
+  phone: string | null | undefined,
+  email: string | null | undefined,
+  entraOid: string | null | undefined,
+  exceptId?: string,
+) {
   const who: SQL[] = [];
   if (phone) who.push(eq(contacts.phone, phone));
   if (email) who.push(eq(contacts.email, email));
+  if (entraOid) who.push(eq(contacts.entraOid, entraOid));
   if (!who.length) return;
   const [dup] = await deps.db
-    .select({ id: contacts.id, name: contacts.name, phone: contacts.phone, email: contacts.email })
+    .select({ id: contacts.id, name: contacts.name, phone: contacts.phone, email: contacts.email, entraOid: contacts.entraOid })
     .from(contacts)
     .where(exceptId ? and(or(...who), ne(contacts.id, exceptId)) : or(...who))
     .limit(1);
   if (dup) {
-    const field = phone && dup.phone === phone ? "phone" : "email";
-    const what = field === "phone" ? "phone number" : "email address";
+    const field = phone && dup.phone === phone ? "phone" : email && dup.email === email ? "email" : "entra_oid";
+    const what = field === "phone" ? "phone number" : field === "email" ? "email address" : "Entra object id";
     throw new ApiError(409, "contact_exists", `${dup.name ?? "Another contact"} already has this ${what}.`, {
       contact_id: dup.id,
       errors: [{ field: `body.${field}`, code: "duplicate", message: "Already used by another contact." }],
@@ -157,7 +180,7 @@ async function assertUnique(deps: Pick<Deps, "db">, phone: string | null | undef
 function rethrowUnique(err: unknown): never {
   const e = err as { code?: string; cause?: { code?: string } } | null;
   if ((e?.code ?? e?.cause?.code) === "23505") {
-    throw new ApiError(409, "contact_exists", "Another contact already has this phone number or email address.");
+    throw new ApiError(409, "contact_exists", "Another contact already has this phone number, email address or Entra object id.");
   }
   throw err;
 }
@@ -172,10 +195,11 @@ export async function createContact(deps: Pick<Deps, "db" | "config">, input: Co
   if (!name) invalid("name", "required", "Give the contact a name.");
   const phone = normaliseContactPhone(deps, input.phone) ?? null;
   const email = normaliseContactEmail(input.email) ?? null;
+  const entraOid = normaliseEntraOid(input.entra_oid) ?? null;
   if (!phone && !email) invalid("phone", "required", "Give a phone number, an email address or both.");
   const confirmed = input.whatsapp_confirmed === true;
   if (confirmed && !phone) invalid("whatsapp_confirmed", "no_phone", "WhatsApp confirmed needs a phone number.");
-  await assertUnique(deps, phone, email);
+  await assertUnique(deps, phone, email, entraOid);
   const now = new Date();
   const [row] = await deps.db
     .insert(contacts)
@@ -185,6 +209,7 @@ export async function createContact(deps: Pick<Deps, "db" | "config">, input: Co
       email,
       organisation: clean(input.organisation) ?? null,
       notes: clean(input.notes) ?? null,
+      entraOid,
       whatsappConfirmed: confirmed,
       ...(confirmed ? { whatsappConfirmedBy: by, whatsappConfirmedAt: now } : {}),
       createdBy: by,
@@ -195,7 +220,7 @@ export async function createContact(deps: Pick<Deps, "db" | "config">, input: Co
 }
 
 /**
- * Change a contact. Fields left out stay as they are; null or "" clears organisation, notes, phone or email (a
+ * Change a contact. Fields left out stay as they are; null or "" clears organisation, notes, Entra object id, phone or email (a
  * contact keeps at least one of phone and email). A new or cleared phone number unticks WhatsApp confirmed, unless
  * the same request ticks it.
  */
@@ -209,8 +234,10 @@ export async function updateContact(deps: Pick<Deps, "db" | "config">, id: strin
   }
   const phone = normaliseContactPhone(deps, input.phone);
   const email = normaliseContactEmail(input.email);
+  const entraOid = normaliseEntraOid(input.entra_oid);
   if (phone !== undefined && phone !== before.phone) set.phone = phone;
   if (email !== undefined && email !== before.email) set.email = email;
+  if (entraOid !== undefined && entraOid !== before.entraOid) set.entraOid = entraOid;
   if (input.organisation !== undefined) set.organisation = clean(input.organisation);
   if (input.notes !== undefined) set.notes = clean(input.notes);
   const nextPhone = set.phone !== undefined ? set.phone : before.phone;
@@ -225,7 +252,7 @@ export async function updateContact(deps: Pick<Deps, "db" | "config">, id: strin
     set.whatsappConfirmedBy = by;
     set.whatsappConfirmedAt = new Date();
   }
-  await assertUnique(deps, set.phone, set.email, id);
+  await assertUnique(deps, set.phone, set.email, set.entraOid, id);
   if (Object.keys(set).length > 0) {
     set.updatedAt = new Date();
     await deps.db.update(contacts).set(set).where(eq(contacts.id, id)).catch(rethrowUnique);
@@ -274,6 +301,26 @@ export async function setWhatsappConfirmed(
 export async function isWhatsappConfirmed(deps: Pick<Deps, "db">, phone: string): Promise<boolean> {
   const [row] = await deps.db.select({ confirmed: contacts.whatsappConfirmed }).from(contacts).where(eq(contacts.phone, phone));
   return row?.confirmed ?? false;
+}
+
+/**
+ * The phone number and email address of the contact with this Entra object id (`to.user` on a send).
+ * 422 invalid_entra_oid when it is not a GUID, 422 unknown_user when no contact has it.
+ */
+export async function recipientByEntraOid(deps: Pick<Deps, "db">, oid: string): Promise<{ oid: string; phone: string | null; email: string | null }> {
+  const normalized = normaliseEntraOid(oid, "to.user");
+  if (!normalized) invalid("to.user", "invalid_entra_oid", "Not an Entra object id.");
+  const [row] = await deps.db
+    .select({ phone: contacts.phone, email: contacts.email })
+    .from(contacts)
+    .where(eq(contacts.entraOid, normalized))
+    .limit(1);
+  if (!row) {
+    throw new ApiError(422, "unknown_user", `No contact has Entra object id ${normalized}.`, {
+      errors: [{ field: "body.to.user", code: "unknown_user", message: "No contact has this Entra object id." }],
+    });
+  }
+  return { oid: normalized, ...row };
 }
 
 export interface ContactRef {
