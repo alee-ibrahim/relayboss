@@ -23,6 +23,19 @@ export interface MessageContent {
    * `content.email.layout` over the app's default). `false`: no layout at all (Markdown HTML as is, or text only).
    */
   email_layout?: EmailLayoutOptions | false | null;
+  /** Push notification fields (`content.push` on the request). Title defaults to `subject`, then the app's name. */
+  push?: PushContent | null;
+}
+
+/** What a push notification shows: title, body text, where a tap goes and the tag that collapses repeats. */
+export interface PushContent {
+  title?: string | null;
+  /** Body text (default: `text`). */
+  text?: string | null;
+  /** http(s) URL opened when the notification is tapped. */
+  link?: string | null;
+  /** Notifications with the same tag replace each other on the device (newest wins). */
+  tag?: string | null;
 }
 
 /** Header, footer and preheader an app puts around its email. RelayBoss adds none of its own. */
@@ -77,9 +90,15 @@ export function phoneText(content: MessageContent, channel: "sms" | "whatsapp"):
   return has(own) ? own : content.text;
 }
 
-/** Channels the content can go out on: every phone channel; email only with a subject. */
+/** Push body text: `content.push.text`, else `text`. */
+export function pushText(content: MessageContent): string {
+  const own = content.push?.text;
+  return has(own) ? own : content.text;
+}
+
+/** Channels the content can go out on: every phone channel and push; email only with a subject. */
 export function contentChannels(content: MessageContent): Set<Channel> {
-  const out = new Set<Channel>(["whatsapp", "sms"]);
+  const out = new Set<Channel>(["whatsapp", "sms", "push"]);
   if (has(content.subject)) out.add("email");
   return out;
 }

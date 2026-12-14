@@ -1,5 +1,5 @@
 import { createMcpHandler, McpServer, type CallToolResult } from "@modelcontextprotocol/server";
-import { CHANNELS, MESSAGE_STATUSES } from "@relayboss/shared";
+import { ADDRESS_CHANNELS, CHANNELS, MESSAGE_STATUSES } from "@relayboss/shared";
 import { eq } from "drizzle-orm";
 import { z } from "zod";
 import { DISPLAY_STATUSES } from "../admin/schemas";
@@ -223,7 +223,7 @@ export function mcpTools(deps: Deps): McpTool[] {
       inputSchema: z.object({
         app: z.string().max(32).optional(),
         global: z.boolean().optional(),
-        channel: z.enum(CHANNELS).optional(),
+        channel: z.enum(ADDRESS_CHANNELS).optional(),
         kind: z.enum(["phone", "email"]).optional(),
         q: z.string().max(200).optional(),
       }),
@@ -241,7 +241,7 @@ export function mcpTools(deps: Deps): McpTool[] {
         kind: z.enum(["phone", "email"]),
         value: z.string().min(3).max(200),
         app: z.string().max(32).optional(),
-        channel: z.enum(CHANNELS).optional(),
+        channel: z.enum(ADDRESS_CHANNELS).optional(),
         reason: z.string().max(500).optional(),
       }),
       run: async ({ kind, value, app, channel, reason }) =>
@@ -259,7 +259,7 @@ export function mcpTools(deps: Deps): McpTool[] {
         kind: z.enum(["phone", "email"]),
         value: z.string().min(3).max(200),
         app: z.string().max(32).optional(),
-        channel: z.enum(CHANNELS).optional(),
+        channel: z.enum(ADDRESS_CHANNELS).optional(),
       }),
       run: async ({ kind, value, app, channel }) => removeOptOut(deps, kind, value, { appId: app ?? null, channel: channel ?? null }),
     }),
@@ -287,7 +287,7 @@ export function mcpTools(deps: Deps): McpTool[] {
           whatsapp: z.string().min(1).max(4_096).optional(),
           email: z.object({ layout: z.union([EmailLayoutBody, z.literal(false)]).optional() }).optional(),
         }),
-        channels: z.union([z.literal("auto"), z.array(z.enum(CHANNELS)).min(1).max(3)]).default("auto"),
+        channels: z.union([z.literal("auto"), z.array(z.enum(CHANNELS)).min(1).max(4)]).default("auto"),
         from: z.object({ email: z.string().max(320).optional(), sms: z.string().max(11).optional() }).optional(),
       }),
       run: async ({ app: appId, ...input }, who) => {

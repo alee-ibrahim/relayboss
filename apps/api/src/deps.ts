@@ -4,7 +4,9 @@ import {
   EvolutionProvider,
   MetaProvider,
   MsgOwlProvider,
+  WebPushProvider,
   type EmailProvider,
+  type PushProvider,
   type SmsProvider,
   type WhatsAppProvider,
 } from "@relayboss/providers";
@@ -17,6 +19,8 @@ export interface Providers {
   whatsapp?: WhatsAppProvider;
   sms?: SmsProvider;
   email?: EmailProvider;
+  /** Web Push (PUSH_PROVIDER=webpush). */
+  push?: PushProvider;
   /** Set when WHATSAPP_PROVIDER=meta; used by the public webhook route. */
   meta?: MetaProvider;
   /** Set when WHATSAPP_PROVIDER=evolution; used by the internal webhook route. */
@@ -72,6 +76,14 @@ export function createProviders(c: Config): Providers {
         apiToken: c.CLOUDFLARE_QUEUES_API_TOKEN,
       });
     }
+  }
+  if (c.PUSH_PROVIDER === "webpush") {
+    p.push = new WebPushProvider({
+      publicKey: c.VAPID_PUBLIC_KEY!,
+      privateKey: c.VAPID_PRIVATE_KEY!,
+      subject: c.VAPID_SUBJECT!,
+      ttlSeconds: c.PUSH_TTL_SECONDS,
+    });
   }
   return p;
 }

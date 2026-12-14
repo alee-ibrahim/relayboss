@@ -10,6 +10,8 @@ export type SkipReason =
   | "channel_not_allowed"
   | "provider_not_configured"
   | "whatsapp_disconnected"
+  /** Push: the person (to.user) has no registered push device, or none was given. */
+  | "no_push_device"
   /** Only on messages from before RelayBoss dropped templates. */
   | "no_template_variant"
   /** Only on messages from before RelayBoss relayed WhatsApp through Meta as given. */
@@ -17,7 +19,7 @@ export type SkipReason =
 
 export type OptedOut = Record<Channel, boolean>;
 
-export const NOT_OPTED_OUT: OptedOut = Object.freeze({ whatsapp: false, sms: false, email: false });
+export const NOT_OPTED_OUT: OptedOut = Object.freeze({ whatsapp: false, sms: false, email: false, push: false });
 
 export interface PlanInput {
   requested: RequestedChannels;
@@ -38,6 +40,12 @@ export interface PlanInput {
    * away instead of queueing WhatsApp (only when SMS can be used; otherwise WhatsApp is still queued and retried).
    */
   whatsappDownSince?: Date | null;
+  /**
+   * Push: the Entra object id the message is addressed to (`to.user`) and how many push devices that person has
+   * registered. Auto mode adds a push delivery when there is at least one; no user = push is not considered.
+   */
+  user?: string | null;
+  pushDevices?: number;
 }
 
 export interface PlannedDelivery {
@@ -52,8 +60,9 @@ export interface Plan {
   smsFallback: boolean;
 }
 
-function addressFor(channel: Channel, input: PlanInput): string | null | undefined {
-  return channel === "email" ? input.email : input.phone;
+function hasAddress(channel: Channel, input: PlanInput): boolean {
+  if (channel === "push") return Boolean(input.user) && (input.pushDevices ?? 0) > 0;
+  return Boolean(channel === "email" ? input.email : input.phone);
 }
 
 function optedOutFor(channel: Channel, input: PlanInput): boolean {
@@ -62,7 +71,7 @@ function optedOutFor(channel: Channel, input: PlanInput): boolean {
 
 /** Why a channel cannot be used for this message (opt-outs included unless `ignoreOptOut`), or null when it can. */
 export function blockReason(channel: Channel, input: PlanInput, ignoreOptOut = false): SkipReason | null {
-  if (!addressFor(channel, input)) return "no_address";
+  if (!hasAddress(channel, input)) return channel === "push" ? "no_push_device" : "no_address";
   if (input.allowed && !input.allowed.has(channel)) return "channel_not_allowed";
   if (!input.withContent.has(channel)) return "no_content";
   if (input.available && !input.available.has(channel)) return "provider_not_configured";
@@ -121,6 +130,12 @@ export function planDeliveries(input: PlanInput): Plan {
     );
   }
 
+  // Push goes alongside the other channels to every device the person registered.
+  if (input.user) {
+    const reason = blockReason("push", input);
+    deliveries.push(reason ? { channel: "push", status: "skipped", reason } : { channel: "push", status: "pending" });
+  }
+
   return { deliveries, smsFallback };
 }
 
@@ -135,7 +150,9 @@ export type PlanReasonCode =
   | "sms_instead_of_whatsapp"
   /** The SMS fallback went out because the WhatsApp provider rejected or failed the message (see whatsapp_error). */
   | "whatsapp_failed"
-  | "email_given";
+  | "email_given"
+  /** Push: the person has registered push devices. */
+  | "push_devices";
 
 /** One channel of the routing plan, with the reason for the decision. */
 export interface PlanEntry {
@@ -152,6 +169,8 @@ export interface PlanEntry {
   disconnected_since?: string;
   /** whatsapp_failed: the normalized delivery error WhatsApp failed with, e.g. whatsapp_template_required. */
   whatsapp_error?: string;
+  /** Push: how many devices the person had registered when the message was accepted. */
+  devices?: number;
 }
 
 export interface ExplainOptions {
@@ -160,7 +179,7 @@ export interface ExplainOptions {
   fallbackMinutes: number;
 }
 
-const CHANNEL_NAMES: Record<Channel, string> = { whatsapp: "WhatsApp", sms: "SMS", email: "email" };
+const CHANNEL_NAMES: Record<Channel, string> = { whatsapp: "WhatsApp", sms: "SMS", email: "email", push: "push" };
 
 function day(d: Date): string {
   return d.toISOString().slice(0, 10);
@@ -184,6 +203,8 @@ export function skipReasonText(
   switch (reason) {
     case "no_address":
       return channel === "email" ? "No email address given." : "No phone number given.";
+    case "no_push_device":
+      return "The person has no registered push device.";
     case "channel_not_allowed":
       return `This API key may not send ${name}.`;
     case "no_template_variant":
@@ -293,7 +314,24 @@ export function explainPlan(input: PlanInput, plan: Plan, opts: ExplainOptions):
       ? { channel: "email", decision: "send", reason_code: "email_given", reason: "An email address was given." }
       : skip("email", em?.reason ?? blockReason("email", input) ?? "no_content");
 
-  return [waEntry, smsEntry, emailEntry];
+  const entries = [waEntry, smsEntry, emailEntry];
+  // Push is only considered for a person (to.user); messages to a bare phone number or address leave it out.
+  const push = byChannel.get("push");
+  if (push) {
+    const n = input.pushDevices ?? 0;
+    entries.push(
+      push.status === "pending"
+        ? {
+            channel: "push",
+            decision: "send",
+            reason_code: "push_devices",
+            reason: `The person has ${n} registered push device${n === 1 ? "" : "s"}.`,
+            devices: n,
+          }
+        : skip("push", push.reason ?? "no_push_device"),
+    );
+  }
+  return entries;
 }
 
 /** Should the SMS fallback fire for a WhatsApp delivery in this state? */

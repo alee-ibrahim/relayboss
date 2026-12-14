@@ -296,6 +296,7 @@ export async function recalculateEstimates(
     if (rows.length === 0) break;
 
     for (const r of rows) {
+      if (r.channel === "push") continue; // free: no cost recorded
       const sentAt = r.sentAt!;
       let emailMonthIndex: number | undefined;
       if (r.channel === "email") {

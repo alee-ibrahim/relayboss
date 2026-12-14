@@ -33,6 +33,34 @@ describe("RelayBoss client", () => {
     expect(h.get("x-request-id")).toBe("trace");
   });
 
+  it("registers, lists and unregisters push devices", async () => {
+    const calls: Array<{ url: string; init: RequestInit }> = [];
+    const device = { id: "d1", user: "3f1c2b9e-0000-4000-8000-0000000000c1", app: "launcher", push_service: "fcm.googleapis.com" };
+    const replies = [
+      { status: 201, body: device },
+      { status: 200, body: { items: [device] } },
+      { status: 200, body: device },
+      { status: 200, body: { public_key: "BPUB" } },
+    ];
+    const fetchFn = (async (url: string, init: RequestInit) => {
+      calls.push({ url, init });
+      const r = replies.shift()!;
+      return new Response(JSON.stringify(r.body), { status: r.status, headers: { "content-type": "application/json" } });
+    }) as unknown as typeof fetch;
+    const rb = new RelayBoss({ baseUrl: "https://relay.example.com", apiKey: "rb_launcher_x", fetch: fetchFn });
+    const reg = await rb.registerDevice({ user: device.user, endpoint: "https://fcm.googleapis.com/fcm/send/abc", keys: { p256dh: "p", auth: "a" } });
+    expect(reg).toMatchObject({ created: true, device: { id: "d1" } });
+    expect(await rb.listDevices(device.user)).toHaveLength(1);
+    await rb.unregisterDevice("https://fcm.googleapis.com/fcm/send/abc");
+    expect(await rb.pushPublicKey()).toBe("BPUB");
+    expect(calls.map((c) => `${c.init.method} ${c.url}`)).toEqual([
+      "POST https://relay.example.com/v1/devices",
+      `GET https://relay.example.com/v1/devices?user=${device.user}`,
+      "POST https://relay.example.com/v1/devices/unregister",
+      "GET https://relay.example.com/v1/push/public-key",
+    ]);
+  });
+
   it("throws RelayBossError with the problem and Retry-After", async () => {
     const fetchFn = (async () =>
       new Response(JSON.stringify(problem), {

@@ -135,6 +135,11 @@ that contact instead.
 `409` — `POST /v1/opt-outs`: the app does not let recipients opt out of that channel (an admin set it under the
 app's opt-out settings, e.g. for one-time codes or security alerts). `locked_channels` lists them.
 
+### push_not_configured
+
+`409` — `GET /v1/push/public-key`, `POST /v1/devices`: this RelayBoss has no push provider. The operator sets
+`PUSH_PROVIDER=webpush` and `VAPID_PUBLIC_KEY`, `VAPID_PRIVATE_KEY`, `VAPID_SUBJECT`.
+
 ### gone
 
 `410` — admin API: the attachment is past its retention and was deleted.
@@ -159,7 +164,8 @@ of `LOCAL_NUMBER_LENGTH` digits.
 
 ### unknown_user
 
-`422` — `to.user` is an Entra object id that no contact has. Add the id to the person's contact (admin API
+`422` — `to.user` is an Entra object id that no contact has and that has no registered push device (a person with
+push devices but no contact yet gets push only). Add the id to the person's contact (admin API
 `PATCH /admin/api/contacts/{id}` with `entra_oid`, or the MCP tool `update_contact`), or send to `to.phone` /
 `to.email` instead.
 
@@ -265,8 +271,8 @@ normalized fields, for debugging.
 
 ## Routing plan reasons
 
-`plan` has one entry per channel considered (all three with `"channels": "auto"`): `decision` is `send`, `fallback`
-or `skip`, with a `reason_code` and a plain `reason`.
+`plan` has one entry per channel considered (WhatsApp, SMS and email with `"channels": "auto"`, plus push when the
+message is for a person, `to.user`): `decision` is `send`, `fallback` or `skip`, with a `reason_code` and a plain `reason`.
 
 | `reason_code` | Decision | Meaning |
 | --- | --- | --- |
@@ -276,6 +282,7 @@ or `skip`, with a `reason_code` and a plain `reason`.
 | `whatsapp_failed` | fallback | The SMS fallback went out because WhatsApp failed; `whatsapp_error` is the provider's actual error (e.g. `whatsapp_template_required`) and the reason quotes it. Replaces `sms_fallback` once WhatsApp has failed. |
 | `sms_instead_of_whatsapp` | send | WhatsApp cannot be used (see the reason); SMS straight away. |
 | `email_given` | send | An email address was given and the content has a subject. |
+| `push_devices` | send | Push: the person (`to.user`) has registered push devices; `devices` says how many. Every one gets it. |
 | `requested` | send | Forced in `channels`. |
 | `no_address` | skip | No phone number / email address for this channel. |
 | `no_content` | skip | The content cannot go out on this channel (email without `content.subject`). |
@@ -283,6 +290,7 @@ or `skip`, with a `reason_code` and a plain `reason`.
 | `not_on_whatsapp` | skip | The number is known not to be on WhatsApp. |
 | `channel_not_allowed` | skip | The API key may not send on this channel. |
 | `provider_not_configured` | skip | No provider is configured for this channel. |
+| `no_push_device` | skip | Push: the person has no registered push device (also when every device turned out to be gone at send time). |
 | `whatsapp_disconnected` | skip | Auto mode: the sending WhatsApp instance (Evolution) is disconnected; `disconnected_since` says since when. SMS goes out instead. A WhatsApp delivery already queued when the instance went down is also skipped with this reason and handed to SMS. |
 
 A channel can also show `skip_reason.code = "whatsapp_delivered"`: the SMS fallback was not needed.
@@ -425,6 +433,15 @@ The provider returned an error RelayBoss does not recognise. `provider_code` and
 said; please report it so it can be mapped.
 
 ## How provider responses are mapped
+
+### Web Push (push)
+
+One push delivery goes to every device of the person. It is `sent` when any device's push service accepted it
+(`201`), and is then not retried, so no device gets it twice; `provider_response.devices` lists each device's
+result. `404`/`410` from a push service means the subscription is gone: the device is removed (if that leaves none,
+the delivery is `skipped` with `no_push_device`). When every device failed: `429` → `provider_rate_limited`,
+`408`/`5xx`/network errors → `provider_unavailable` (retried), `401`/`403` (VAPID key rejected) →
+`provider_auth_failed`, `413` or a payload over 3800 bytes → `content_rejected`, `400` → `provider_bad_request`.
 
 ### MsgOwl (SMS)
 

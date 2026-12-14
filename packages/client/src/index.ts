@@ -3,7 +3,9 @@
  * No dependencies: uses the global fetch and Web Crypto (Node 20+, Deno, Bun, browsers, workers).
  */
 
-export type Channel = "whatsapp" | "sms" | "email";
+export type Channel = "whatsapp" | "sms" | "email" | "push";
+/** Channels addressed by a phone number or email address (the ones opt-outs apply to). */
+export type AddressChannel = "whatsapp" | "sms" | "email";
 export type Status =
   | "queued"
   | "sending"
@@ -80,6 +82,20 @@ export interface MessageContent {
   whatsapp?: string;
   /** Email-only options. `layout: false` sends Markdown as plain HTML and text as a text-only email. */
   email?: { layout?: EmailLayout | false };
+  /** Push notification (to the registered devices of `to.user`). */
+  push?: PushContent;
+}
+
+/** What a push notification shows. */
+export interface PushContent {
+  /** Default: subject, else the app's name. */
+  title?: string;
+  /** Default: text. */
+  text?: string;
+  /** http(s) URL opened when the notification is tapped. */
+  link?: string;
+  /** Notifications with the same tag replace each other on the device (newest wins). */
+  tag?: string;
 }
 
 /** A WhatsApp Cloud API template object exactly as Meta defines it; relayed unchanged. */
@@ -93,7 +109,7 @@ export interface MetaTemplate {
 export interface SendMessageRequest {
   /**
    * `user`: a person by Entra object id; RelayBoss sends to their contact's phone and email (phone or email given
-   * here take the place of the contact's own).
+   * here take the place of the contact's own) and a push notification to every device they registered.
    */
   to: { phone?: string; email?: string; user?: string };
   content: MessageContent;
@@ -121,6 +137,8 @@ export interface PlanEntry {
   disconnected_since?: string;
   /** reason_code whatsapp_failed: the delivery error WhatsApp failed with, e.g. whatsapp_template_required. */
   whatsapp_error?: string;
+  /** Push: devices the person had registered when the message was accepted. */
+  devices?: number;
 }
 
 export interface ChannelError {
@@ -180,7 +198,7 @@ export interface OptOut {
   kind: "phone" | "email";
   value: string;
   app: string | null;
-  channel: Channel | null;
+  channel: AddressChannel | null;
   reason: string | null;
   source: "admin" | "app";
   created_at: string;
@@ -190,8 +208,34 @@ export interface NewOptOut {
   kind: "phone" | "email";
   value: string;
   /** whatsapp or sms for a phone; leave out to opt out of every channel for this app. */
-  channel?: Channel;
+  channel?: AddressChannel;
   reason?: string;
+}
+
+/** A person's push device (browser push subscription). The endpoint itself is never returned. */
+export interface Device {
+  id: string;
+  /** Entra object id of the person (lower case). */
+  user: string;
+  /** App that registered (or last refreshed) it. */
+  app: string;
+  label: string | null;
+  user_agent: string | null;
+  /** Host of the push service, e.g. fcm.googleapis.com. */
+  push_service: string;
+  created_at: string;
+  last_seen_at: string;
+  last_pushed_at: string | null;
+}
+
+/** A browser push subscription for a person: `endpoint` and `keys` from PushSubscription.toJSON(). */
+export interface RegisterDevice {
+  user: string;
+  endpoint: string;
+  keys: { p256dh: string; auth: string };
+  /** Shown to the person, e.g. "Chrome on Android". */
+  label?: string;
+  user_agent?: string;
 }
 
 export type WebhookEventType = "message.sent" | "message.delivered" | "message.read" | "message.failed" | "message.fallback";
@@ -342,7 +386,7 @@ export class RelayBoss {
 
   /** GET /v1/opt-outs: this app's opt-outs (needs opt-outs:read). */
   async listOptOuts(
-    filter: { kind?: "phone" | "email"; value?: string; channel?: Channel } = {},
+    filter: { kind?: "phone" | "email"; value?: string; channel?: AddressChannel } = {},
     opts: RequestOptions = {},
   ): Promise<OptOut[]> {
     const q = new URLSearchParams(Object.entries(filter).filter((e): e is [string, string] => Boolean(e[1])));
@@ -358,6 +402,44 @@ export class RelayBoss {
       opts,
     );
     return (await res.json()) as OptOut;
+  }
+
+  /** GET /v1/push/public-key: the VAPID key for PushManager.subscribe() (needs inbox:proxy). */
+  async pushPublicKey(opts: RequestOptions = {}): Promise<string> {
+    const res = await this.call("/v1/push/public-key", { method: "GET" }, opts);
+    return ((await res.json()) as { public_key: string }).public_key;
+  }
+
+  /** POST /v1/devices: register or refresh a person's push device (needs inbox:proxy). `created` is false on a refresh. */
+  async registerDevice(body: RegisterDevice, opts: RequestOptions = {}): Promise<{ device: Device; created: boolean }> {
+    const res = await this.call(
+      "/v1/devices",
+      { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) },
+      opts,
+    );
+    return { device: (await res.json()) as Device, created: res.status === 201 };
+  }
+
+  /** GET /v1/devices?user=: a person's push devices, most recently seen first (needs inbox:proxy). */
+  async listDevices(user: string, opts: RequestOptions = {}): Promise<Device[]> {
+    const res = await this.call(`/v1/devices?${new URLSearchParams({ user })}`, { method: "GET" }, opts);
+    return ((await res.json()) as { items: Device[] }).items;
+  }
+
+  /** DELETE /v1/devices/{id}: remove a push device (needs inbox:proxy). */
+  async removeDevice(id: string, opts: RequestOptions = {}): Promise<Device> {
+    const res = await this.call(`/v1/devices/${encodeURIComponent(id)}`, { method: "DELETE" }, opts);
+    return (await res.json()) as Device;
+  }
+
+  /** POST /v1/devices/unregister: remove a push device by its PushSubscription.endpoint (needs inbox:proxy). */
+  async unregisterDevice(endpoint: string, opts: RequestOptions = {}): Promise<Device> {
+    const res = await this.call(
+      "/v1/devices/unregister",
+      { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ endpoint }) },
+      opts,
+    );
+    return (await res.json()) as Device;
   }
 
   /** DELETE /v1/opt-outs/{id}: remove one of this app's opt-outs (needs opt-outs:write). */

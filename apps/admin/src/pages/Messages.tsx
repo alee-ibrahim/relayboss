@@ -20,7 +20,7 @@ import { useIsMobile } from "@/hooks/use-mobile";
 import { api, unwrap } from "@/lib/api";
 import { localDayIso } from "@/lib/format";
 
-const CHANNELS = ["whatsapp", "sms", "email"] as const;
+const CHANNELS = ["whatsapp", "sms", "email", "push"] as const;
 const STATUSES = ["queued", "sending", "sent", "delivered", "partial", "failed"] as const;
 const DELIVERY_STATUSES = ["queued", "sent", "delivered", "read", "failed", "fallback", "skipped", "cancelled"] as const;
 const PAGE_SIZE = 50;
