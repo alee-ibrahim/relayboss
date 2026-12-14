@@ -557,7 +557,7 @@ Give an app a status webhook URL and RelayBoss POSTs an event for every channel 
 | `message.failed` | A channel failed (`data.channel.error` says why). Check `data.message.status`: a fallback may still deliver. |
 | `message.fallback` | WhatsApp was handed over to SMS (`data.channel` is the new SMS). |
 | `inbox.created` | Front app only: a notification put an item in a person's inbox. |
-| `inbox.read` | Front app only: an inbox item was marked read (one event per item, also for read-all). |
+| `inbox.read` | Front app only: an inbox item was marked read (one event per item, also for read-all and a sending app's group read). |
 
 The `inbox.*` events go to every enabled app that has an active key with `inbox:proxy` (the front app) and a status
 webhook URL, with `data: { "user", "item": <inbox item>, "unread_count" }` instead of a message; see

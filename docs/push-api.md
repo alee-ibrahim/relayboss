@@ -221,6 +221,32 @@ The sending app can mark the item read when the person acts in the app itself (a
 is not this app's. `GET /v1/notifications/{id}` (`messages:read`) reads it back with its current status. Status
 webhooks to the sending app are the existing `message.sent/delivered/read/failed` events.
 
+### Mark a group read
+
+A chat-style app sends one notification per message, all with the same `group` (e.g. `conversation-42`). When the
+person reads the conversation in the app, it marks all of their unread items from this app with that group read in
+one call (`messages:send`):
+
+```http
+POST /v1/notifications/read
+Authorization: Bearer rb_helpdesk_...
+Content-Type: application/json
+
+{ "user": "3f1c2b9e-0000-4000-8000-0000000000c1", "group": "conversation-42" }
+```
+
+| Field | Required | Meaning |
+| --- | --- | --- |
+| `user` | yes | Entra object id of the person. |
+| `group` | yes | The `group` the notifications were sent with, ≤ 100 characters (trimmed, matched exactly). |
+
+`200`: `{ "marked": 3 }`. Only items sent by the calling app are touched; other apps' items with the same group stay
+unread. The person's overall unread count is not returned (it covers other apps). Safe to repeat: a repeat answers
+`{ "marked": 0 }` and keeps the first `read_at`. Like `read-all`, the front app gets one `inbox.read` webhook per
+item marked.
+
+Errors: `400 validation_failed` (`user` not a GUID, `user` or `group` missing or empty).
+
 ### What the service worker receives
 
 Every push carries this JSON (encrypted to the device):
@@ -294,7 +320,7 @@ Live updates: RelayBoss POSTs signed webhooks `inbox.created` and `inbox.read`
 (`{ "id", "type", "created_at", "data": { "user", "item": <inbox item>, "unread_count" } }`, same signature
 scheme as status webhooks, plus `"object": "event"`) to the front app's status webhook URL, so it can update its
 badge without polling. The front app is every enabled app with an active `inbox:proxy` key and a status webhook URL.
-`read-all` sends one `inbox.read` per item it marked.
+`read-all` and the sending app's group read (`POST /v1/notifications/read`) send one `inbox.read` per item they marked.
 
 ## 5. Mark read
 
@@ -326,7 +352,7 @@ Content-Type: application/json
 ## Typed client
 
 [`@relayboss/client`](../packages/client/src/index.ts) has `pushPublicKey()`, `registerDevice()`, `listDevices()`,
-`removeDevice()` and `unregisterDevice()` for devices; `sendNotification()`, `getNotification()` and
-`markNotificationRead()` for sending apps; `listInbox()`, `markInboxRead()` and `markAllInboxRead()` for the inbox.
+`removeDevice()` and `unregisterDevice()` for devices; `sendNotification()`, `getNotification()`,
+`markNotificationRead()` and `markNotificationsRead({ user, group })` for sending apps; `listInbox()`, `markInboxRead()` and `markAllInboxRead()` for the inbox.
 `verifyWebhook<WebhookEvent | InboxWebhookEvent>()` verifies inbox events too, and `PushPayload` types what the service
 worker receives.

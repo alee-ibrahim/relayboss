@@ -267,6 +267,10 @@ front app shows. Any app with `messages:send` can send:
 - `sensitive: true` keeps the title and text off the lock screen: the push says only "New item in <app>".
 - The sending app marks its notification read when the person acts in the app itself:
   `POST /v1/notifications/{id}/read` (`messages:send`). `GET /v1/notifications/{id}` (`messages:read`) reads it back.
+- Chat-style apps that send one notification per message with the same `group` (e.g. `conversation-42`) mark the
+  whole conversation read in one call when the person reads it in the app: `POST /v1/notifications/read` with
+  `{ "user", "group" }` (`messages:send`, only the calling app's items) answers `{ "marked": n }`
+  (client: `markNotificationsRead({ user, group })`).
 - The front app (`inbox:proxy`) reads and marks the inbox for the signed-in person: `GET /v1/inbox?user=` (cursor,
   `unread_count` for the badge, filters `unread`, `app`, `approval`), `POST /v1/inbox/{id}/read` and
   `POST /v1/inbox/read-all`. It gets signed `inbox.created` and `inbox.read` webhooks at its status webhook URL.

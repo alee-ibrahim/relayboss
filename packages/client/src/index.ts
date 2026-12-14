@@ -583,6 +583,19 @@ export class RelayBoss {
     return (await res.json()) as Notification;
   }
 
+  /**
+   * POST /v1/notifications/read: the person read a conversation in this app; mark all their unread inbox items from
+   * this app with this `group` read (needs messages:send). Safe to repeat (a repeat marks 0).
+   */
+  async markNotificationsRead(input: { user: string; group: string }, opts: RequestOptions = {}): Promise<{ marked: number }> {
+    const res = await this.call(
+      "/v1/notifications/read",
+      { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ user: input.user, group: input.group }) },
+      opts,
+    );
+    return (await res.json()) as { marked: number };
+  }
+
   /** GET /v1/inbox: a person's inbox, newest first (needs inbox:proxy). */
   async listInbox(query: InboxQuery, opts: RequestOptions = {}): Promise<InboxPage> {
     const q = new URLSearchParams({ user: query.user });

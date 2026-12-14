@@ -14,7 +14,7 @@ import { ENTRA_OID } from "../services/contacts";
 import { listDevices, registerDevice, removeDevice, removeDeviceByEndpoint } from "../services/push";
 import { addOptOut, listOptOuts, normaliseOptOut, removeOptOutById } from "../services/opt-outs";
 import { createMessage, getMessage, INBOX_EVENTS, viewMessage, WEBHOOK_EVENTS } from "../services/messages";
-import { createNotification, getNotification, listInbox, markAllRead, markNotificationRead, markRead } from "../services/notifications";
+import { createNotification, getNotification, listInbox, markAllRead, markNotificationGroupRead, markNotificationRead, markRead } from "../services/notifications";
 
 /** JSON bodies of /v1 requests are small; files go through POST /v1/attachments. */
 export const JSON_BODY_LIMIT = 1024 * 1024;
@@ -1247,6 +1247,50 @@ const notificationReadRoute = createRoute({
   },
 });
 
+const notificationGroupReadRoute = createRoute({
+  method: "post",
+  path: "/v1/notifications/read",
+  tags: ["notifications"],
+  summary: "Mark a group of notifications read",
+  description:
+    "The sending app marks all of a person's unread inbox items from this app with this group read, e.g. when the person " +
+    "reads a conversation in the app. Only this app's items are touched; one inbox.read webhook goes to the front app per " +
+    "item marked. Safe to repeat (a repeat marks 0).",
+  security: [{ bearer: [] }],
+  request: {
+    body: {
+      required: true,
+      content: {
+        "application/json": {
+          schema: z
+            .object({
+              user: EntraOidField.openapi({ description: "Entra object id of the person", example: "3f1c2b9e-0000-4000-8000-0000000000c1" }),
+              group: z
+                .string()
+                .trim()
+                .min(1)
+                .max(100)
+                .openapi({ description: "The group the notifications were sent with", example: "conversation-42" }),
+            })
+            .openapi("NotificationGroupRead"),
+        },
+      },
+    },
+  },
+  responses: {
+    200: {
+      description: "How many items were marked read (0 when none were unread)",
+      headers: rateLimitResponseHeaders,
+      content: { "application/json": { schema: z.object({ marked: z.number().int() }).openapi("NotificationGroupReadResult") } },
+    },
+    400: problemResponse("user or group missing, or user not a GUID", [
+      ["validation_failed", "body.group: Required.", { errors: [{ field: "body.group", code: "invalid_type", message: "Required." }] }],
+    ]),
+    ...commonErrors,
+    ...sendScopeError,
+  },
+});
+
 const inboxScopeError = {
   403: problemResponse("The key lacks inbox:proxy", [
     ["insufficient_scope", 'This key or token lacks the "inbox:proxy" scope.', { required_scope: "inbox:proxy" }],
@@ -1395,11 +1439,11 @@ export function v1Routes(deps: Deps) {
   app.on(["GET", "POST", "DELETE"], ["/v1/devices", "/v1/devices/*", "/v1/push/public-key"], requireApiScope("inbox:proxy"));
   app.on(["GET", "POST"], ["/v1/inbox", "/v1/inbox/*"], requireApiScope("inbox:proxy"));
   // The sending app marks its own notification read with messages:send; it never needs inbox:proxy.
-  app.on("POST", ["/v1/notifications", "/v1/notifications/:id/read"], requireApiScope("messages:send"));
+  app.on("POST", ["/v1/notifications", "/v1/notifications/read", "/v1/notifications/:id/read"], requireApiScope("messages:send"));
   app.on("GET", "/v1/notifications/:id", requireApiScope("messages:read"));
   app.on(
     "POST",
-    ["/v1/notifications", "/v1/inbox/read-all", "/v1/inbox/:id/read"],
+    ["/v1/notifications", "/v1/notifications/read", "/v1/inbox/read-all", "/v1/inbox/:id/read"],
     requireContentType(["application/json"], 'Send the body as JSON with "Content-Type: application/json".'),
     limitBody(64 * 1024, "The request body"),
   );
@@ -1569,6 +1613,11 @@ export function v1Routes(deps: Deps) {
     const view = await getNotification(deps, id, c.var.app.id);
     if (!view) throw new ApiError(404, "not_found", `Notification ${id} not found for this app.`);
     return c.json(view, 200);
+  });
+
+  app.openapi(notificationGroupReadRoute, async (c) => {
+    const { user, group } = c.req.valid("json");
+    return c.json(await markNotificationGroupRead(deps, c.var.app.id, user, group), 200);
   });
 
   app.openapi(notificationReadRoute, async (c) => {

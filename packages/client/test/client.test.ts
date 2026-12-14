@@ -68,6 +68,7 @@ describe("RelayBoss client", () => {
     const replies = [
       { status: 202, body: notification, headers: { "idempotent-replayed": "true" } },
       { status: 200, body: { ...notification, read_at: "2026-12-14T10:00:00.000Z" } },
+      { status: 200, body: { marked: 3 } },
       { status: 200, body: { items: [], unread_count: 3, next_cursor: null } },
       { status: 200, body: { item: { id: "i1" }, unread_count: 2 } },
       { status: 200, body: { marked: 2, unread_count: 0 } },
@@ -85,17 +86,20 @@ describe("RelayBoss client", () => {
     expect(sent).toMatchObject({ replayed: true, notification: { id: "n1", inbox_item: "i1" } });
     expect(new Headers(calls[0]?.init.headers).get("idempotency-key")).toBe("helpdesk-1");
     expect(await rb.markNotificationRead("n1")).toMatchObject({ read_at: "2026-12-14T10:00:00.000Z" });
+    expect(await rb.markNotificationsRead({ user, group: "conversation-42" })).toEqual({ marked: 3 });
     expect(await rb.listInbox({ user, unread: true, approval: true, app: "helpdesk", limit: 10 })).toMatchObject({ unread_count: 3 });
     expect(await rb.markInboxRead("i1", user)).toMatchObject({ unread_count: 2 });
     expect(await rb.markAllInboxRead(user, "helpdesk")).toEqual({ marked: 2, unread_count: 0 });
     expect(calls.map((c) => `${c.init.method} ${c.url}`)).toEqual([
       "POST https://relay.example.com/v1/notifications",
       "POST https://relay.example.com/v1/notifications/n1/read",
+      "POST https://relay.example.com/v1/notifications/read",
       `GET https://relay.example.com/v1/inbox?user=${user}&limit=10&unread=1&app=helpdesk&approval=1`,
       "POST https://relay.example.com/v1/inbox/i1/read",
       "POST https://relay.example.com/v1/inbox/read-all",
     ]);
-    expect(JSON.parse(String(calls[4]?.init.body))).toEqual({ user, app: "helpdesk" });
+    expect(JSON.parse(String(calls[2]?.init.body))).toEqual({ user, group: "conversation-42" });
+    expect(JSON.parse(String(calls[5]?.init.body))).toEqual({ user, app: "helpdesk" });
   });
 
   it("throws RelayBossError with the problem and Retry-After", async () => {
