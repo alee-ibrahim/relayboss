@@ -150,7 +150,7 @@ function optOutConds(f: OptOutFilter, withContact: boolean): SQL | undefined {
     const any: SQL[] = [ilike(optOuts.value, `%${escapeLike(q)}%`)];
     if (withContact) {
       any.push(ilike(contacts.name, `%${escapeLike(q)}%`));
-      // "+960 793 6690" or "793-6690" still finds 9607936690.
+      // "+1 202 555 0103" or "555-0103" still finds 12025550103.
       const digits = q.replace(/\D/g, "");
       if (digits.length >= 3 && digits !== q) any.push(and(eq(optOuts.kind, "phone"), sql`${optOuts.value} like ${`%${digits}%`}`)!);
     }

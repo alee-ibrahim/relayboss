@@ -35,8 +35,8 @@ function fakeDb(selects: unknown[][] = []) {
 }
 
 const appRow = {
-  id: "vms",
-  name: "VMS",
+  id: "helpdesk",
+  name: "Helpdesk",
   statusWebhookUrl: null,
   webhookSecret: "x",
   rateLimitPerMinute: 100,
@@ -51,21 +51,21 @@ const waId = "6f1c2b9e-0000-4000-8000-0000000000a1";
 const smsId = "6f1c2b9e-0000-4000-8000-0000000000a2";
 const t0 = new Date("2026-12-07T09:30:00Z");
 
-const body = { to: { phone: "+9607771234" }, content: { text: "Aisha is at Gate 1." } };
+const body = { to: { phone: "+12025550101" }, content: { text: "Alex replied to #1042." } };
 const parsedBody = { ...body, channels: "auto", attachments: [] } as const;
 
 const message = (over: Partial<MessageRow> = {}): MessageRow => ({
   id: msgId,
-  appId: "vms",
-  idempotencyKey: "visit-1",
+  appId: "helpdesk",
+  idempotencyKey: "ticket-1",
   requestHash: requestHash({ ...parsedBody, attachments: [], channels: "auto" }),
   plan: [
     { channel: "whatsapp", decision: "send", reason_code: "on_whatsapp", reason: "The number is on WhatsApp (checked 2026-12-05)." },
     { channel: "sms", decision: "fallback", reason_code: "sms_fallback", reason: "Sent only if WhatsApp fails.", fallback_after_minutes: 10 },
     { channel: "email", decision: "skip", reason_code: "no_address", reason: "No email address given." },
   ],
-  content: { text: "Aisha is at Gate 1." },
-  toPhone: "9607771234",
+  content: { text: "Alex replied to #1042." },
+  toPhone: "12025550101",
   toEmail: null,
   toUser: null,
   requestedChannels: "auto",
@@ -189,7 +189,7 @@ describe("HTTP responses", () => {
     const app = createApp(testDeps({ db: fakeDb([[authRow]]) }));
     const res = await app.request("/v1/messages", {
       method: "POST",
-      headers: { authorization: "Bearer rb_vms_x", "content-type": "application/json" },
+      headers: { authorization: "Bearer rb_helpdesk_x", "content-type": "application/json" },
       body: JSON.stringify({ to: {}, content: { text: "" }, channels: ["fax"] }),
     });
     expect(res.status).toBe(400);
@@ -204,7 +204,7 @@ describe("HTTP responses", () => {
     const app = createApp(testDeps({ db: fakeDb([[authRow]]) }));
     const res = await app.request("/v1/messages", {
       method: "POST",
-      headers: { authorization: "Bearer rb_vms_x", "content-type": "application/json" },
+      headers: { authorization: "Bearer rb_helpdesk_x", "content-type": "application/json" },
       body: JSON.stringify({ ...body, whatsapp: { meta: { template: { name: "", language: {}, components: [{}] } } } }),
     });
     expect(res.status).toBe(400);
@@ -223,7 +223,7 @@ describe("HTTP responses", () => {
       createApp(testDeps({ db: fakeDb([[authRow]]) })).request("/v1/messages", {
         method: "POST",
         ...init,
-        headers: { authorization: "Bearer rb_vms_x", ...(init.headers as Record<string, string>) },
+        headers: { authorization: "Bearer rb_helpdesk_x", ...(init.headers as Record<string, string>) },
       });
     const bad = await send({ body: "{nope", headers: { "content-type": "application/json" } });
     expect(bad.status).toBe(400);
@@ -238,7 +238,7 @@ describe("HTTP responses", () => {
     const payload = JSON.stringify({ ...body, content: { text: "x".repeat(1024 * 1024) } });
     const res = await app.request("/v1/messages", {
       method: "POST",
-      headers: { authorization: "Bearer rb_vms_x", "content-type": "application/json", "content-length": String(payload.length) },
+      headers: { authorization: "Bearer rb_helpdesk_x", "content-type": "application/json", "content-length": String(payload.length) },
       body: payload,
     });
     expect(res.status).toBe(413);
@@ -249,7 +249,7 @@ describe("HTTP responses", () => {
     const tight = { ...authRow, app: { ...appRow, rateLimitPerMinute: 1 } };
     // auth, the first request's (empty) message lookup, then auth again
     const app = createApp(testDeps({ db: fakeDb([[tight], [], [tight]]), apiLimiter: new RateLimiter() }));
-    const get = () => app.request(`/v1/messages/${msgId}`, { headers: { authorization: "Bearer rb_vms_x" } });
+    const get = () => app.request(`/v1/messages/${msgId}`, { headers: { authorization: "Bearer rb_helpdesk_x" } });
     await get();
     const res = await get();
     expect(res.status).toBe(429);
@@ -263,7 +263,7 @@ describe("idempotency", () => {
   const post = (db: Db, payload: unknown = body) =>
     createApp(testDeps({ db })).request("/v1/messages", {
       method: "POST",
-      headers: { authorization: "Bearer rb_vms_x", "content-type": "application/json", "idempotency-key": "visit-1" },
+      headers: { authorization: "Bearer rb_helpdesk_x", "content-type": "application/json", "idempotency-key": "ticket-1" },
       body: JSON.stringify(payload),
     });
 
@@ -289,7 +289,7 @@ describe("idempotency", () => {
   });
 
   it("refuses the same key with a different body (409)", async () => {
-    const res = await post(fakeDb([[authRow], [message()]]), { ...body, content: { text: "Someone else is at Gate 1." } });
+    const res = await post(fakeDb([[authRow], [message()]]), { ...body, content: { text: "Someone else replied to #1042." } });
     expect(res.status).toBe(409);
     expect(await res.json()).toMatchObject({ code: "idempotency_conflict", message_id: msgId });
   });

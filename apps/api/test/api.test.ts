@@ -15,8 +15,8 @@ import { testDeps } from "../src/test-deps";
 
 describe("crypto helpers", () => {
   it("generates API keys whose hash is stored", () => {
-    const { key, prefix, hash } = generateApiKey("vms");
-    expect(key.startsWith("rb_vms_")).toBe(true);
+    const { key, prefix, hash } = generateApiKey("helpdesk");
+    expect(key.startsWith("rb_helpdesk_")).toBe(true);
     expect(key.startsWith(prefix)).toBe(true);
     expect(hash).toBe(sha256Hex(key));
   });
@@ -71,10 +71,10 @@ describe("attachment URL fetching", () => {
   it("downloads within the size cap", async () => {
     const ok = async () =>
       new Response(new Uint8Array([1, 2, 3]), {
-        headers: { "content-type": "application/pdf; charset=binary", "content-disposition": 'attachment; filename="pass.pdf"' },
+        headers: { "content-type": "application/pdf; charset=binary", "content-disposition": 'attachment; filename="report.pdf"' },
       });
     const res = await fetchAttachment("https://files.example.com/x", { allowedHosts: ["files.example.com"], maxBytes: 10, fetch: ok });
-    expect(res).toMatchObject({ contentType: "application/pdf", filename: "pass.pdf" });
+    expect(res).toMatchObject({ contentType: "application/pdf", filename: "report.pdf" });
     expect(res.data).toEqual(new Uint8Array([1, 2, 3]));
     await expect(
       fetchAttachment("https://files.example.com/x", { allowedHosts: ["files.example.com"], maxBytes: 2, fetch: ok }),
@@ -95,17 +95,17 @@ describe("message content", () => {
 
   it("keeps the app's Meta template as given", () => {
     const template = {
-      name: "visitor_arrived",
+      name: "ticket_updated",
       language: { code: "en" },
       components: [
-        { type: "header", parameters: [{ type: "text", text: "Gate 1" }] },
-        { type: "BODY", parameters: [{ type: "text", text: "Aisha" }, { type: "currency", currency: { code: "MVR" } }] },
+        { type: "header", parameters: [{ type: "text", text: "#1042" }] },
+        { type: "BODY", parameters: [{ type: "text", text: "Alex" }, { type: "currency", currency: { code: "MVR" } }] },
       ],
     };
     const c = cleanContent({ text: "Hi", whatsapp_meta: { template } });
     expect(c.whatsapp_meta?.template).toBe(template);
     expect(cleanContent({ text: "Hi", whatsapp_meta: {} })).toEqual({ text: "Hi" });
-    expect(templateSummary(template)).toEqual({ name: "visitor_arrived", language: "en", params: ["Aisha"] });
+    expect(templateSummary(template)).toEqual({ name: "ticket_updated", language: "en", params: ["Alex"] });
   });
 
   it("needs a subject for email", () => {

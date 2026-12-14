@@ -42,7 +42,7 @@ const senders: ResolveSendersInput["senders"] = [
   { channel: "sms", value: "ExampleHR", displayName: null, replyTo: null, isDefault: false },
 ];
 const base: ResolveSendersInput = {
-  app: { id: "vms", whatsappSender: null },
+  app: { id: "helpdesk", whatsappSender: null },
   senders,
   config,
 };
@@ -84,7 +84,7 @@ describe("sender resolution", () => {
   });
 
   it("passes the app's WhatsApp sender through", () => {
-    expect(resolveSenders({ ...base, senders: [], app: { id: "vms", whatsappSender: "hr-instance" } })).toEqual({ whatsapp: "hr-instance" });
+    expect(resolveSenders({ ...base, senders: [], app: { id: "helpdesk", whatsappSender: "hr-instance" } })).toEqual({ whatsapp: "hr-instance" });
   });
 
   it("validates new senders", () => {
@@ -131,8 +131,8 @@ describe("scopes", () => {
 });
 
 const appRow = {
-  id: "vms",
-  name: "VMS",
+  id: "helpdesk",
+  name: "Helpdesk",
   statusWebhookUrl: null,
   webhookSecret: "x",
   rateLimitPerMinute: 100,
@@ -147,7 +147,7 @@ describe("API key scopes", () => {
     const app = createApp(testDeps({ db }));
     const res = await app.request("/v1/attachments", {
       method: "POST",
-      headers: { authorization: "Bearer rb_vms_x", "content-type": "application/json" },
+      headers: { authorization: "Bearer rb_helpdesk_x", "content-type": "application/json" },
       body: JSON.stringify({ url: "https://files.example.com/a.pdf" }),
     });
     expect(res.status).toBe(403);
@@ -158,7 +158,7 @@ describe("API key scopes", () => {
   it("refuses reading messages without messages:read", async () => {
     const { db } = fakeDb([[{ app: appRow, keyId: "k1", lastUsedAt: new Date(), scopes: ["messages:send"], allowedChannels: ["sms"] }]]);
     const app = createApp(testDeps({ db }));
-    const res = await app.request("/v1/messages/6f1c2b9e-0000-4000-8000-000000000000", { headers: { authorization: "Bearer rb_vms_x" } });
+    const res = await app.request("/v1/messages/6f1c2b9e-0000-4000-8000-000000000000", { headers: { authorization: "Bearer rb_helpdesk_x" } });
     expect(res.status).toBe(403);
   });
 });
@@ -199,7 +199,7 @@ describe("admin tokens", () => {
 
   it("never lets an admin token create keys or tokens", async () => {
     for (const [method, path] of [
-      ["POST", "/admin/api/apps/vms/keys"],
+      ["POST", "/admin/api/apps/helpdesk/keys"],
       ["POST", "/admin/api/admin-tokens"],
       ["GET", "/admin/api/admin-tokens"],
       ["POST", "/admin/api/apps"],

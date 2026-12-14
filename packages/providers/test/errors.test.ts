@@ -53,7 +53,7 @@ describe("MsgOwl error mapping", () => {
   it.each(cases)("HTTP %i %j -> %s", async (status, body, code, retryable) => {
     const m = mockFetch({ status, body: body ?? undefined });
     const p = new MsgOwlProvider({ accessKey: "k", senderId: "Example", baseUrl: "https://msgowl.test", fetch: m.fetch });
-    const err = await sendFailure(() => p.send({ to: "9607111111", body: "x" }));
+    const err = await sendFailure(() => p.send({ to: "12025550111", body: "x" }));
     expect(err.error).toMatchObject({ code, retryable });
     expect(err.error.reason.length).toBeGreaterThan(10);
     expect(describeMsgOwlError(body, status).kind).toBe(code);
@@ -62,7 +62,7 @@ describe("MsgOwl error mapping", () => {
   it("treats a 2xx without an id as an error", async () => {
     const m = mockFetch({ status: 200, body: { message: "Insufficient balance" } });
     const p = new MsgOwlProvider({ accessKey: "k", senderId: "Example", baseUrl: "https://msgowl.test", fetch: m.fetch });
-    const err = await sendFailure(() => p.send({ to: "9607111111", body: "x" }));
+    const err = await sendFailure(() => p.send({ to: "12025550111", body: "x" }));
     expect(err.error).toMatchObject({ code: "provider_balance_low", retryable: false });
     // Malformed 2xx: not an outage, and never retryable (a retry could send the SMS twice).
     for (const reply of [{ status: 204 }, { status: 200, body: {} }, { status: 200, body: { id: "" } }]) {
@@ -76,9 +76,9 @@ describe("MsgOwl error mapping", () => {
 
   it("other providers treat a 2xx without an id as a non-retryable error", async () => {
     const meta = new MetaProvider({ accessToken: "t", phoneNumberId: "1", apiVersion: "v25.0", graphUrl: "https://graph.test", fetch: mockFetch({ body: { messages: [] } }).fetch });
-    expect((await sendFailure(() => meta.send({ to: "9607111111", text: "x" }))).error).toMatchObject({ code: "unknown_provider_error", retryable: false });
+    expect((await sendFailure(() => meta.send({ to: "12025550111", text: "x" }))).error).toMatchObject({ code: "unknown_provider_error", retryable: false });
     const evo = new EvolutionProvider({ baseUrl: "http://evolution.test", apiKey: "k", instance: "main", fetch: mockFetch({ body: { key: {} } }).fetch });
-    expect((await sendFailure(() => evo.send({ to: "9607111111", text: "x" }))).error).toMatchObject({ code: "unknown_provider_error", retryable: false });
+    expect((await sendFailure(() => evo.send({ to: "12025550111", text: "x" }))).error).toMatchObject({ code: "unknown_provider_error", retryable: false });
   });
 
   it("network errors are retryable", async () => {
@@ -91,7 +91,7 @@ describe("MsgOwl error mapping", () => {
     expect(msgOwlStatusError(1, 6).code).toBe("recipient_invalid");
     expect(msgOwlStatusError(8).code).toBe("content_rejected");
     expect(msgOwlStatusError(6, 5)).toMatchObject({ code: "delivery_failed", provider_code: "delivery_status=6 sms_status=5" });
-    const m = mockFetch({ body: { id: 9, status: 4, recipients: [{ phone_number: "9607111111", delivery_status: 6, sms_status: 6 }] } });
+    const m = mockFetch({ body: { id: 9, status: 4, recipients: [{ phone_number: "12025550111", delivery_status: 6, sms_status: 6 }] } });
     const p = new MsgOwlProvider({ accessKey: "k", senderId: "E", baseUrl: "https://msgowl.test", fetch: m.fetch });
     expect(await p.getStatus("9")).toMatchObject({
       status: "failed",
@@ -138,7 +138,7 @@ describe("Meta error mapping", () => {
       body: { error: { message: `(#${code}) Something`, type: "OAuthException", code, error_data: { details: "Details here" }, fbtrace_id: "x" } },
     });
     const p = new MetaProvider({ accessToken: "t", phoneNumberId: "1", apiVersion: "v25.0", graphUrl: "https://graph.test", fetch: m.fetch });
-    const err = await sendFailure(() => p.send({ to: "9607111111", text: "x" }));
+    const err = await sendFailure(() => p.send({ to: "12025550111", text: "x" }));
     expect(err.error).toMatchObject({ code: kind, retryable, provider_code: code });
     expect(err.message).toContain("Details here");
     expect(describeMetaError({ error: { code } }, status).kind).toBe(kind);
@@ -158,7 +158,7 @@ describe("Evolution error mapping", () => {
   const cases: Array<[number, unknown, DeliveryErrorCode, boolean]> = [
     [
       400,
-      { status: 400, error: "Bad Request", response: { message: [{ exists: false, jid: "9607111111@s.whatsapp.net", number: "9607111111" }] } },
+      { status: 400, error: "Bad Request", response: { message: [{ exists: false, jid: "12025550111@s.whatsapp.net", number: "12025550111" }] } },
       "recipient_not_on_whatsapp",
       false,
     ],
@@ -172,7 +172,7 @@ describe("Evolution error mapping", () => {
   it.each(cases)("HTTP %i -> %s", async (status, body, code, retryable) => {
     const m = mockFetch({ status, body });
     const p = new EvolutionProvider({ baseUrl: "http://evolution.test", apiKey: "k", instance: "main", fetch: m.fetch });
-    const err = await sendFailure(() => p.send({ to: "9607111111", text: "x" }));
+    const err = await sendFailure(() => p.send({ to: "12025550111", text: "x" }));
     expect(err.error).toMatchObject({ code, retryable });
     expect(describeEvolutionError(body, status).kind ?? "provider_bad_request").toBe(code);
   });

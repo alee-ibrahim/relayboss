@@ -385,7 +385,7 @@ export function AddOptOutDialog({
               aria-label={kind === "phone" ? "Phone number" : "Email address"}
               autoFocus
               type={kind === "email" ? "email" : "tel"}
-              placeholder={kind === "phone" ? "+960 7xx xxxx" : "someone@example.com"}
+              placeholder={kind === "phone" ? "+1 202 555 0101" : "someone@example.com"}
               value={typed}
               onChange={(e) => setValue(e.target.value)}
             />

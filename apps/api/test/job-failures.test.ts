@@ -32,8 +32,8 @@ describe("reportJobFailure", () => {
   });
 
   it("never reports an app's webhook failing", () => {
-    const err = new WebhookDeliveryError("vms", "vms.vms.svc", "HTTP 404", 404);
-    expect(err.message).toBe("webhook vms (vms.vms.svc): HTTP 404");
+    const err = new WebhookDeliveryError("helpdesk", "helpdesk.helpdesk.svc", "HTTP 404", 404);
+    expect(err.message).toBe("webhook helpdesk (helpdesk.helpdesk.svc): HTTP 404");
     expect(reportJobFailure(err, "notify-app", REPORT_AFTER_FAILURES)).toBe(false);
   });
 });

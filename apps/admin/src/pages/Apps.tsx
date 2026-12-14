@@ -186,7 +186,7 @@ function NewAppDialog({
       >
         <div className="flex flex-col gap-2">
           <Label htmlFor="app-id">Id *</Label>
-          <Input id="app-id" placeholder="vms" value={id} onChange={(e) => setId(e.target.value)} />
+          <Input id="app-id" placeholder="helpdesk" value={id} onChange={(e) => setId(e.target.value)} />
         </div>
         <div className="flex flex-col gap-2">
           <Label htmlFor="app-name">Name *</Label>

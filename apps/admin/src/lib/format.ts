@@ -1,5 +1,5 @@
 /**
- * A stored (normalised, digits-only, with country code) phone number, easier to read: "9607936690" → "+960 793 6690",
+ * A stored (normalised, digits-only, with country code) phone number, easier to read: "9601234567" → "+960 123 4567",
  * "12025550199" → "+1 202 555 0199". Other countries get the "+" only; anything not all digits is shown as stored.
  */
 export function fmtPhone(phone: string): string {

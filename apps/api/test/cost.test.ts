@@ -225,7 +225,7 @@ describe("cost analytics", () => {
   const NOW = new Date("2026-03-16T00:00:00Z");
 
   it("finds calendar months in a time zone and projects the month", () => {
-    expect(zonedMonthStart(2026, 3, "Indian/Maldives").toISOString()).toBe("2026-02-28T19:00:00.000Z");
+    expect(zonedMonthStart(2026, 3, "Asia/Karachi").toISOString()).toBe("2026-02-28T19:00:00.000Z");
     expect(zonedMonthStart(2026, 13, "UTC").toISOString()).toBe("2027-01-01T00:00:00.000Z");
     const w = monthWindow(NOW, "UTC");
     expect(w).toMatchObject({ month: "2026-03" });
@@ -235,7 +235,7 @@ describe("cost analytics", () => {
     expect(daysLeft(100, 12.5)).toBe(8);
     expect(daysLeft(100, null)).toBeNull();
     expect(daysLeft(188_799, 1_000)).toBe(188.8);
-    expect(lastDays(NOW, "Indian/Maldives", 3)).toEqual(["2026-03-14", "2026-03-15", "2026-03-16"]);
+    expect(lastDays(NOW, "Asia/Karachi", 3)).toEqual(["2026-03-14", "2026-03-15", "2026-03-16"]);
     expect(lastDays(NOW, "UTC", 2)).toEqual(["2026-03-15", "2026-03-16"]);
   });
 
@@ -254,7 +254,7 @@ describe("cost analytics", () => {
   });
 
   it("counts SMS credits from recorded segments per local day", () => {
-    const q = smsCreditsQuery(sqlDb, NOW, "Indian/Maldives").toSQL();
+    const q = smsCreditsQuery(sqlDb, NOW, "Asia/Karachi").toSQL();
     expect(q.sql).toMatch(/sum\([^)]*"units"\)/);
     expect(q.sql).toMatch(/"channel" = \$\d/);
     expect(q.sql).toMatch(/group by 1/);
@@ -281,10 +281,10 @@ describe("cost analytics", () => {
         { channel: "whatsapp", currency: "EUR", cost: 5, estimated: 5, units: 1, n: 1 },
       ],
       [
-        { app: "vms", channel: "sms", currency: "MVR", cost: 2, units: 10, n: 8 },
+        { app: "helpdesk", channel: "sms", currency: "MVR", cost: 2, units: 10, n: 8 },
         { app: "hr", channel: "email", currency: "USD", cost: 1, units: 4000, n: 4000 },
       ],
-      [{ channel: "sms", sender: "Majlis", currency: "MVR", cost: 2, units: 10, n: 8 }],
+      [{ channel: "sms", sender: "Example", currency: "MVR", cost: 2, units: 10, n: 8 }],
       [{ total: 100, delivered: 90, partial: 0, failed: 10, inFlight: 0 }],
       [{ currency: "MVR", mtd: 15, prev: 40 }],
       [{ key: "sms_balance", value: { provider: "msgowl", balance: 7_000, checked_at: "2026-03-15T23:00:00.000Z" }, updatedAt: NOW }],
@@ -315,9 +315,9 @@ describe("cost analytics", () => {
       totals: { cost: 17.42, messages: 100, delivered_messages: 90, cost_per_message: 0.1742, cost_per_delivered_message: 0.1936 },
       apps: [
         { app: "hr", cost: 15.42 },
-        { app: "vms", cost: 2 },
+        { app: "helpdesk", cost: 2 },
       ],
-      senders: [{ channel: "sms", sender: "Majlis", cost: 2 }],
+      senders: [{ channel: "sms", sender: "Example", cost: 2 }],
       sms_balance: {
         unit: "credits",
         balance: 7_000,
@@ -370,12 +370,12 @@ describe("cost analytics", () => {
     const { db } = fakeDb([
       [],
       [
-        { app: "vms", channel: "sms", currency: "MVR", cost: 2, units: 10, n: 8 },
-        { app: "vms", channel: "whatsapp", currency: "USD", cost: 0, units: 30, n: 30 },
+        { app: "helpdesk", channel: "sms", currency: "MVR", cost: 2, units: 10, n: 8 },
+        { app: "helpdesk", channel: "whatsapp", currency: "USD", cost: 0, units: 30, n: 30 },
         { app: "hr", channel: "email", currency: "USD", cost: 1, units: 4000, n: 4000 },
       ],
       [
-        { id: "vms", name: "Visitors, gate" },
+        { id: "helpdesk", name: "Helpdesk, tier 1" },
         { id: "hr", name: "=HR" },
       ],
     ]);
@@ -385,8 +385,8 @@ describe("cost analytics", () => {
     expect(res.headers.get("content-disposition")).toBe('attachment; filename="relayboss-cost-2026-02.csv"');
     expect((await res.text()).split("\r\n")).toEqual([
       "month,app,app_name,whatsapp_messages,whatsapp_cost_MVR,sms_segments,sms_cost_MVR,emails,email_cost_MVR,total_cost_MVR,notes",
+      '2026-02,helpdesk,"Helpdesk, tier 1",30,0.00,10,2.00,0,0.00,2.00,',
       "2026-02,hr,'=HR,0,0.00,0,0.00,4000,15.42,15.42,",
-      '2026-02,vms,"Visitors, gate",30,0.00,10,2.00,0,0.00,2.00,',
       "2026-02,TOTAL,,30,0.00,10,2.00,4000,15.42,17.42,",
       "",
     ]);

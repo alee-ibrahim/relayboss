@@ -61,7 +61,7 @@ export interface CostDetail {
 const createdAt = () => timestamp("created_at", { withTimezone: true }).notNull().defaultNow();
 const updatedAt = () => timestamp("updated_at", { withTimezone: true }).notNull().defaultNow();
 
-/** A calling application (e.g. "vms"). */
+/** A calling application (e.g. "helpdesk"). */
 export const apps = pgTable("apps", {
   id: text("id").primaryKey(),
   name: text("name").notNull(),

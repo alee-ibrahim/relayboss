@@ -12,12 +12,12 @@ const t0 = new Date("2026-12-07T09:30:00Z");
 
 const message = (over: Partial<MessageRow> = {}): MessageRow => ({
   id: msgId,
-  appId: "vms",
-  idempotencyKey: "visit-1",
+  appId: "helpdesk",
+  idempotencyKey: "ticket-1",
   requestHash: "h",
   plan: [],
-  content: { text: "Aisha is at Gate 1." },
-  toPhone: "9607771234",
+  content: { text: "Alex replied to #1042." },
+  toPhone: "12025550101",
   toEmail: null,
   toUser: null,
   requestedChannels: "auto",

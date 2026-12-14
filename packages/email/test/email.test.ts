@@ -21,9 +21,9 @@ describe("isDhivehi", () => {
 
 describe("renderEmail", () => {
   it("renders text left to right, with the text part", async () => {
-    const out = await renderEmail({ subject: "Shipped", text: "Hello Aisha,\n\nYour order has shipped." });
+    const out = await renderEmail({ subject: "Shipped", text: "Hello Alex,\n\nYour order has shipped." });
     expect(out.dir).toBe("ltr");
-    expect(out.text).toBe("Hello Aisha,\n\nYour order has shipped.");
+    expect(out.text).toBe("Hello Alex,\n\nYour order has shipped.");
     expect(out.html).toContain('dir="ltr"');
     expect(out.html).toContain("Your order has shipped.");
     expect(out.html).toContain("font-size:16px");

@@ -155,7 +155,7 @@ app's opt-out settings, e.g. for one-time codes or security alerts). `locked_cha
 
 ### invalid_phone
 
-`422` — `to.phone` cannot be read as a phone number. Use international format (`+960 7xx xxxx`) or a local number
+`422` — `to.phone` cannot be read as a phone number. Use international format (`+1 202 555 0101`) or a local number
 of `LOCAL_NUMBER_LENGTH` digits.
 
 ### no_recipient

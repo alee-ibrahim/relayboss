@@ -193,7 +193,7 @@ export const AnalyticsQuery = z.object({
     .string()
     .max(64)
     .optional()
-    .openapi({ description: "IANA time zone for the time buckets, e.g. Indian/Maldives. Default UTC" }),
+    .openapi({ description: "IANA time zone for the time buckets, e.g. Asia/Karachi. Default UTC" }),
 });
 export type AnalyticsInput = z.output<typeof AnalyticsQuery>;
 

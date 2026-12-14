@@ -35,8 +35,8 @@ function fakeDb(selects: unknown[][] = [], writes: unknown[][] = []) {
 }
 
 const appRow = {
-  id: "vms",
-  name: "VMS",
+  id: "helpdesk",
+  name: "Helpdesk",
   statusWebhookUrl: null,
   webhookSecret: "x",
   rateLimitPerMinute: 100,
@@ -51,8 +51,8 @@ const optOutId = "2b7e0c1a-4d5f-4e6a-8b9c-0d1e2f3a4b5c";
 const row = (over: Record<string, unknown> = {}) => ({
   id: optOutId,
   kind: "phone",
-  value: "9607771234",
-  appId: "vms",
+  value: "12025550101",
+  appId: "helpdesk",
   channel: "whatsapp",
   reason: null,
   source: "app",
@@ -63,7 +63,7 @@ const row = (over: Record<string, unknown> = {}) => ({
 const v1 = (db: Db, method: string, path: string, body?: unknown) =>
   createApp(testDeps({ db })).request(path, {
     method,
-    headers: { authorization: "Bearer rb_vms_x", ...(body ? { "content-type": "application/json" } : {}) },
+    headers: { authorization: "Bearer rb_helpdesk_x", ...(body ? { "content-type": "application/json" } : {}) },
     ...(body ? { body: JSON.stringify(body) } : {}),
   });
 
@@ -104,29 +104,29 @@ describe("/v1/opt-outs", () => {
   it("needs the opt-outs scopes", async () => {
     const { db } = fakeDb([[auth(["messages:send"])], [auth(["messages:send"])]]);
     expect((await v1(db, "GET", "/v1/opt-outs")).status).toBe(403);
-    const res = await v1(db, "POST", "/v1/opt-outs", { kind: "phone", value: "7771234" });
+    const res = await v1(db, "POST", "/v1/opt-outs", { kind: "phone", value: "2025550101" });
     expect(res.status).toBe(403);
     expect(await res.json()).toMatchObject({ code: "insufficient_scope", required_scope: "opt-outs:write" });
   });
 
   it("adds an opt-out scoped to the key's app", async () => {
     const { db, inserts } = fakeDb([[auth(["opt-outs:write"])], [appRow]], [[row()]]);
-    const res = await v1(db, "POST", "/v1/opt-outs", { kind: "phone", value: "777 1234", channel: "whatsapp", reason: "asked" });
+    const res = await v1(db, "POST", "/v1/opt-outs", { kind: "phone", value: "202 555 0101", channel: "whatsapp", reason: "asked" });
     expect(res.status).toBe(201);
-    expect(inserts[0]).toMatchObject({ kind: "phone", value: "9607771234", appId: "vms", channel: "whatsapp", source: "app", reason: "asked" });
-    expect(await res.json()).toMatchObject({ id: optOutId, app: "vms", channel: "whatsapp", source: "app" });
+    expect(inserts[0]).toMatchObject({ kind: "phone", value: "12025550101", appId: "helpdesk", channel: "whatsapp", source: "app", reason: "asked" });
+    expect(await res.json()).toMatchObject({ id: optOutId, app: "helpdesk", channel: "whatsapp", source: "app" });
   });
 
   it("returns the existing opt-out on a repeat", async () => {
     const { db } = fakeDb([[auth(["opt-outs:write"])], [appRow], [row()]], [[]]);
-    const res = await v1(db, "POST", "/v1/opt-outs", { kind: "phone", value: "7771234", channel: "whatsapp" });
+    const res = await v1(db, "POST", "/v1/opt-outs", { kind: "phone", value: "2025550101", channel: "whatsapp" });
     expect(res.status).toBe(200);
   });
 
   it("refuses a channel the admin locked for the app", async () => {
     const locked = { ...appRow, optOutLockedChannels: ["sms"] };
     const { db, inserts } = fakeDb([[auth(["opt-outs:write"])], [locked]]);
-    const res = await v1(db, "POST", "/v1/opt-outs", { kind: "phone", value: "7771234", channel: "sms" });
+    const res = await v1(db, "POST", "/v1/opt-outs", { kind: "phone", value: "2025550101", channel: "sms" });
     expect(res.status).toBe(409);
     expect(await res.json()).toMatchObject({ code: "opt_out_locked", locked_channels: ["sms"] });
     expect(inserts).toHaveLength(0);
@@ -135,12 +135,12 @@ describe("/v1/opt-outs", () => {
   it("allows 'every channel' when only some are locked", async () => {
     const locked = { ...appRow, optOutLockedChannels: ["sms"] };
     const { db } = fakeDb([[auth(["opt-outs:write"])], [locked]], [[row({ channel: null })]]);
-    expect((await v1(db, "POST", "/v1/opt-outs", { kind: "phone", value: "7771234" })).status).toBe(201);
+    expect((await v1(db, "POST", "/v1/opt-outs", { kind: "phone", value: "2025550101" })).status).toBe(201);
   });
 
   it("refuses a phone opt-out for email", async () => {
     const { db } = fakeDb([[auth(["opt-outs:write"])]]);
-    const res = await v1(db, "POST", "/v1/opt-outs", { kind: "phone", value: "7771234", channel: "email" });
+    const res = await v1(db, "POST", "/v1/opt-outs", { kind: "phone", value: "2025550101", channel: "email" });
     expect(res.status).toBe(422);
   });
 
@@ -152,15 +152,15 @@ describe("/v1/opt-outs", () => {
 
   it("lists with snake_case fields", async () => {
     const { db } = fakeDb([[auth(["opt-outs:read"])], [row()]]);
-    const res = await v1(db, "GET", "/v1/opt-outs?value=7771234");
+    const res = await v1(db, "GET", "/v1/opt-outs?value=2025550101");
     expect(res.status).toBe(200);
     expect(await res.json()).toEqual({
       items: [
         {
           id: optOutId,
           kind: "phone",
-          value: "9607771234",
-          app: "vms",
+          value: "12025550101",
+          app: "helpdesk",
           channel: "whatsapp",
           reason: null,
           source: "app",

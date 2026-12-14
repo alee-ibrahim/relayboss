@@ -48,7 +48,7 @@ function fakeDb(selects: unknown[][] = []) {
 const sqlDb = drizzle.mock({ schema }) as unknown as Db;
 
 const NOW = new Date("2026-03-10T12:00:00Z");
-const range = resolveRange({ from: "2026-03-01T00:00:00Z", to: "2026-03-04T00:00:00Z", app: "vms" }, NOW);
+const range = resolveRange({ from: "2026-03-01T00:00:00Z", to: "2026-03-04T00:00:00Z", app: "helpdesk" }, NOW);
 
 describe("analytics ranges and buckets", () => {
   it("defaults to the last 30 days in UTC with daily buckets", () => {
@@ -69,7 +69,7 @@ describe("analytics ranges and buckets", () => {
   it("lists every bucket, in the requested time zone", () => {
     expect(bucketKeys(range)).toEqual(["2026-03-01", "2026-03-02", "2026-03-03"]);
     // UTC+5: the first UTC day starts at 05:00 local, the last ends at 04:59 local on the 4th.
-    expect(bucketKeys({ ...range, tz: "Indian/Maldives" })).toEqual(["2026-03-01", "2026-03-02", "2026-03-03", "2026-03-04"]);
+    expect(bucketKeys({ ...range, tz: "Asia/Karachi" })).toEqual(["2026-03-01", "2026-03-02", "2026-03-03", "2026-03-04"]);
     const hours = bucketKeys({ from: new Date("2026-03-01T22:00:00Z"), to: new Date("2026-03-02T01:00:00Z"), tz: "UTC", bucket: "hour" });
     expect(hours).toEqual(["2026-03-01 22:00", "2026-03-01 23:00", "2026-03-02 00:00"]);
   });
@@ -82,12 +82,12 @@ describe("analytics ranges and buckets", () => {
 
 describe("analytics SQL", () => {
   it("buckets deliveries by local time and channel within the range", () => {
-    const q = volumeQuery(sqlDb, { ...range, tz: "Indian/Maldives" }).toSQL();
+    const q = volumeQuery(sqlDb, { ...range, tz: "Asia/Karachi" }).toSQL();
     expect(q.sql).toContain("to_char(timezone($1::text, \"messages\".\"created_at\"), 'YYYY-MM-DD')");
     expect(q.sql).toContain("inner join \"messages\"");
     expect(q.sql).toContain("group by 1, 2");
     expect(q.sql).toContain("not in ('skipped', 'cancelled')");
-    expect(q.params).toEqual(expect.arrayContaining(["Indian/Maldives", "vms"]));
+    expect(q.params).toEqual(expect.arrayContaining(["Asia/Karachi", "helpdesk"]));
   });
 
   it("computes rates, fallback and time to deliver per channel in one pass", () => {
@@ -107,7 +107,7 @@ describe("analytics SQL", () => {
       { channel: "email", total: 4, delivered: 1, read: 0, accepted: 2, settled: 4, failed: 1, inFlight: 2, skipped: 0, fallback: 0, median: 4, p90: 4 },
     ];
     const { db } = fakeDb([rows]);
-    const stats = await getChannelStats({ db }, { from: "2026-03-01T00:00:00Z", to: "2026-03-02T00:00:00Z", tz: "Indian/Maldives" }, NOW);
+    const stats = await getChannelStats({ db }, { from: "2026-03-01T00:00:00Z", to: "2026-03-02T00:00:00Z", tz: "Asia/Karachi" }, NOW);
     const wa = stats.channels.find((c) => c.channel === "whatsapp")!;
     const email = stats.channels.find((c) => c.channel === "email")!;
     const sms = stats.channels.find((c) => c.channel === "sms")!;
@@ -129,18 +129,18 @@ describe("message log query", () => {
 
   it("pages with a (created_at, id) cursor and filters deliveries with EXISTS", () => {
     const cursor = encodeCursor("2026-03-01T10:00:00.123456Z", "6f1c2b9e-0000-4000-8000-000000000000");
-    const q = messageListQuery(sqlDb, deps, { limit: 50, cursor, channel: "sms", delivery_status: "failed", app: "vms" }).toSQL();
+    const q = messageListQuery(sqlDb, deps, { limit: 50, cursor, channel: "sms", delivery_status: "failed", app: "helpdesk" }).toSQL();
     expect(q.sql).toContain('("messages"."created_at", "messages"."id") < (');
     expect(q.sql).toContain("exists (select 1 from \"deliveries\"");
     expect(q.sql).toContain("order by \"messages\".\"created_at\" desc, \"messages\".\"id\" desc");
-    expect(q.params).toEqual(expect.arrayContaining(["2026-03-01T10:00:00.123456Z", "sms", "failed", "vms"]));
+    expect(q.params).toEqual(expect.arrayContaining(["2026-03-01T10:00:00.123456Z", "sms", "failed", "helpdesk"]));
   });
 
   it("searches by exact id, email, phone or idempotency key", () => {
     const byId = messageListQuery(sqlDb, deps, { limit: 10, q: "6F1C2B9E-0000-4000-8000-000000000000" }).toSQL();
     expect(byId.params).toContain("6f1c2b9e-0000-4000-8000-000000000000");
     expect(messageListQuery(sqlDb, deps, { limit: 10, q: "Someone@Example.com" }).toSQL().params).toContain("someone@example.com");
-    expect(messageListQuery(sqlDb, deps, { limit: 10, q: "7771234" }).toSQL().params).toContain("9607771234");
+    expect(messageListQuery(sqlDb, deps, { limit: 10, q: "2025550101" }).toSQL().params).toContain("12025550101");
     expect(messageListQuery(sqlDb, deps, { limit: 10, q: "order-42" }).toSQL().params).toContain("order-42");
   });
 
@@ -164,10 +164,10 @@ const t0 = new Date("2026-03-01T10:00:00Z");
 
 const messageRow = {
   id: msgId,
-  appId: "vms",
+  appId: "helpdesk",
   idempotencyKey: "order-42",
-  content: { subject: "Visitor", text: "Aisha is at Gate 1." },
-  toPhone: "9607771234",
+  content: { subject: "Ticket", text: "Alex replied to #1042." },
+  toPhone: "12025550101",
   toEmail: null,
   toUser: null,
   requestedChannels: "auto",
@@ -233,9 +233,9 @@ describe("admin read endpoints", () => {
   });
 
   it("returns the message as sent, its timeline and request metadata", async () => {
-    const content = sentContent(testDeps().config, { to: "9607771234", from: "Example", text: "ޒިޔާރަތްކުރާ މީހާ އައިސްފި" });
+    const content = sentContent(testDeps().config, { to: "12025550101", from: "Example", text: "ޕާސަލް ފޮނުވިއްޖެ" });
     const { db } = fakeDb([
-      [{ m: messageRow, key: { id: "k1", name: "vms prod", prefix: "rb_vms_ab" }, token: null }],
+      [{ m: messageRow, key: { id: "k1", name: "helpdesk prod", prefix: "rb_helpdesk_ab" }, token: null }],
       [
         delivery({ id: waId, channel: "whatsapp", status: "sent", supersededBy: smsId }),
         delivery({ id: smsId, channel: "sms", status: "delivered", content, deliveredAt: new Date("2026-03-01T10:11:00Z") }),
@@ -248,7 +248,7 @@ describe("admin read endpoints", () => {
     const res = await createApp(testDeps({ db })).request(`/admin/api/messages/${msgId}`);
     expect(res.status).toBe(200);
     const m = (await res.json()) as Record<string, unknown> & { deliveries: Array<Record<string, unknown>>; events: unknown[] };
-    expect(m).toMatchObject({ idempotency_key: "order-42", api_key: { name: "vms prod" }, content: { text: "Aisha is at Gate 1." }, redacted: false });
+    expect(m).toMatchObject({ idempotency_key: "order-42", api_key: { name: "helpdesk prod" }, content: { text: "Alex replied to #1042." }, redacted: false });
     expect(m.deliveries[0]).toMatchObject({ display_status: "fallback", superseded_by: smsId });
     expect(m.deliveries[1]).toMatchObject({ fallback_for: waId, delivered_at: "2026-03-01T10:11:00.000Z", content: { text: content.text } });
     expect(m.events).toEqual([expect.objectContaining({ channel: "whatsapp" }), expect.objectContaining({ channel: "sms" })]);
@@ -308,13 +308,13 @@ describe("admin read endpoints", () => {
   it("returns totals, top apps and failures", async () => {
     const { db } = fakeDb([
       [{ total: 9, delivered: 6, sent: 0, partial: 1, failed: 1, inFlight: 1 }],
-      [{ app: "vms", total: 9, delivered: 6, partial: 1, failed: 1 }],
+      [{ app: "helpdesk", total: 9, delivered: 6, partial: 1, failed: 1 }],
       [{ channel: "whatsapp", reason: "not_on_whatsapp", n: 2 }],
     ]);
-    const res = await createApp(testDeps({ db })).request("/admin/api/analytics/breakdown?app=vms");
+    const res = await createApp(testDeps({ db })).request("/admin/api/analytics/breakdown?app=helpdesk");
     expect(await res.json()).toMatchObject({
       totals: { total: 9, in_flight: 1 },
-      apps: [{ app: "vms", delivered: 6 }],
+      apps: [{ app: "helpdesk", delivered: 6 }],
       failures: [{ channel: "whatsapp", reason: "not_on_whatsapp", count: 2 }],
     });
   });

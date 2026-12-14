@@ -1,9 +1,9 @@
 /**
  * Normalise a phone number to E.164 digits without the plus sign
- * (the form WhatsApp and most SMS gateways expect), e.g. "9607xxxxxx".
+ * (the form WhatsApp and most SMS gateways expect), e.g. "12025550101".
  *
  * Numbers without a country code get `defaultCountryCode` when their length
- * matches `localLength` (7 for the Maldives). Returns null when the input
+ * matches `localLength` (e.g. 7). Returns null when the input
  * cannot be a phone number.
  */
 export function normalizePhone(
@@ -27,7 +27,7 @@ export function normalizeEmail(input: string): string {
   return input.trim().toLowerCase();
 }
 
-/** Mask a recipient for logs: 9607123456 -> 960712****. */
+/** Mask a recipient for logs: 12025550123 -> 1202555****. */
 export function maskRecipient(value: string): string {
   const at = value.indexOf("@");
   if (at > 0) return `${value.slice(0, Math.min(2, at))}***${value.slice(at)}`;
