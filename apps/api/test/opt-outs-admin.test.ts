@@ -33,7 +33,7 @@ function scriptDb(results: unknown[][]) {
 const optOut = (over: Record<string, unknown> = {}) => ({
   id: "o1",
   kind: "phone",
-  value: "9601234567",
+  value: "12025550103",
   appId: "helpdesk",
   channel: null,
   reason: null,
@@ -55,16 +55,16 @@ describe("admin opt-outs query", () => {
   });
 
   it("searches the number, the contact's name and the number's digits", () => {
-    const q = adminOptOutsQuery({ db: sqlDb }, { q: "+960 793" }).toSQL();
+    const q = adminOptOutsQuery({ db: sqlDb }, { q: "+1 202" }).toSQL();
     const s = q.sql.replace(/\s+/g, " ");
     expect(s).toContain(`"opt_outs"."value" ilike`);
     expect(s).toContain(`"contacts"."name" ilike`);
     expect(s).toContain(`"opt_outs"."value" like`);
-    expect(q.params).toEqual(expect.arrayContaining(["%+960 793%", "%960793%"]));
+    expect(q.params).toEqual(expect.arrayContaining(["%+1 202%", "%1202%"]));
   });
 
   it("does not add the digits match for a plain name", () => {
-    const q = adminOptOutsQuery({ db: sqlDb }, { q: "aisha" }).toSQL();
+    const q = adminOptOutsQuery({ db: sqlDb }, { q: "alex" }).toSQL();
     expect(q.sql).toContain(`"contacts"."name" ilike`);
     expect(q.sql).not.toMatch(/"value" like/);
   });
@@ -80,16 +80,16 @@ describe("admin opt-out view", () => {
     expect(
       adminOptOutView({
         o: optOut(),
-        appName: "Visitor Management",
+        appName: "Helpdesk",
         contactId: "c1",
         contactName: "Alex Morgan",
         contactOrganisation: "Example Ltd",
       } as never),
     ).toMatchObject({
       id: "o1",
-      value: "9601234567",
+      value: "12025550103",
       app: "helpdesk",
-      app_name: "Visitor Management",
+      app_name: "Helpdesk",
       contact: { id: "c1", name: "Alex Morgan", organisation: "Example Ltd" },
       created_at: t0.toISOString(),
     });
@@ -107,10 +107,10 @@ describe("GET /admin/api/opt-outs", () => {
     const s = scriptDb([
       [
         { o: optOut(), appName: "Helpdesk", contactId: "c1", contactName: "Alex Morgan", contactOrganisation: null },
-        { o: optOut({ id: "o2", value: "9607771234" }), appName: "Helpdesk", contactId: null, contactName: null, contactOrganisation: null },
+        { o: optOut({ id: "o2", value: "12025550101" }), appName: "Helpdesk", contactId: null, contactName: null, contactOrganisation: null },
       ],
     ]);
-    const res = await createApp(testDeps({ db: s.db })).request("/admin/api/opt-outs?q=aisha");
+    const res = await createApp(testDeps({ db: s.db })).request("/admin/api/opt-outs?q=alex");
     expect(res.status).toBe(200);
     expect(await res.json()).toMatchObject({
       items: [

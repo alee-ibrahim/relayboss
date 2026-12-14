@@ -48,20 +48,20 @@ describe("smsInfo", () => {
 });
 
 describe("normalizePhone", () => {
-  const mv = { defaultCountryCode: "960", localLength: 7 };
+  const us = { defaultCountryCode: "1", localLength: 10 };
   it("adds the default country code to local numbers", () => {
-    expect(normalizePhone("7xx xxxx".replace(/x/g, "1"), mv)).toBe("9607111111");
+    expect(normalizePhone("202 555 0111", us)).toBe("12025550111");
   });
   it("keeps international numbers", () => {
-    expect(normalizePhone("+960 711-1111", mv)).toBe("9607111111");
-    expect(normalizePhone("00447700900123", mv)).toBe("447700900123");
+    expect(normalizePhone("+1 202-555-0111", us)).toBe("12025550111");
+    expect(normalizePhone("00447700900123", us)).toBe("447700900123");
   });
   it("rejects junk", () => {
-    expect(normalizePhone("call me", mv)).toBeNull();
-    expect(normalizePhone("123", mv)).toBeNull();
+    expect(normalizePhone("call me", us)).toBeNull();
+    expect(normalizePhone("123", us)).toBeNull();
   });
   it("masks recipients", () => {
-    expect(maskRecipient("9607111111")).toBe("960711****");
+    expect(maskRecipient("12025550111")).toBe("1202555****");
     expect(maskRecipient("someone@example.com")).toBe("so***@example.com");
   });
 });
@@ -83,7 +83,7 @@ describe("planDeliveries", () => {
   const all = new Set<Channel>(["whatsapp", "sms", "email"]);
   const base: PlanInput = {
     requested: "auto",
-    phone: "9607111111",
+    phone: "12025550111",
     email: "someone@example.com",
     withContent: all,
     optedOut: NOT_OPTED_OUT,

@@ -158,7 +158,7 @@ const SendMessageBody = z
   .object({
     to: z
       .object({
-        phone: z.string().min(3).max(32).optional().openapi({ example: "+960 7xx xxxx" }),
+        phone: z.string().min(3).max(32).optional().openapi({ example: "+1 202 555 0101" }),
         email: z.email().optional().openapi({ example: "someone@example.com" }),
         user: z
           .string()
@@ -272,7 +272,7 @@ const EXAMPLE_MESSAGE = {
   app: "helpdesk",
   subject: "Ticket #1042 updated",
   status: "queued",
-  to: { phone: "9607771234", email: "host@example.com", user: null },
+  to: { phone: "12025550101", email: "agent@example.com", user: null },
   plan: [
     {
       channel: "whatsapp",
@@ -425,7 +425,7 @@ const AttachmentSchema = z
   .openapi("Attachment", {
     example: {
       id: "3c2b1a09-8f7e-4d6c-9b5a-4f3e2d1c0b9a",
-      filename: "pass.pdf",
+      filename: "report.pdf",
       content_type: "application/pdf",
       size: 48213,
       sha256: "9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08",
@@ -489,7 +489,7 @@ const sendRoute = createRoute({
             text: {
               summary: "Text everywhere (email in the clean layout, no header or footer)",
               value: {
-                to: { phone: "+960 7771234", email: "host@example.com" },
+                to: { phone: "+1 202 555 0101", email: "agent@example.com" },
                 content: { subject: "Ticket #1042 updated", text: "Alex replied to ticket #1042." },
               },
             },
@@ -520,12 +520,12 @@ const sendRoute = createRoute({
             },
             dhivehi: {
               summary: "Dhivehi (email right to left, larger Thaana font)",
-              value: { to: { phone: "+960 7771234" }, content: { text: "ފޮނުވިއްޖެ" } },
+              value: { to: { phone: "+1 202 555 0101" }, content: { text: "ފޮނުވިއްޖެ" } },
             },
             html: {
               summary: "Per-channel text and the app's own HTML",
               value: {
-                to: { phone: "+960 7771234", email: "someone@example.com" },
+                to: { phone: "+1 202 555 0101", email: "someone@example.com" },
                 content: {
                   subject: "Your order has shipped",
                   text: "Your order 4711 has shipped. Track it at https://shop.example.com/t/4711",
@@ -537,7 +537,7 @@ const sendRoute = createRoute({
             meta_template: {
               summary: "WhatsApp through Meta with the app's own approved template (SMS gets the text)",
               value: {
-                to: { phone: "+960 7771234" },
+                to: { phone: "+1 202 555 0101" },
                 content: { text: "Alex replied to ticket #1042." },
                 whatsapp: {
                   meta: {
@@ -726,7 +726,7 @@ const OptOutSchema = z
     example: {
       id: "2b7e0c1a-4d5f-4e6a-8b9c-0d1e2f3a4b5c",
       kind: "phone",
-      value: "9607xxxxxx",
+      value: "12025550101",
       app: "helpdesk",
       channel: "whatsapp",
       reason: "Asked to stop WhatsApp messages",
@@ -738,7 +738,7 @@ const OptOutSchema = z
 const OptOutBody = z
   .object({
     kind: z.enum(["phone", "email"]),
-    value: z.string().min(3).max(320).openapi({ example: "+960 7xx xxxx" }),
+    value: z.string().min(3).max(320).openapi({ example: "+1 202 555 0101" }),
     channel: z
       .enum(ADDRESS_CHANNELS)
       .optional()

@@ -32,7 +32,7 @@ export const API_ERRORS = {
   invalid_request: { status: 400, title: "Invalid request", hint: "Check the request against the API reference at /docs." },
   invalid_cursor: { status: 400, title: "Invalid cursor", hint: "Pass next_cursor from the previous page unchanged, or drop it." },
   invalid_range: { status: 400, title: "Invalid time range", hint: "Give from/to as ISO 8601 timestamps with from before to." },
-  invalid_tz: { status: 400, title: "Unknown time zone", hint: "Use an IANA time zone name such as Indian/Maldives." },
+  invalid_tz: { status: 400, title: "Unknown time zone", hint: "Use an IANA time zone name such as Asia/Karachi." },
   empty_file: { status: 400, title: "Empty file", hint: "Upload a file with content." },
 
   unauthorized: {
@@ -95,7 +95,7 @@ export const API_ERRORS = {
   invalid_phone: {
     status: 422,
     title: "Invalid phone number",
-    hint: "Give the number in international format (+960 7xx xxxx) or as a local number of the configured length.",
+    hint: "Give the number in international format (+1 202 555 0101) or as a local number of the configured length.",
   },
   no_recipient: { status: 422, title: "No recipient", hint: "Give to.phone, to.email or to.user." },
   unknown_user: {

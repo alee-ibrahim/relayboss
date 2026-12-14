@@ -71,10 +71,10 @@ describe("attachment URL fetching", () => {
   it("downloads within the size cap", async () => {
     const ok = async () =>
       new Response(new Uint8Array([1, 2, 3]), {
-        headers: { "content-type": "application/pdf; charset=binary", "content-disposition": 'attachment; filename="pass.pdf"' },
+        headers: { "content-type": "application/pdf; charset=binary", "content-disposition": 'attachment; filename="report.pdf"' },
       });
     const res = await fetchAttachment("https://files.example.com/x", { allowedHosts: ["files.example.com"], maxBytes: 10, fetch: ok });
-    expect(res).toMatchObject({ contentType: "application/pdf", filename: "pass.pdf" });
+    expect(res).toMatchObject({ contentType: "application/pdf", filename: "report.pdf" });
     expect(res.data).toEqual(new Uint8Array([1, 2, 3]));
     await expect(
       fetchAttachment("https://files.example.com/x", { allowedHosts: ["files.example.com"], maxBytes: 2, fetch: ok }),

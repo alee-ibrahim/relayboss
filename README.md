@@ -187,7 +187,7 @@ An opt-out stops messages to a phone number or email address. Each one has a sco
 ```bash
 curl -X POST https://relayboss.example.com/v1/opt-outs \
   -H "Authorization: Bearer $RELAYBOSS_KEY" -H "Content-Type: application/json" \
-  -d '{"kind": "phone", "value": "+960 7xx xxxx", "channel": "whatsapp", "reason": "Turned off WhatsApp alerts"}'
+  -d '{"kind": "phone", "value": "+1 202 555 0101", "channel": "whatsapp", "reason": "Turned off WhatsApp alerts"}'
 ```
 
 ### Contacts
@@ -340,7 +340,7 @@ curl -X POST http://localhost:8080/v1/messages \
   -H "Idempotency-Key: ticket-1042-reply" \
   -H "Content-Type: application/json" \
   -d '{
-    "to": { "phone": "+960 7xx xxxx", "email": "host@example.com" },
+    "to": { "phone": "+1 202 555 0101", "email": "agent@example.com" },
     "content": {
       "subject": "Ticket #1042 updated",
       "text": "Alex replied to ticket #1042.",
@@ -362,7 +362,7 @@ message with `Idempotent-Replayed: true`; the same key with a different body is 
   "app": "helpdesk",
   "subject": "Ticket #1042 updated",
   "status": "queued",
-  "to": { "phone": "9607771234", "email": "host@example.com", "user": null },
+  "to": { "phone": "12025550101", "email": "agent@example.com", "user": null },
   "plan": [
     { "channel": "whatsapp", "decision": "send", "reason_code": "on_whatsapp",
       "reason": "The number is on WhatsApp (checked 2026-12-05).", "sender": "main" },
@@ -396,7 +396,7 @@ still use `content`, and Evolution ignores it.
 
 ```json
 {
-  "to": { "phone": "+960 7xx xxxx" },
+  "to": { "phone": "+1 202 555 0101" },
   "content": { "text": "Alex replied to ticket #1042." },
   "whatsapp": {
     "meta": {
@@ -513,7 +513,7 @@ import { RelayBoss, RelayBossError } from "@relayboss/client";
 const rb = new RelayBoss({ baseUrl: "https://relay.example.com", apiKey: process.env.RELAYBOSS_KEY! });
 try {
   const { message, replayed } = await rb.sendMessage(
-    { to: { phone: "+960 7xx xxxx" }, content: { text: "Alex replied to ticket #1042." } },
+    { to: { phone: "+1 202 555 0101" }, content: { text: "Alex replied to ticket #1042." } },
     { idempotencyKey: "ticket-1042-reply" },
   );
   console.log(message.status, message.plan.map((p) => `${p.channel}: ${p.decision} (${p.reason})`));
@@ -525,11 +525,11 @@ try {
 **Attachments** — upload a file (or let RelayBoss fetch a URL), then pass its id in `attachments`:
 
 ```sh
-curl -X POST http://localhost:8080/v1/attachments -H "Authorization: Bearer rb_helpdesk_..." -F file=@pass.pdf
+curl -X POST http://localhost:8080/v1/attachments -H "Authorization: Bearer rb_helpdesk_..." -F file=@report.pdf
 
 # fetch by URL (the host must be in ATTACHMENT_URL_ALLOWED_HOSTS):
 curl -X POST http://localhost:8080/v1/attachments -H "Authorization: Bearer rb_helpdesk_..." \
-  -H "Content-Type: application/json" -d '{"url": "https://files.example.com/pass.pdf"}'
+  -H "Content-Type: application/json" -d '{"url": "https://files.example.com/report.pdf"}'
 ```
 
 <details>

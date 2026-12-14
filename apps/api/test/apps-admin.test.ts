@@ -76,18 +76,18 @@ const json = (method: string, body?: unknown) => ({
 describe("admin: edit apps", () => {
   it("updates app settings, returns the app without its secret and audits the changes", async () => {
     const before = appRow();
-    const after = appRow({ name: "Visitors", statusWebhookUrl: null, rateLimitPerMinute: 60, disabled: true });
+    const after = appRow({ name: "Support desk", statusWebhookUrl: null, rateLimitPerMinute: 60, disabled: true });
     const { db, inserts, updates } = fakeDb([[before]], [[after]]);
     const app = createApp(testDeps({ db }));
     const res = await app.request(
       "/admin/api/apps/helpdesk",
-      json("PATCH", { name: "Visitors", statusWebhookUrl: null, rateLimitPerMinute: 60, disabled: true }),
+      json("PATCH", { name: "Support desk", statusWebhookUrl: null, rateLimitPerMinute: 60, disabled: true }),
     );
     expect(res.status).toBe(200);
     const body = (await res.json()) as Record<string, unknown>;
-    expect(body).toMatchObject({ id: "helpdesk", name: "Visitors", statusWebhookUrl: null, rateLimitPerMinute: 60, disabled: true });
+    expect(body).toMatchObject({ id: "helpdesk", name: "Support desk", statusWebhookUrl: null, rateLimitPerMinute: 60, disabled: true });
     expect(body).not.toHaveProperty("webhookSecret");
-    expect(updates).toEqual([{ name: "Visitors", statusWebhookUrl: null, rateLimitPerMinute: 60, disabled: true }]);
+    expect(updates).toEqual([{ name: "Support desk", statusWebhookUrl: null, rateLimitPerMinute: 60, disabled: true }]);
     expect(inserts).toEqual([
       expect.objectContaining({
         action: "PATCH /admin/api/apps/helpdesk",
@@ -95,7 +95,7 @@ describe("admin: edit apps", () => {
         detail: {
           app: "helpdesk",
           changes: {
-            name: { from: "Helpdesk", to: "Visitors" },
+            name: { from: "Helpdesk", to: "Support desk" },
             statusWebhookUrl: { from: "https://helpdesk.example.com/hooks", to: null },
             rateLimitPerMinute: { from: 120, to: 60 },
             disabled: { from: false, to: true },

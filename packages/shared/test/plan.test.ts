@@ -4,7 +4,7 @@ import { explainPlan, NOT_OPTED_OUT, overallStatus, planDeliveries, publicStatus
 const all = new Set<Channel>(["whatsapp", "sms", "email"]);
 const base: PlanInput = {
   requested: "auto",
-  phone: "9607111111",
+  phone: "12025550111",
   email: "someone@example.com",
   withContent: all,
   optedOut: NOT_OPTED_OUT,

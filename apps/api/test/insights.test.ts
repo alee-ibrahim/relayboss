@@ -69,7 +69,7 @@ describe("analytics ranges and buckets", () => {
   it("lists every bucket, in the requested time zone", () => {
     expect(bucketKeys(range)).toEqual(["2026-03-01", "2026-03-02", "2026-03-03"]);
     // UTC+5: the first UTC day starts at 05:00 local, the last ends at 04:59 local on the 4th.
-    expect(bucketKeys({ ...range, tz: "Indian/Maldives" })).toEqual(["2026-03-01", "2026-03-02", "2026-03-03", "2026-03-04"]);
+    expect(bucketKeys({ ...range, tz: "Asia/Karachi" })).toEqual(["2026-03-01", "2026-03-02", "2026-03-03", "2026-03-04"]);
     const hours = bucketKeys({ from: new Date("2026-03-01T22:00:00Z"), to: new Date("2026-03-02T01:00:00Z"), tz: "UTC", bucket: "hour" });
     expect(hours).toEqual(["2026-03-01 22:00", "2026-03-01 23:00", "2026-03-02 00:00"]);
   });
@@ -82,12 +82,12 @@ describe("analytics ranges and buckets", () => {
 
 describe("analytics SQL", () => {
   it("buckets deliveries by local time and channel within the range", () => {
-    const q = volumeQuery(sqlDb, { ...range, tz: "Indian/Maldives" }).toSQL();
+    const q = volumeQuery(sqlDb, { ...range, tz: "Asia/Karachi" }).toSQL();
     expect(q.sql).toContain("to_char(timezone($1::text, \"messages\".\"created_at\"), 'YYYY-MM-DD')");
     expect(q.sql).toContain("inner join \"messages\"");
     expect(q.sql).toContain("group by 1, 2");
     expect(q.sql).toContain("not in ('skipped', 'cancelled')");
-    expect(q.params).toEqual(expect.arrayContaining(["Indian/Maldives", "helpdesk"]));
+    expect(q.params).toEqual(expect.arrayContaining(["Asia/Karachi", "helpdesk"]));
   });
 
   it("computes rates, fallback and time to deliver per channel in one pass", () => {
@@ -107,7 +107,7 @@ describe("analytics SQL", () => {
       { channel: "email", total: 4, delivered: 1, read: 0, accepted: 2, settled: 4, failed: 1, inFlight: 2, skipped: 0, fallback: 0, median: 4, p90: 4 },
     ];
     const { db } = fakeDb([rows]);
-    const stats = await getChannelStats({ db }, { from: "2026-03-01T00:00:00Z", to: "2026-03-02T00:00:00Z", tz: "Indian/Maldives" }, NOW);
+    const stats = await getChannelStats({ db }, { from: "2026-03-01T00:00:00Z", to: "2026-03-02T00:00:00Z", tz: "Asia/Karachi" }, NOW);
     const wa = stats.channels.find((c) => c.channel === "whatsapp")!;
     const email = stats.channels.find((c) => c.channel === "email")!;
     const sms = stats.channels.find((c) => c.channel === "sms")!;
@@ -140,7 +140,7 @@ describe("message log query", () => {
     const byId = messageListQuery(sqlDb, deps, { limit: 10, q: "6F1C2B9E-0000-4000-8000-000000000000" }).toSQL();
     expect(byId.params).toContain("6f1c2b9e-0000-4000-8000-000000000000");
     expect(messageListQuery(sqlDb, deps, { limit: 10, q: "Someone@Example.com" }).toSQL().params).toContain("someone@example.com");
-    expect(messageListQuery(sqlDb, deps, { limit: 10, q: "7771234" }).toSQL().params).toContain("9607771234");
+    expect(messageListQuery(sqlDb, deps, { limit: 10, q: "2025550101" }).toSQL().params).toContain("12025550101");
     expect(messageListQuery(sqlDb, deps, { limit: 10, q: "order-42" }).toSQL().params).toContain("order-42");
   });
 
@@ -166,8 +166,8 @@ const messageRow = {
   id: msgId,
   appId: "helpdesk",
   idempotencyKey: "order-42",
-  content: { subject: "Visitor", text: "Alex replied to #1042." },
-  toPhone: "9607771234",
+  content: { subject: "Ticket", text: "Alex replied to #1042." },
+  toPhone: "12025550101",
   toEmail: null,
   toUser: null,
   requestedChannels: "auto",
@@ -233,7 +233,7 @@ describe("admin read endpoints", () => {
   });
 
   it("returns the message as sent, its timeline and request metadata", async () => {
-    const content = sentContent(testDeps().config, { to: "9607771234", from: "Example", text: "ޒިޔާރަތްކުރާ މީހާ އައިސްފި" });
+    const content = sentContent(testDeps().config, { to: "12025550101", from: "Example", text: "ޕާސަލް ފޮނުވިއްޖެ" });
     const { db } = fakeDb([
       [{ m: messageRow, key: { id: "k1", name: "helpdesk prod", prefix: "rb_helpdesk_ab" }, token: null }],
       [

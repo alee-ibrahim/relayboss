@@ -51,13 +51,13 @@ const waId = "6f1c2b9e-0000-4000-8000-0000000000a1";
 const smsId = "6f1c2b9e-0000-4000-8000-0000000000a2";
 const t0 = new Date("2026-12-07T09:30:00Z");
 
-const body = { to: { phone: "+9607771234" }, content: { text: "Alex replied to #1042." } };
+const body = { to: { phone: "+12025550101" }, content: { text: "Alex replied to #1042." } };
 const parsedBody = { ...body, channels: "auto", attachments: [] } as const;
 
 const message = (over: Partial<MessageRow> = {}): MessageRow => ({
   id: msgId,
   appId: "helpdesk",
-  idempotencyKey: "visit-1",
+  idempotencyKey: "ticket-1",
   requestHash: requestHash({ ...parsedBody, attachments: [], channels: "auto" }),
   plan: [
     { channel: "whatsapp", decision: "send", reason_code: "on_whatsapp", reason: "The number is on WhatsApp (checked 2026-12-05)." },
@@ -65,7 +65,7 @@ const message = (over: Partial<MessageRow> = {}): MessageRow => ({
     { channel: "email", decision: "skip", reason_code: "no_address", reason: "No email address given." },
   ],
   content: { text: "Alex replied to #1042." },
-  toPhone: "9607771234",
+  toPhone: "12025550101",
   toEmail: null,
   toUser: null,
   requestedChannels: "auto",
@@ -263,7 +263,7 @@ describe("idempotency", () => {
   const post = (db: Db, payload: unknown = body) =>
     createApp(testDeps({ db })).request("/v1/messages", {
       method: "POST",
-      headers: { authorization: "Bearer rb_helpdesk_x", "content-type": "application/json", "idempotency-key": "visit-1" },
+      headers: { authorization: "Bearer rb_helpdesk_x", "content-type": "application/json", "idempotency-key": "ticket-1" },
       body: JSON.stringify(payload),
     });
 
@@ -289,7 +289,7 @@ describe("idempotency", () => {
   });
 
   it("refuses the same key with a different body (409)", async () => {
-    const res = await post(fakeDb([[authRow], [message()]]), { ...body, content: { text: "Someone else is at #1042." } });
+    const res = await post(fakeDb([[authRow], [message()]]), { ...body, content: { text: "Someone else replied to #1042." } });
     expect(res.status).toBe(409);
     expect(await res.json()).toMatchObject({ code: "idempotency_conflict", message_id: msgId });
   });

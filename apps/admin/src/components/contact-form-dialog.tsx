@@ -71,7 +71,7 @@ export function ContactFormDialog({
         <div className="grid gap-3 sm:grid-cols-2">
           <div className="flex flex-col gap-2">
             <Label htmlFor="contact-phone">Phone</Label>
-            <Input id="contact-phone" type="tel" inputMode="tel" autoComplete="off" placeholder="+960 7xx xxxx" value={phone} onChange={(e) => setPhone(e.target.value)} />
+            <Input id="contact-phone" type="tel" inputMode="tel" autoComplete="off" placeholder="+1 202 555 0101" value={phone} onChange={(e) => setPhone(e.target.value)} />
           </div>
           <div className="flex flex-col gap-2">
             <Label htmlFor="contact-email">Email</Label>

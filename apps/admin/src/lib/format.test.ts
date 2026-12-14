@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { fmtPhone } from "./format";
 
 describe("fmtPhone", () => {
-  it("groups Maldives and North American numbers", () => {
+  it("groups +960 and North American numbers", () => {
     expect(fmtPhone("9601234567")).toBe("+960 123 4567");
     expect(fmtPhone("12025550199")).toBe("+1 202 555 0199");
   });
