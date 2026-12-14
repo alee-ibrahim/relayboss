@@ -74,7 +74,7 @@ describe("message content", () => {
   });
 
   it("can go by email only with a subject", () => {
-    expect([...contentChannels({ text: "Hi" })]).toEqual(["whatsapp", "sms"]);
+    expect([...contentChannels({ text: "Hi" })]).toEqual(["whatsapp", "sms", "push"]);
     expect(contentChannels({ text: "Hi", subject: "Hello" }).has("email")).toBe(true);
   });
 });
@@ -111,7 +111,7 @@ describe("planDeliveries", () => {
   });
 
   it("auto: respects opt-outs", () => {
-    const plan = planDeliveries({ ...base, optedOut: { whatsapp: true, sms: true, email: true } });
+    const plan = planDeliveries({ ...base, optedOut: { whatsapp: true, sms: true, email: true, push: true } });
     expect(plan.deliveries).toEqual([
       { channel: "sms", status: "skipped", reason: "opted_out" },
       { channel: "email", status: "skipped", reason: "opted_out" },

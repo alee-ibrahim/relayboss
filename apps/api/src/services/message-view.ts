@@ -79,6 +79,7 @@ type SenderConfig = Pick<Config, "EMAIL_FROM" | "MSGOWL_SENDER_ID" | "META_PHONE
 export function senderFor(channel: Channel, senders: MessageSenders, config: Partial<SenderConfig>): string | null {
   if (channel === "email") return senders.email?.address ?? (config.EMAIL_FROM ? (emailAddressOf(config.EMAIL_FROM) ?? config.EMAIL_FROM) : null);
   if (channel === "sms") return senders.sms ?? config.MSGOWL_SENDER_ID ?? null;
+  if (channel === "push") return null;
   return (
     senders.whatsapp ?? (config.WHATSAPP_PROVIDER === "meta" ? config.META_PHONE_NUMBER_ID : config.EVOLUTION_INSTANCE) ?? null
   );

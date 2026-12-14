@@ -17,6 +17,7 @@ import {
   triggerSmsFallback,
   type DeliveryRow,
 } from "../services/messages";
+import { appName, fanOutPush, pushPayload } from "../services/push";
 import { whatsappDownSince, whatsappInstanceFor } from "../services/whatsapp-connection";
 
 export const DELIVER_RETRY_LIMIT = 5;
@@ -86,6 +87,7 @@ export async function runDelivery(deps: Deps, deliveryId: string, retryCount: nu
   const row = await loadDelivery(deps, deliveryId);
   if (!row || row.d.status !== "pending") return;
   const { d, m } = row;
+  if (d.channel === "push") return runPushDelivery(deps, d, m, retryCount);
 
   // Opted out after the message was accepted (or before an SMS fallback): skip, and hand WhatsApp over to SMS.
   const address = d.channel === "email" ? m.toEmail : m.toPhone;
@@ -256,6 +258,42 @@ export async function runDelivery(deps: Deps, deliveryId: string, retryCount: nu
       providerName,
     );
   }
+}
+
+/**
+ * Push: one delivery fans out to every device of the person (`to_user`). Sent when any device accepted it; skipped
+ * (no_push_device) when the person has none left, e.g. all were gone and removed; failed when every device failed.
+ * Retried only when nothing was accepted anywhere, so no device gets the notification twice.
+ */
+async function runPushDelivery(deps: Deps, d: DeliveryRow, m: typeof messages.$inferSelect, retryCount: number): Promise<void> {
+  const push = deps.providers.push;
+  if (!push) return fail(deps, d, notConfigured("push"));
+  if (!m.toUser) return fail(deps, d, deliveryError("recipient_invalid", { reason: "The message is not addressed to a person (to.user)." }));
+  if (!m.content) {
+    return fail(deps, d, deliveryError("template_missing", { reason: "The message has no content (it was redacted)." }));
+  }
+  await deps.db.update(deliveries).set({ attempts: d.attempts + 1 }).where(eq(deliveries.id, d.id));
+  const payload = pushPayload({ id: m.id, appId: m.appId, content: m.content }, await appName(deps, m.appId));
+  await saveContent(deps, d.id, sentContent(deps.config, { to: m.toUser, subject: payload.title, text: payload.body }));
+  const out = await fanOutPush(deps, m.toUser, payload);
+  const response = { devices: out.devices };
+  if (out.kind === "sent") {
+    await applyDeliveryStatus(deps, d, "sent", { provider: push.name, providerMessageId: out.providerMessageId ?? undefined, response });
+    return;
+  }
+  if (out.kind === "no_device") {
+    await deps.db.update(deliveries).set({ reason: "no_push_device" }).where(eq(deliveries.id, d.id));
+    await applyDeliveryStatus(deps, d, "skipped", { provider: push.name, response, detail: { reason: "no_push_device" } });
+    return;
+  }
+  if (out.retry && retryCount < DELIVER_RETRY_LIMIT) {
+    if (out.retry.error.code === "provider_rate_limited" && out.retry.retryAfterSeconds) {
+      await deps.queue.send(QUEUES.deliver, { deliveryId: d.id }, { startAfter: out.retry.retryAfterSeconds });
+      return;
+    }
+    throw out.retry;
+  }
+  return fail(deps, d, out.error, push.name, response);
 }
 
 let lastBalanceCheck = 0;

@@ -1,9 +1,16 @@
 import { ApiError } from "./errors";
 
-/** Scopes an app API key can carry. */
-/** opt-outs:read / opt-outs:write = the app's own recipient opt-outs (/v1/opt-outs). */
-export const API_KEY_SCOPES = ["messages:send", "messages:read", "attachments:write", "opt-outs:read", "opt-outs:write"] as const;
+/**
+ * Scopes an app API key can carry.
+ * opt-outs:read / opt-outs:write = the app's own recipient opt-outs (/v1/opt-outs).
+ * inbox:proxy = act for people: register and remove their push devices (/v1/devices) and, later, read their inbox.
+ * Only for the one app that fronts staff (owns the service worker); never given by default.
+ */
+export const API_KEY_SCOPES = ["messages:send", "messages:read", "attachments:write", "opt-outs:read", "opt-outs:write", "inbox:proxy"] as const;
 export type ApiKeyScope = (typeof API_KEY_SCOPES)[number];
+
+/** Scopes a new API key gets when none are named: everything an app needs for its own messages. */
+export const DEFAULT_API_KEY_SCOPES: readonly ApiKeyScope[] = API_KEY_SCOPES.filter((s) => s !== "inbox:proxy");
 
 /**
  * Scopes an admin token (AI agents, scripts) can carry.

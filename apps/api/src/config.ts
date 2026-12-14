@@ -1,4 +1,5 @@
 import { DEFAULT_THAANA_FONT_CSS } from "@relayboss/email";
+import { vapidKeyProblem } from "@relayboss/providers";
 import { z } from "zod";
 
 const bool = z
@@ -124,6 +125,30 @@ const schema = z.object({
   /** API token with Queues Read and Write on CLOUDFLARE_ACCOUNT_ID (pull and acknowledge). Required with the queue id. */
   CLOUDFLARE_QUEUES_API_TOKEN: z.string().trim().optional(),
 
+  /**
+   * Push notifications to people's browsers and installed web apps (Web Push with VAPID). The devices are registered
+   * through POST /v1/devices by the app that owns the service worker.
+   */
+  PUSH_PROVIDER: z.enum(["webpush", "none"]).default("none"),
+  /** VAPID key pair, base64url (generate once with `pnpm dlx web-push generate-vapid-keys`). Keep the private key secret. */
+  VAPID_PUBLIC_KEY: z.string().trim().optional(),
+  VAPID_PRIVATE_KEY: z.string().trim().optional(),
+  /** VAPID contact the push services can reach the operator at: a mailto: or https: URL. */
+  VAPID_SUBJECT: z
+    .string()
+    .trim()
+    .optional()
+    .refine((v) => !v || /^(mailto:\S+@\S+|https:\/\/\S+)$/.test(v), "a mailto: or https: URL"),
+  /** Seconds a push service keeps a notification for a device that is offline. */
+  PUSH_TTL_SECONDS: z.coerce.number().int().min(0).max(2_419_200).default(86_400),
+  /**
+   * Hosts push subscription endpoints may point at (RelayBoss POSTs to them): comma-separated, "*.example.com" matches
+   * subdomains, "*" allows any https host. Default: the browser push services of Google, Apple, Mozilla and Microsoft.
+   */
+  PUSH_ENDPOINT_ALLOWED_HOSTS: z
+    .string()
+    .default("fcm.googleapis.com,*.push.apple.com,updates.push.services.mozilla.com,*.notify.windows.com"),
+
   OIDC_ISSUER: z.string().optional(),
   OIDC_CLIENT_ID: z.string().optional(),
   OIDC_AUDIENCE: z.string().optional(),
@@ -164,6 +189,12 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
   need(c.SMS_PROVIDER === "msgowl", ["MSGOWL_ACCESS_KEY", "MSGOWL_SENDER_ID"]);
   need(c.EMAIL_PROVIDER === "cloudflare", ["CLOUDFLARE_ACCOUNT_ID", "CLOUDFLARE_API_TOKEN", "EMAIL_FROM"]);
   need(c.EMAIL_PROVIDER === "cloudflare" && Boolean(c.CLOUDFLARE_EMAIL_EVENTS_QUEUE_ID), ["CLOUDFLARE_QUEUES_API_TOKEN"]);
+  need(c.PUSH_PROVIDER === "webpush", ["VAPID_PUBLIC_KEY", "VAPID_PRIVATE_KEY", "VAPID_SUBJECT"]);
+  if (c.PUSH_PROVIDER === "webpush") {
+    const problem = vapidKeyProblem(c.VAPID_PUBLIC_KEY!, c.VAPID_PRIVATE_KEY!);
+    if (problem) throw new Error(`invalid configuration:
+  ${problem}`);
+  }
   need(!c.ADMIN_AUTH_DISABLED, ["OIDC_ISSUER", "OIDC_CLIENT_ID"]);
   parseFxRates(c.COST_FX_RATES);
   const branding = DEPRECATED_EMAIL_BRAND.filter((k) => env[k]?.trim());

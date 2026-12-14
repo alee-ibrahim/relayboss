@@ -28,7 +28,8 @@ import { sha256Hex } from "../lib/crypto";
 import { ApiError } from "../lib/errors";
 import { sanitizeEmailHtml } from "../lib/sanitize";
 import { getAppAttachments } from "./attachments";
-import { recipientByEntraOid } from "./contacts";
+import { normaliseEntraOid, recipientByEntraOid } from "./contacts";
+import { countDevices } from "./push";
 import { recipientOptOuts } from "./opt-outs";
 import { costColumns, type CostRecord } from "./cost";
 import { buildMessageView, type MessageView } from "./message-view";
@@ -156,6 +157,7 @@ export function availableChannels(deps: Pick<Deps, "providers">): Set<Channel> {
   if (deps.providers.whatsapp) out.add("whatsapp");
   if (deps.providers.sms) out.add("sms");
   if (deps.providers.email) out.add("email");
+  if (deps.providers.push) out.add("push");
   return out;
 }
 
@@ -230,7 +232,11 @@ export async function createMessage(deps: Deps, app: AppRow, input: SendInput, o
     config,
   });
 
-  const person = input.to.user ? await recipientByEntraOid(deps, input.to.user) : null;
+  // A person (to.user): their contact's phone and email, and their push devices. Someone with push devices but no
+  // contact yet can still be sent to (push only).
+  const userOid = input.to.user ? (normaliseEntraOid(input.to.user, "to.user") ?? null) : null;
+  const pushDevices = userOid ? await countDevices(deps, userOid) : 0;
+  const person = userOid ? await recipientByEntraOid(deps, userOid, { optional: pushDevices > 0 }) : null;
   const givenPhone = input.to.phone
     ? normalizePhone(input.to.phone, { defaultCountryCode: config.DEFAULT_COUNTRY_CODE, localLength: config.LOCAL_NUMBER_LENGTH })
     : null;
@@ -241,7 +247,7 @@ export async function createMessage(deps: Deps, app: AppRow, input: SendInput, o
   }
   const phone = givenPhone ?? person?.phone ?? null;
   const email = (input.to.email ? normalizeEmail(input.to.email) : null) ?? person?.email ?? null;
-  if (!phone && !email) throw new ApiError(422, "no_recipient", "Give to.phone, to.email or to.user.");
+  if (!phone && !email && !(userOid && pushDevices > 0)) throw new ApiError(422, "no_recipient", "Give to.phone, to.email or to.user.");
 
   const optedOut = await recipientOptOuts(deps, app, phone, email);
   const lookup = phone ? await readCachedLookup(deps, phone) : { onWhatsapp: null, checkedAt: null };
@@ -258,6 +264,8 @@ export async function createMessage(deps: Deps, app: AppRow, input: SendInput, o
     allowed,
     available: availableChannels(deps),
     whatsappDownSince: whatsappDown,
+    user: userOid,
+    pushDevices,
   };
   const plan = planDeliveries(planInput);
   const planEntries = explainPlan(planInput, plan, { lookupCheckedAt: lookup.checkedAt, fallbackMinutes: config.SMS_FALLBACK_MINUTES });
@@ -288,7 +296,7 @@ export async function createMessage(deps: Deps, app: AppRow, input: SendInput, o
         content,
         toPhone: phone,
         toEmail: email,
-        toUser: person?.oid ?? null,
+        toUser: userOid,
         requestedChannels: input.channels,
         smsFallback: plan.smsFallback,
         senders,

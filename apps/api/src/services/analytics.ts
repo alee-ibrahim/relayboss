@@ -94,12 +94,12 @@ export function volumeQuery(db: Db, r: Range) {
 export async function getVolume(deps: Pick<Deps, "db">, q: AnalyticsInput, now = new Date()): Promise<Volume> {
   const r = resolveRange(q, now);
   const rows = await volumeQuery(deps.db, r);
-  const byKey = new Map(bucketKeys(r).map((t) => [t, { t, whatsapp: 0, sms: 0, email: 0, total: 0 }]));
+  const byKey = new Map(bucketKeys(r).map((t) => [t, { t, whatsapp: 0, sms: 0, email: 0, push: 0, total: 0 }]));
   for (const row of rows) {
     let p = byKey.get(row.t);
     if (!p) {
       // A bucket the JS calendar missed (should not happen); keep the data anyway.
-      p = { t: row.t, whatsapp: 0, sms: 0, email: 0, total: 0 };
+      p = { t: row.t, whatsapp: 0, sms: 0, email: 0, push: 0, total: 0 };
       byKey.set(row.t, p);
     }
     p[row.channel] += Number(row.n);

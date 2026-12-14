@@ -52,7 +52,7 @@ describe("explainPlan", () => {
   });
 
   it("auto: opt-outs, no subject, key limits and missing providers", () => {
-    expect(explain({ ...base, optedOut: { whatsapp: true, sms: true, email: true } }).map((e) => e.reason)).toEqual([
+    expect(explain({ ...base, optedOut: { whatsapp: true, sms: true, email: true, push: true } }).map((e) => e.reason)).toEqual([
       "The recipient opted out of WhatsApp.",
       "The recipient opted out of SMS.",
       "The recipient opted out of email.",
@@ -141,5 +141,42 @@ describe("public status model", () => {
     expect(overallStatus(["failed", "failed", "skipped"])).toBe("failed");
     expect(overallStatus(["skipped", "skipped"])).toBe("skipped");
     expect(overallStatus(["cancelled"])).toBe("cancelled");
+  });
+});
+
+describe("push", () => {
+  const person = { ...base, withContent: new Set<Channel>(["whatsapp", "sms", "email", "push"]), user: "3f1c2b9e-0000-4000-8000-0000000000c1" };
+
+  it("auto: a person with devices gets push alongside the other channels", () => {
+    const plan = planDeliveries({ ...person, pushDevices: 2 });
+    expect(plan.deliveries.map((d) => [d.channel, d.status])).toEqual([
+      ["whatsapp", "pending"],
+      ["email", "pending"],
+      ["push", "pending"],
+    ]);
+    expect(explain({ ...person, pushDevices: 2 }).at(-1)).toEqual({
+      channel: "push",
+      decision: "send",
+      reason_code: "push_devices",
+      reason: "The person has 2 registered push devices.",
+      devices: 2,
+    });
+  });
+
+  it("auto: no devices skips push; no user leaves push out of the plan", () => {
+    expect(planDeliveries({ ...person, pushDevices: 0 }).deliveries.at(-1)).toEqual({ channel: "push", status: "skipped", reason: "no_push_device" });
+    expect(explain({ ...person, pushDevices: 0 }).at(-1)?.reason).toBe("The person has no registered push device.");
+    expect(planDeliveries({ ...base, pushDevices: 3 }).deliveries.some((d) => d.channel === "push")).toBe(false);
+    expect(explain(base)).toHaveLength(3);
+  });
+
+  it("explicit, key limits and provider", () => {
+    expect(planDeliveries({ ...person, requested: ["push"], pushDevices: 1 }).deliveries).toEqual([{ channel: "push", status: "pending" }]);
+    expect(planDeliveries({ ...person, requested: ["push"], pushDevices: 1, allowed: new Set<Channel>(["sms"]) }).deliveries[0]?.reason).toBe(
+      "channel_not_allowed",
+    );
+    expect(
+      planDeliveries({ ...person, requested: ["push"], pushDevices: 1, available: new Set<Channel>(["sms"]) }).deliveries[0]?.reason,
+    ).toBe("provider_not_configured");
   });
 });

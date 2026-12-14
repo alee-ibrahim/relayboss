@@ -5,7 +5,7 @@
   <img alt="RelayBoss" src="docs/assets/logo.svg" width="360">
 </picture>
 
-**One API for WhatsApp, SMS and email notifications — self-hosted, with automatic fallback.**
+**One API for WhatsApp, SMS, email and web push notifications — self-hosted, with automatic fallback.**
 
 [![CI](https://img.shields.io/github/actions/workflow/status/alee-ibrahim/relayboss/ci.yml?branch=main&label=CI&logo=github)](https://github.com/alee-ibrahim/relayboss/actions/workflows/ci.yml)
 [![API docs](https://img.shields.io/badge/API_docs-Scalar-1A1A1A?logo=readthedocs&logoColor=white)](https://alee-ibrahim.github.io/relayboss/)
@@ -209,12 +209,37 @@ unique). Apps send to plain numbers and addresses, or to a person by Entra objec
 - **Sending to a person:** `"to": { "user": "<Entra object id>" }` on `POST /v1/messages` sends to the phone number
   and email address of the contact with that id; routing, opt-outs and `channels` work exactly as if the app had given
   them. A `to.phone` or `to.email` next to `to.user` takes the place of the contact's own. No contact with the id is
-  `422 unknown_user`. The message shows the id as `to.user`. Apps never read the address book itself.
+  `422 unknown_user` (unless the person has a registered push device: then push only). The message shows the id as
+  `to.user`. A person with registered push devices also gets a push notification on each of them (see
+  [Push notifications](#push-notifications)). Apps never read the address book itself.
 - Set the id with `entra_oid` on `POST/PATCH /admin/api/contacts` or MCP `create_contact` / `update_contact`
   (`""` clears it); find a contact by it with `GET /admin/api/contacts?entra_oid=` or MCP `list_contacts`.
 - WhatsApp lookups stay a separate cache (`whatsapp_contacts`); a number shows up as a contact only when an admin
   adds it. Upgrading from 0.6 moves every number someone ticked or unticked *WhatsApp confirmed* on into contacts
   (without a name).
+
+### Push notifications
+
+Web Push (VAPID) to people's browsers and installed web apps, addressed by Entra object id. One app, the **front
+app** people install (for example a launcher or portal app), owns the service worker and registers each person's devices with
+RelayBoss server to server; every other app just sends with `to.user`.
+
+- Set `PUSH_PROVIDER=webpush` and a VAPID key pair (`VAPID_PUBLIC_KEY`, `VAPID_PRIVATE_KEY`, `VAPID_SUBJECT`; make
+  one with `pnpm dlx web-push generate-vapid-keys`). Keep the private key in your secret store. The pods need
+  egress to the push services (`fcm.googleapis.com`, `*.push.apple.com`, `updates.push.services.mozilla.com`,
+  `*.notify.windows.com`); `PUSH_ENDPOINT_ALLOWED_HOSTS` limits where RelayBoss will POST.
+- The front app's API key needs the `inbox:proxy` scope (never given by default). It calls
+  `GET /v1/push/public-key`, `POST /v1/devices` (`{ user, endpoint, keys, label }` from `PushSubscription.toJSON()`),
+  `GET /v1/devices?user=`, `DELETE /v1/devices/{id}` and `POST /v1/devices/unregister` (`{ endpoint }`).
+- A send with `to.user` and `channels: "auto"` adds a `push` delivery when the person has devices (plan reason
+  `push_devices`, else `no_push_device`); `channels: ["push"]` sends push only. One delivery goes to every device:
+  `sent` when any push service accepted it. Devices the push service reports gone (404/410) are deleted.
+- `content.push` sets `title` (default: `subject`, else the app's name), `text` (default: `text`), `link` (opened on
+  tap) and `tag` (newer notifications with the same tag replace older ones). Push is free and not in cost reports;
+  opt-outs do not apply (removing the device is how a person stops it).
+
+The full contract for the front app, including the planned notifications inbox, is in
+[docs/push-api.md](docs/push-api.md).
 
 ## Architecture
 
@@ -590,6 +615,11 @@ All settings are environment variables; [`.env.example`](.env.example) is a comp
 | `WHATSAPP_PROVIDER` | `none` | `evolution`, `meta`, `none` — see [Providers](#providers). |
 | `SMS_PROVIDER` | `none` | `msgowl`, `none`. |
 | `EMAIL_PROVIDER` | `none` | `cloudflare`, `none`. |
+| `PUSH_PROVIDER` | `none` | `webpush`, `none` — see [Push notifications](#push-notifications). |
+| `VAPID_PUBLIC_KEY`, `VAPID_PRIVATE_KEY` | — | Web Push key pair, base64url (`pnpm dlx web-push generate-vapid-keys`). Required with `webpush`; the private key is a secret. Changing it invalidates every registered device (the front app resubscribes). |
+| `VAPID_SUBJECT` | — | Operator contact for the push services: `mailto:ops@example.com` or an https URL. Required with `webpush`. |
+| `PUSH_TTL_SECONDS` | `86400` | How long a push service keeps a notification for an offline device. |
+| `PUSH_ENDPOINT_ALLOWED_HOSTS` | Google, Apple, Mozilla, Microsoft push hosts | Hosts device endpoints may point at, comma-separated (`*.example.com` for subdomains, `*` for any https host). |
 | `MSGOWL_BALANCE_UNIT` | `credits` | What MsgOwl's balance is: `credits` (SMS credits left, one per segment sent) or `currency` (money in `COST_SMS_CURRENCY`). See [SMS credits](#sms-credits). |
 | `SMS_BALANCE_ALERT_BELOW` | `0` | Alert operators when the SMS balance drops below this, in `MSGOWL_BALANCE_UNIT` (e.g. `20000` credits; hourly check, which also feeds days left on *Costs*). `0` = no alert. |
 | `SMS_BALANCE_ALERT_DAYS` | `14` | Also alert when the balance runs out in fewer than this many days at the account's burn rate (balance drop over the last 7 days, every system sharing the account). `0` = no alert. |
@@ -622,6 +652,7 @@ tokens and keys are redacted.
 | WhatsApp | [Evolution API](https://github.com/EvolutionAPI/evolution-api) (self-hosted WhatsApp Web bridge) | `evolution` | `EVOLUTION_BASE_URL`, `EVOLUTION_API_KEY`, `EVOLUTION_INSTANCE`, `EVOLUTION_WEBHOOK_TOKEN` | Webhook (`MESSAGES_UPDATE`, `CONNECTION_UPDATE`) |
 | WhatsApp | [Meta WhatsApp Cloud API](https://developers.facebook.com/docs/whatsapp/cloud-api) | `meta` | `META_ACCESS_TOKEN`, `META_PHONE_NUMBER_ID`, `META_API_VERSION`, `META_APP_SECRET`, `META_VERIFY_TOKEN` | Webhook (`messages`), signature-checked |
 | SMS | [MsgOwl](https://msgowl.com/docs) | `msgowl` | `MSGOWL_ACCESS_KEY`, `MSGOWL_SENDER_ID`, `MSGOWL_SENDS_PER_MINUTE` | Polled every minute |
+| Push | [Web Push](https://www.rfc-editor.org/rfc/rfc8030) with VAPID, via [`web-push`](https://github.com/web-push-libs/web-push) | `webpush` (`PUSH_PROVIDER`) | `VAPID_PUBLIC_KEY`, `VAPID_PRIVATE_KEY`, `VAPID_SUBJECT`, `PUSH_TTL_SECONDS`, `PUSH_ENDPOINT_ALLOWED_HOSTS` | `sent` when the push service accepts it |
 | Email | [Cloudflare Email Service](https://developers.cloudflare.com/email-service/) | `cloudflare` | `CLOUDFLARE_ACCOUNT_ID`, `CLOUDFLARE_API_TOKEN`, `EMAIL_FROM`, `EMAIL_REPLY_TO`, `EMAIL_ALLOWED_DOMAINS`; events: `CLOUDFLARE_EMAIL_EVENTS_QUEUE_ID`, `CLOUDFLARE_QUEUES_API_TOKEN` | `sent` on accept; delivered/bounced from Email Sending events (Queues pull, every minute) |
 
 <details>
@@ -780,7 +811,7 @@ other countries.
 
 | Credential | Prefix | Used for | Limits |
 | --- | --- | --- | --- |
-| App API key | `rb_<app>_…` | `/v1/*` | Scopes `messages:send`, `messages:read`, `attachments:write`, `opt-outs:read`, `opt-outs:write`; optional channel list; per-app senders. Missing scope → `403 insufficient_scope`, channel → `403 channel_not_allowed`. |
+| App API key | `rb_<app>_…` | `/v1/*` | Scopes `messages:send`, `messages:read`, `attachments:write`, `opt-outs:read`, `opt-outs:write`, `inbox:proxy` (people's push devices; front app only, never by default); optional channel list; per-app senders. Missing scope → `403 insufficient_scope`, channel → `403 channel_not_allowed`. |
 | Admin session | OIDC token | Admin UI, `/admin/api/*` | Must carry `OIDC_ADMIN_CLAIM` = `OIDC_ADMIN_VALUE`. |
 | Admin token | `rba_…` | `/admin/api/*`, `/mcp` | `admin:read` / `admin:write`, expiring, revocable, audited; cannot mint credentials. |
 

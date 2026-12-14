@@ -1,5 +1,5 @@
 import { z } from "@hono/zod-openapi";
-import { CHANNELS, DELIVERY_STATUSES, MESSAGE_STATUSES } from "@relayboss/shared";
+import { ADDRESS_CHANNELS, CHANNELS, DELIVERY_STATUSES, MESSAGE_STATUSES } from "@relayboss/shared";
 
 /** Schemas of the admin read API (message log and analytics). Shared by the routes, services and MCP tools. */
 
@@ -203,7 +203,7 @@ export const VolumeSchema = z
     to: z.string(),
     tz: z.string(),
     bucket: z.enum(["hour", "day"]),
-    points: z.array(z.object({ t: z.string(), whatsapp: z.number(), sms: z.number(), email: z.number(), total: z.number() })),
+    points: z.array(z.object({ t: z.string(), whatsapp: z.number(), sms: z.number(), email: z.number(), push: z.number(), total: z.number() })),
   })
   .openapi("AnalyticsVolume", { description: "Deliveries per time bucket, by channel (skipped deliveries not counted)" });
 export type Volume = z.output<typeof VolumeSchema>;
@@ -467,7 +467,7 @@ export const ContactOptOutSchema = z.object({
   kind: z.enum(["phone", "email"]),
   value: z.string(),
   app: z.string().nullable().openapi({ description: "App it applies to; null = every app" }),
-  channel: z.enum(CHANNELS).nullable().openapi({ description: "Channel it applies to; null = every channel the address can get" }),
+  channel: z.enum(ADDRESS_CHANNELS).nullable().openapi({ description: "Channel it applies to; null = every channel the address can get" }),
   reason: z.string().nullable(),
   source: z.enum(["admin", "app"]),
   created_at: z.string(),
@@ -476,7 +476,7 @@ export const ContactOptOutSchema = z.object({
 export const OptOutListQuery = z.object({
   app: z.string().max(32).optional().openapi({ description: "Only this app's opt-outs" }),
   global: z.enum(["true", "false"]).optional().openapi({ description: "true: only opt-outs for every app" }),
-  channel: z.enum(CHANNELS).optional().openapi({ description: "Only opt-outs that block this channel" }),
+  channel: z.enum(ADDRESS_CHANNELS).optional().openapi({ description: "Only opt-outs that block this channel" }),
   kind: z.enum(["phone", "email"]).optional(),
   q: z
     .string()

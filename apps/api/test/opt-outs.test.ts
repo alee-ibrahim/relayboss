@@ -69,12 +69,12 @@ const v1 = (db: Db, method: string, path: string, body?: unknown) =>
 
 describe("effectiveOptOuts", () => {
   it("a phone opt-out for every channel blocks WhatsApp and SMS, not email", () => {
-    expect(effectiveOptOuts([{ kind: "phone", channel: null }])).toEqual({ whatsapp: true, sms: true, email: false });
+    expect(effectiveOptOuts([{ kind: "phone", channel: null }])).toEqual({ whatsapp: true, sms: true, email: false, push: false });
   });
 
   it("a channel opt-out blocks only that channel", () => {
-    expect(effectiveOptOuts([{ kind: "phone", channel: "whatsapp" }])).toEqual({ whatsapp: true, sms: false, email: false });
-    expect(effectiveOptOuts([{ kind: "email", channel: null }])).toEqual({ whatsapp: false, sms: false, email: true });
+    expect(effectiveOptOuts([{ kind: "phone", channel: "whatsapp" }])).toEqual({ whatsapp: true, sms: false, email: false, push: false });
+    expect(effectiveOptOuts([{ kind: "email", channel: null }])).toEqual({ whatsapp: false, sms: false, email: true, push: false });
   });
 
   it("the app's locked channels ignore opt-outs", () => {
@@ -82,6 +82,7 @@ describe("effectiveOptOuts", () => {
       whatsapp: true,
       sms: false,
       email: true,
+      push: false,
     });
   });
 });

@@ -301,6 +301,7 @@ describe("admin read endpoints", () => {
       expect.objectContaining({ channel: "whatsapp", delivery_rate: 0.6, failure_rate: 0.1, fallback_rate: 0.2, median_seconds_to_deliver: 4.2 }),
       expect.objectContaining({ channel: "sms", delivery_rate: 0.75, fallback_rate: null }),
       expect.objectContaining({ channel: "email", total: 0, delivery_rate: null, median_seconds_to_deliver: null }),
+      expect.objectContaining({ channel: "push", total: 0, delivery_rate: null }),
     ]);
   });
 
