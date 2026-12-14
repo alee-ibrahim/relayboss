@@ -24,10 +24,16 @@ import { fmtRelative, fmtTime } from "@/lib/format";
 import { cardActionStack, cardHeaderStack } from "@/lib/responsive";
 import { AppStatusBadge } from "@/pages/Apps";
 
-const KEY_SCOPES = ["messages:send", "messages:read", "attachments:write", "opt-outs:read", "opt-outs:write"] as const;
+const KEY_SCOPES = ["messages:send", "messages:read", "attachments:write", "opt-outs:read", "opt-outs:write", "inbox:proxy"] as const;
+/** inbox:proxy (people's push devices) is only for the one app that fronts people, so new keys never get it by default. */
+const DEFAULT_KEY_SCOPES = KEY_SCOPES.filter((s) => s !== "inbox:proxy");
+/** Channels recipients can opt out of (addressed by phone or email). */
 const CHANNELS = ["whatsapp", "sms", "email"] as const;
+/** Channels an API key can be limited to. */
+const KEY_CHANNELS = ["whatsapp", "sms", "email", "push"] as const;
 type KeyScope = (typeof KEY_SCOPES)[number];
 type Channel = (typeof CHANNELS)[number];
+type KeyChannel = (typeof KEY_CHANNELS)[number];
 type KeyItem = AppItem["keys"][number];
 type SenderItem = AppItem["senders"][number];
 
@@ -427,8 +433,8 @@ function KeyDialog({
   onCreated?: (key: string) => void;
 }) {
   const [name, setName] = useState(editing?.name ?? "");
-  const [scopes, setScopes] = useState<KeyScope[]>((editing?.scopes as KeyScope[] | undefined) ?? [...KEY_SCOPES]);
-  const [channels, setChannels] = useState<Channel[]>((editing?.allowedChannels as Channel[] | null | undefined) ?? []);
+  const [scopes, setScopes] = useState<KeyScope[]>((editing?.scopes as KeyScope[] | undefined) ?? [...DEFAULT_KEY_SCOPES]);
+  const [channels, setChannels] = useState<KeyChannel[]>((editing?.allowedChannels as KeyChannel[] | null | undefined) ?? []);
   const save = useAppMutation(
     async () => {
       const json = { name: name.trim(), scopes, allowedChannels: channels.length ? channels : null };
@@ -460,7 +466,7 @@ function KeyDialog({
           <CheckboxList idPrefix="key-scope" options={KEY_SCOPES} value={scopes} onChange={setScopes} />
         </Field>
         <Field label="Channels (none = all)">
-          <CheckboxList idPrefix="key-channel" options={CHANNELS} value={channels} onChange={setChannels} />
+          <CheckboxList idPrefix="key-channel" options={KEY_CHANNELS} value={channels} onChange={setChannels} />
         </Field>
         <ErrorAlert error={save.error} />
         <ResponsiveDialogFooter>

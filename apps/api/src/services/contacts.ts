@@ -305,9 +305,14 @@ export async function isWhatsappConfirmed(deps: Pick<Deps, "db">, phone: string)
 
 /**
  * The phone number and email address of the contact with this Entra object id (`to.user` on a send).
- * 422 invalid_entra_oid when it is not a GUID, 422 unknown_user when no contact has it.
+ * 422 invalid_entra_oid when it is not a GUID, 422 unknown_user when no contact has it (unless `optional`: then no
+ * phone and no email, for a person reached by push only).
  */
-export async function recipientByEntraOid(deps: Pick<Deps, "db">, oid: string): Promise<{ oid: string; phone: string | null; email: string | null }> {
+export async function recipientByEntraOid(
+  deps: Pick<Deps, "db">,
+  oid: string,
+  opts: { optional?: boolean } = {},
+): Promise<{ oid: string; phone: string | null; email: string | null }> {
   const normalized = normaliseEntraOid(oid, "to.user");
   if (!normalized) invalid("to.user", "invalid_entra_oid", "Not an Entra object id.");
   const [row] = await deps.db
@@ -315,6 +320,7 @@ export async function recipientByEntraOid(deps: Pick<Deps, "db">, oid: string): 
     .from(contacts)
     .where(eq(contacts.entraOid, normalized))
     .limit(1);
+  if (!row && opts.optional) return { oid: normalized, phone: null, email: null };
   if (!row) {
     throw new ApiError(422, "unknown_user", `No contact has Entra object id ${normalized}.`, {
       errors: [{ field: "body.to.user", code: "unknown_user", message: "No contact has this Entra object id." }],

@@ -1,4 +1,7 @@
-import { CHANNELS, type Channel } from "@relayboss/shared";
+import { ADDRESS_CHANNELS, type AddressChannel, type Channel } from "@relayboss/shared";
+
+/** Channels that cost money (push is free) and appear in cost reports. */
+const isBilled = (c: Channel): c is AddressChannel => c !== "push";
 import { and, eq, gte, isNotNull, sql } from "drizzle-orm";
 import type { AnalyticsInput, CostRates, CostSummary } from "../admin/schemas";
 import type { Db } from "../db/client";
@@ -196,6 +199,7 @@ export async function getCostSummary(deps: Pick<Deps, "db" | "config">, q: Analy
 
   const byKey = new Map(bucketKeys(r).map((t) => [t, { t, whatsapp: 0, sms: 0, email: 0, total: 0 }]));
   for (const row of points) {
+    if (!isBilled(row.channel)) continue;
     let p = byKey.get(row.t);
     if (!p) {
       p = { t: row.t, whatsapp: 0, sms: 0, email: 0, total: 0 };
@@ -307,7 +311,7 @@ export async function getCostSummary(deps: Pick<Deps, "db" | "config">, q: Analy
       cost_per_message: perUnit(totalCost, messagesTotal),
       cost_per_delivered_message: perUnit(totalCost, delivered),
     },
-    channels: CHANNELS.map((channel) => {
+    channels: ADDRESS_CHANNELS.map((channel) => {
       const c = ch.get(channel) ?? { cost: 0, estimated: 0, units: 0, n: 0 };
       return { channel, cost: r4(c.cost), units: c.units, deliveries: c.n, cost_per_delivery: perUnit(c.cost, c.n) };
     }),
@@ -353,7 +357,7 @@ export function previousMonth(now: Date, tz: string): string {
   return `${y}-${String(m).padStart(2, "0")}`;
 }
 
-type AppCost = Record<Channel, { cost: number; units: number }> & { unconverted: Set<string> };
+type AppCost = Record<AddressChannel, { cost: number; units: number }> & { unconverted: Set<string> };
 const emptyAppCost = (): AppCost => ({
   whatsapp: { cost: 0, units: 0 },
   sms: { cost: 0, units: 0 },
@@ -384,6 +388,7 @@ export async function costMonthCsv(
   const names = new Map(appRows.map((a) => [a.id, a.name]));
   const per = new Map<string, AppCost>();
   for (const row of rows) {
+    if (!isBilled(row.channel)) continue;
     const a = per.get(row.app) ?? emptyAppCost();
     const v = toDisplay(rates, Number(row.cost), row.currency);
     if (v === null && row.currency) a.unconverted.add(row.currency);
@@ -410,7 +415,7 @@ export async function costMonthCsv(
   const sum = { whatsapp: [0, 0], sms: [0, 0], email: [0, 0], total: 0 };
   for (const [app, a] of [...per.entries()].sort(([x], [y2]) => x.localeCompare(y2))) {
     const total = a.whatsapp.cost + a.sms.cost + a.email.cost;
-    for (const c of CHANNELS) {
+    for (const c of ADDRESS_CHANNELS) {
       sum[c][0]! += a[c].units;
       sum[c][1]! += a[c].cost;
     }

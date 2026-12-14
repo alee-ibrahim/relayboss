@@ -1,4 +1,4 @@
-import { MailIcon, MessageCircleIcon, MessageSquareTextIcon, type LucideIcon } from "lucide-react";
+import { BellIcon, MailIcon, MessageCircleIcon, MessageSquareTextIcon, type LucideIcon } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 
 /**
@@ -26,12 +26,13 @@ const STYLE: Record<string, { variant: "secondary" | "outline" | "destructive"; 
   failed: { variant: "destructive" },
 };
 
-export const CHANNEL_LABEL: Record<string, string> = { whatsapp: "WhatsApp", sms: "SMS", email: "Email" };
+export const CHANNEL_LABEL: Record<string, string> = { whatsapp: "WhatsApp", sms: "SMS", email: "Email", push: "Push" };
 
 const CHANNEL_ICON: Record<string, LucideIcon> = {
   whatsapp: MessageCircleIcon,
   sms: MessageSquareTextIcon,
   email: MailIcon,
+  push: BellIcon,
 };
 
 export function ChannelIcon({ channel, className = "size-3.5 shrink-0 text-muted-foreground" }: { channel: string; className?: string }) {

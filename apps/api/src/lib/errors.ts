@@ -74,6 +74,11 @@ export const API_ERRORS = {
     title: "Opt-out not allowed",
     hint: "An admin locked this channel for the app (e.g. one-time codes); recipients cannot opt out of it.",
   },
+  push_not_configured: {
+    status: 409,
+    title: "Push not configured",
+    hint: "The operator must set PUSH_PROVIDER=webpush and the VAPID_* keys before devices can be registered.",
+  },
   gone: { status: 410, title: "Gone", hint: "The resource expired and was removed; it cannot be restored." },
 
   payload_too_large: {
@@ -96,7 +101,7 @@ export const API_ERRORS = {
   unknown_user: {
     status: 422,
     title: "Unknown user",
-    hint: "Add the person's Entra object id to their contact, or send to.phone / to.email instead.",
+    hint: "Add the person's Entra object id to their contact (or register a push device for them), or send to.phone / to.email instead.",
   },
   sms_too_long: {
     status: 422,

@@ -1,6 +1,6 @@
 import { createRoute, OpenAPIHono, z } from "@hono/zod-openapi";
 import { DELIVERY_ERROR_CODES } from "@relayboss/providers";
-import { CHANNELS, PUBLIC_STATUSES } from "@relayboss/shared";
+import { ADDRESS_CHANNELS, CHANNELS, PUBLIC_STATUSES } from "@relayboss/shared";
 import type { MiddlewareHandler } from "hono";
 import { bodyLimit } from "hono/body-limit";
 import type { Deps } from "../deps";
@@ -11,6 +11,7 @@ import { problemResponse } from "../lib/problem-schema";
 import { zodHook } from "../lib/validate";
 import { storeAttachment } from "../services/attachments";
 import { ENTRA_OID } from "../services/contacts";
+import { listDevices, registerDevice, removeDevice, removeDeviceByEndpoint } from "../services/push";
 import { addOptOut, listOptOuts, normaliseOptOut, removeOptOutById } from "../services/opt-outs";
 import { createMessage, getMessage, viewMessage, WEBHOOK_EVENTS } from "../services/messages";
 
@@ -65,6 +66,25 @@ const EmailOptions = z
   })
   .openapi("EmailOptions", { description: "Email-only options" });
 
+const PushContentBody = z
+  .object({
+    title: z.string().trim().min(1).max(200).optional().openapi({ description: "Notification title. Default: subject, else the app's name." }),
+    text: z.string().trim().min(1).max(1_000).optional().openapi({ description: "Notification body. Default: text." }),
+    link: z
+      .url({ protocol: /^https?$/, error: "an http(s):// URL" })
+      .max(2_000)
+      .optional()
+      .openapi({ description: "Opened when the person taps the notification" }),
+    tag: z
+      .string()
+      .trim()
+      .min(1)
+      .max(100)
+      .optional()
+      .openapi({ description: "Notifications with the same tag replace each other on the device (newest wins), e.g. ticket-42" }),
+  })
+  .openapi("PushContent", { description: "Push notification fields (push goes to the registered devices of to.user)" });
+
 const ContentBody = z
   .object({
     subject: z.string().min(1).max(300).optional().openapi({ description: "Email subject. Required when the message goes out by email." }),
@@ -92,6 +112,7 @@ const ContentBody = z
       .optional()
       .openapi({ description: "WhatsApp text (default: text). WhatsApp formatting (*bold*, _italic_) passes through." }),
     email: EmailOptions.optional(),
+    push: PushContentBody.optional(),
   })
   .openapi("MessageContent", {
     description:
@@ -146,7 +167,8 @@ const SendMessageBody = z
           .openapi({
             description:
               "A person, by Microsoft Entra ID object id. RelayBoss sends to the phone number and email address of the contact " +
-              "with this id (422 unknown_user if none); phone or email given alongside it take the place of the contact's own.",
+              "with this id, and a push notification to every device the person registered (POST /v1/devices). 422 unknown_user " +
+              "when there is neither a contact nor a device; phone or email given alongside it take the place of the contact's own.",
             example: "3f1c2b9e-0000-4000-8000-0000000000c1",
           }),
       })
@@ -154,11 +176,14 @@ const SendMessageBody = z
     content: ContentBody,
     whatsapp: WhatsAppBody.optional(),
     channels: z
-      .union([z.literal("auto"), z.array(z.enum(CHANNELS)).min(1).max(3)], {
-        error: 'Must be "auto" or a list of channels from: "whatsapp", "sms", "email".',
+      .union([z.literal("auto"), z.array(z.enum(CHANNELS)).min(1).max(4)], {
+        error: 'Must be "auto" or a list of channels from: "whatsapp", "sms", "email", "push".',
       })
       .default("auto")
-      .openapi({ description: '"auto" picks WhatsApp/SMS/email; or force a list such as ["sms"]' }),
+      .openapi({
+        description:
+          '"auto" picks WhatsApp/SMS/email, plus push for a person (to.user) with registered devices; or force a list such as ["sms"] or ["push"]',
+      }),
     attachments: z.array(z.uuid()).max(10).default([]).openapi({ description: "Ids from POST /v1/attachments" }),
     from: z
       .object({
@@ -180,7 +205,7 @@ const PlanEntrySchema = z
     reason_code: z.string().openapi({
       description:
         "requested, on_whatsapp, whatsapp_unchecked, sms_fallback, whatsapp_failed, sms_instead_of_whatsapp, email_given, no_address, " +
-        "no_content, opted_out, not_on_whatsapp, channel_not_allowed, provider_not_configured, whatsapp_disconnected",
+        "no_content, opted_out, not_on_whatsapp, channel_not_allowed, provider_not_configured, whatsapp_disconnected, push_devices, no_push_device",
     }),
     reason: z.string(),
     sender: z.string().nullable().optional().openapi({ description: "Sender used when the channel sends" }),
@@ -194,6 +219,7 @@ const PlanEntrySchema = z
       .string()
       .optional()
       .openapi({ description: "whatsapp_failed: the delivery error WhatsApp failed with, e.g. whatsapp_template_required" }),
+    devices: z.number().int().optional().openapi({ description: "Push: devices the person had registered when the message was accepted" }),
   })
   .openapi("PlanEntry");
 
@@ -686,7 +712,7 @@ const OptOutSchema = z
     value: z.string().openapi({ description: "Phone number (digits, with country code) or email address, as normalized" }),
     app: z.string().nullable().openapi({ description: "App it applies to; null = every app (set by an admin)" }),
     channel: z
-      .enum(CHANNELS)
+      .enum(ADDRESS_CHANNELS)
       .nullable()
       .openapi({ description: "Channel it applies to; null = every channel (WhatsApp and SMS for a phone, email for an address)" }),
     reason: z.string().nullable(),
@@ -714,7 +740,7 @@ const OptOutBody = z
     kind: z.enum(["phone", "email"]),
     value: z.string().min(3).max(320).openapi({ example: "+960 7xx xxxx" }),
     channel: z
-      .enum(CHANNELS)
+      .enum(ADDRESS_CHANNELS)
       .optional()
       .openapi({ description: "Only this channel (whatsapp or sms for a phone). Leave out to opt out of every channel for this app." }),
     reason: z.string().trim().max(500).optional(),
@@ -732,7 +758,7 @@ const optOutListRoute = createRoute({
     query: z.object({
       kind: z.enum(["phone", "email"]).optional(),
       value: z.string().max(320).optional().openapi({ description: "Recipient (exact, normalized like the send API)" }),
-      channel: z.enum(CHANNELS).optional().openapi({ description: "Only opt-outs that block this channel" }),
+      channel: z.enum(ADDRESS_CHANNELS).optional().openapi({ description: "Only opt-outs that block this channel" }),
     }),
   },
   responses: {
@@ -799,6 +825,189 @@ const optOutDeleteRoute = createRoute({
   },
 });
 
+const DEVICE_EXAMPLE = {
+  id: "8d3e6f1a-2b4c-4d5e-9f60-718293a4b5c6",
+  user: "3f1c2b9e-0000-4000-8000-0000000000c1",
+  app: "launcher",
+  label: "Chrome on Android",
+  user_agent: "Mozilla/5.0 (Linux; Android 15) ...",
+  push_service: "fcm.googleapis.com",
+  created_at: "2026-12-14T08:00:00.000Z",
+  last_seen_at: "2026-12-14T08:00:00.000Z",
+  last_pushed_at: null,
+};
+
+const DeviceSchema = z
+  .object({
+    id: z.uuid(),
+    user: z.string().openapi({ description: "Entra object id of the person (lower case)" }),
+    app: z.string().openapi({ description: "App that registered (or last refreshed) the device" }),
+    label: z.string().nullable().openapi({ description: 'Shown to the person, e.g. "Chrome on Android"' }),
+    user_agent: z.string().nullable(),
+    push_service: z.string().openapi({ description: "Host of the push service; the endpoint itself is never returned" }),
+    created_at: z.string(),
+    last_seen_at: z.string().openapi({ description: "Last register/refresh" }),
+    last_pushed_at: z.string().nullable().openapi({ description: "Last push the push service accepted" }),
+  })
+  .openapi("Device", { description: "A browser or installed web app of a person that receives push notifications", example: DEVICE_EXAMPLE });
+
+const EntraOidField = z.string().regex(ENTRA_OID, { message: "Must be an Entra object id (a GUID)." });
+
+const RegisterDeviceBody = z
+  .object({
+    user: EntraOidField.openapi({ description: "Entra object id of the signed-in person", example: "3f1c2b9e-0000-4000-8000-0000000000c1" }),
+    endpoint: z.string().min(10).max(2_000).openapi({
+      description: "PushSubscription.endpoint (https, on an allowed push service: PUSH_ENDPOINT_ALLOWED_HOSTS)",
+      example: "https://fcm.googleapis.com/fcm/send/c1x...",
+    }),
+    keys: z
+      .object({
+        p256dh: z.string().min(1).max(200).openapi({ description: "PushSubscription keys.p256dh (base64url)" }),
+        auth: z.string().min(1).max(100).openapi({ description: "PushSubscription keys.auth (base64url)" }),
+      })
+      .openapi({ description: "From PushSubscription.toJSON().keys" }),
+    label: z.string().trim().max(100).optional().openapi({ example: "Chrome on Android" }),
+    user_agent: z.string().trim().max(500).optional(),
+  })
+  .openapi("RegisterDevice", {
+    description: "A browser push subscription (PushSubscription.toJSON()) for a person, made with the key from GET /v1/push/public-key",
+  });
+
+const devicesScopeError = {
+  403: problemResponse("The key lacks inbox:proxy", [
+    ["insufficient_scope", 'This key or token lacks the "inbox:proxy" scope.', { required_scope: "inbox:proxy" }],
+  ]),
+};
+
+const pushNotConfigured = {
+  409: problemResponse("Push is not set up on this RelayBoss", [
+    ["push_not_configured", "Push notifications are not configured (PUSH_PROVIDER=none)."],
+  ]),
+};
+
+const pushPublicKeyRoute = createRoute({
+  method: "get",
+  path: "/v1/push/public-key",
+  tags: ["devices"],
+  summary: "VAPID public key for browser push subscriptions",
+  description:
+    "The applicationServerKey to pass to PushManager.subscribe(). When it changes, existing subscriptions stop " +
+    "working: unsubscribe and subscribe again with the new key, then register the new subscription.",
+  security: [{ bearer: [] }],
+  responses: {
+    200: {
+      description: "The key (base64url, uncompressed P-256 point)",
+      headers: rateLimitResponseHeaders,
+      content: {
+        "application/json": {
+          schema: z.object({ public_key: z.string() }).openapi("PushPublicKey", { example: { public_key: "BNc...base64url...Q" } }),
+        },
+      },
+    },
+    ...commonErrors,
+    ...devicesScopeError,
+    ...pushNotConfigured,
+  },
+});
+
+const deviceRegisterRoute = createRoute({
+  method: "post",
+  path: "/v1/devices",
+  tags: ["devices"],
+  summary: "Register (or refresh) a person's push device",
+  description:
+    "Server to server, from the app that owns the service worker. The endpoint identifies the device: registering it " +
+    "again refreshes it (200), also when the browser is now signed in as someone else (it moves to that person). A " +
+    "person keeps their 20 most recently seen devices. Register again on every app start to keep last_seen_at fresh.",
+  security: [{ bearer: [] }],
+  request: { body: { required: true, content: { "application/json": { schema: RegisterDeviceBody } } } },
+  responses: {
+    200: { description: "Refreshed", headers: rateLimitResponseHeaders, content: { "application/json": { schema: DeviceSchema } } },
+    201: { description: "Registered", headers: rateLimitResponseHeaders, content: { "application/json": { schema: DeviceSchema } } },
+    400: problemResponse("Missing or malformed fields", [
+      [
+        "validation_failed",
+        "body.user: Must be an Entra object id (a GUID).",
+        { errors: [{ field: "body.user", code: "invalid_format", message: "Must be an Entra object id (a GUID)." }] },
+      ],
+    ]),
+    ...commonErrors,
+    ...devicesScopeError,
+    ...pushNotConfigured,
+    422: problemResponse("Endpoint not https or not on an allowed push service, or keys of the wrong size", [
+      [
+        "invalid_value",
+        "Push service push.example.net is not allowed (PUSH_ENDPOINT_ALLOWED_HOSTS).",
+        { errors: [{ field: "body.endpoint", code: "endpoint_not_allowed", message: "Push service push.example.net is not allowed (PUSH_ENDPOINT_ALLOWED_HOSTS)." }] },
+      ],
+    ]),
+  },
+});
+
+const deviceListRoute = createRoute({
+  method: "get",
+  path: "/v1/devices",
+  tags: ["devices"],
+  summary: "List a person's push devices",
+  security: [{ bearer: [] }],
+  request: { query: z.object({ user: EntraOidField.openapi({ description: "Entra object id of the person" }) }) },
+  responses: {
+    200: {
+      description: "Devices, most recently seen first",
+      headers: rateLimitResponseHeaders,
+      content: { "application/json": { schema: z.object({ items: z.array(DeviceSchema) }).openapi("DeviceList") } },
+    },
+    400: problemResponse("user missing or not a GUID", [
+      ["validation_failed", "query.user: Required.", { errors: [{ field: "query.user", code: "invalid_type", message: "Required." }] }],
+    ]),
+    ...commonErrors,
+    ...devicesScopeError,
+  },
+});
+
+const deviceDeleteRoute = createRoute({
+  method: "delete",
+  path: "/v1/devices/{id}",
+  tags: ["devices"],
+  summary: "Remove a push device",
+  description: "On sign-out, or when the person turns notifications off on that device.",
+  security: [{ bearer: [] }],
+  request: { params: z.object({ id: z.uuid() }) },
+  responses: {
+    200: { description: "Removed", headers: rateLimitResponseHeaders, content: { "application/json": { schema: DeviceSchema } } },
+    400: problemResponse("The id is not a UUID", [
+      ["validation_failed", "param.id: Must be a UUID.", { errors: [{ field: "param.id", code: "invalid_format", message: "Must be a UUID." }] }],
+    ]),
+    ...commonErrors,
+    ...devicesScopeError,
+    404: problemResponse("No such device", [["not_found", "Device 8d3e6f1a-2b4c-4d5e-9f60-718293a4b5c6 not found."]]),
+  },
+});
+
+const deviceUnregisterRoute = createRoute({
+  method: "post",
+  path: "/v1/devices/unregister",
+  tags: ["devices"],
+  summary: "Remove a push device by its endpoint",
+  description: "For when the caller only knows the browser's PushSubscription.endpoint (e.g. after pushManager.unsubscribe()).",
+  security: [{ bearer: [] }],
+  request: {
+    body: {
+      required: true,
+      content: { "application/json": { schema: z.object({ endpoint: z.string().min(10).max(2_000) }).openapi("UnregisterDevice") } },
+    },
+  },
+  responses: {
+    200: { description: "Removed", headers: rateLimitResponseHeaders, content: { "application/json": { schema: DeviceSchema } } },
+    400: problemResponse("endpoint missing", [
+      ["validation_failed", "body.endpoint: Required.", { errors: [{ field: "body.endpoint", code: "invalid_type", message: "Required." }] }],
+    ]),
+    ...commonErrors,
+    ...devicesScopeError,
+    404: problemResponse("No device has this endpoint", [["not_found", "No device has this endpoint."]]),
+  },
+});
+
 /** 415 unless the request's Content-Type is one of `types`. */
 function requireContentType(types: string[], detail: string): MiddlewareHandler {
   return async (c, next) => {
@@ -827,6 +1036,13 @@ export function v1Routes(deps: Deps) {
   app.on("POST", "/v1/attachments", requireApiScope("attachments:write"));
   app.on("GET", "/v1/opt-outs", requireApiScope("opt-outs:read"));
   app.on(["POST", "DELETE"], ["/v1/opt-outs", "/v1/opt-outs/:id"], requireApiScope("opt-outs:write"));
+  app.on(["GET", "POST", "DELETE"], ["/v1/devices", "/v1/devices/*", "/v1/push/public-key"], requireApiScope("inbox:proxy"));
+  app.on(
+    "POST",
+    ["/v1/devices", "/v1/devices/unregister"],
+    requireContentType(["application/json"], 'Send the body as JSON with "Content-Type: application/json".'),
+    limitBody(16 * 1024, "The request body"),
+  );
   app.on(
     "POST",
     "/v1/opt-outs",
@@ -940,11 +1156,39 @@ export function v1Routes(deps: Deps) {
     return c.json(removed, 200);
   });
 
+  const pushOn = () => {
+    if (!deps.providers.push) throw new ApiError(409, "push_not_configured", "Push notifications are not configured (PUSH_PROVIDER=none).");
+    return deps.providers.push;
+  };
+
+  app.openapi(pushPublicKeyRoute, async (c) => c.json({ public_key: pushOn().publicKey }, 200));
+
+  app.openapi(deviceRegisterRoute, async (c) => {
+    pushOn();
+    const { device, created } = await registerDevice(deps, c.var.app.id, c.req.valid("json"));
+    return created ? c.json(device, 201) : c.json(device, 200);
+  });
+
+  app.openapi(deviceListRoute, async (c) => c.json({ items: await listDevices(deps, c.req.valid("query").user) }, 200));
+
+  app.openapi(deviceDeleteRoute, async (c) => {
+    const { id } = c.req.valid("param");
+    const removed = await removeDevice(deps, id);
+    if (!removed) throw new ApiError(404, "not_found", `Device ${id} not found.`);
+    return c.json(removed, 200);
+  });
+
+  app.openapi(deviceUnregisterRoute, async (c) => {
+    const removed = await removeDeviceByEndpoint(deps, c.req.valid("json").endpoint.trim());
+    if (!removed) throw new ApiError(404, "not_found", "No device has this endpoint.");
+    return c.json(removed, 200);
+  });
+
   app.openAPIRegistry.registerComponent("securitySchemes", "bearer", {
     type: "http",
     scheme: "bearer",
     description:
-      "App API key (rb_<app>_...). Scopes: messages:send, messages:read, attachments:write, opt-outs:read, opt-outs:write.",
+      "App API key (rb_<app>_...). Scopes: messages:send, messages:read, attachments:write, opt-outs:read, opt-outs:write, inbox:proxy (push devices: only for the app that fronts people; never given by default).",
   });
   app.openAPIRegistry.register("WebhookEvent", WebhookEventSchema);
 
@@ -957,7 +1201,7 @@ export const OPENAPI_INFO = {
     title: "RelayBoss API",
     version: "0.3.0",
     description:
-      "Send WhatsApp, SMS and email notifications through one API.\n\n" +
+      "Send WhatsApp, SMS, email and web push notifications through one API.\n\n" +
       "Every error is `application/problem+json` (RFC 9457) with a stable `code`, a `hint` and the `request_id`; " +
       `see the [error catalogue](${ERROR_DOCS_URL}). ` +
       "Every response carries `X-Request-Id`; authenticated responses carry `RateLimit-*` headers.",

@@ -235,7 +235,7 @@ export const deliveries = pgTable(
     messageId: uuid("message_id")
       .notNull()
       .references(() => messages.id, { onDelete: "cascade" }),
-    channel: text("channel", { enum: ["whatsapp", "sms", "email"] }).notNull(),
+    channel: text("channel", { enum: ["whatsapp", "sms", "email", "push"] }).notNull(),
     provider: text("provider"),
     providerMessageId: text("provider_message_id"),
     status: text("status", {
@@ -472,3 +472,35 @@ export const appWebhookHealth = pgTable("app_webhook_health", {
   alertedAt: timestamp("alerted_at", { withTimezone: true }),
   lastSuccessAt: timestamp("last_success_at", { withTimezone: true }),
 });
+
+/**
+ * Push devices (browser push subscriptions) of people, keyed by Entra object id (lower case). Registered and removed
+ * by the app that owns the service worker (POST/DELETE /v1/devices); a push to `to.user` goes to all of the person's
+ * devices. Removed when the push service says the subscription is gone (404/410).
+ */
+export const pushDevices = pgTable(
+  "push_devices",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    /** Entra object id of the person (lower-case GUID). */
+    userOid: text("user_oid").notNull(),
+    /** App that registered (or last refreshed) the device. */
+    appId: text("app_id")
+      .notNull()
+      .references(() => apps.id, { onDelete: "cascade" }),
+    /** Push service URL of the subscription; unique (one browser profile = one endpoint). */
+    endpoint: text("endpoint").notNull(),
+    /** Subscription keys (base64url): the browser's P-256 public key and the auth secret. */
+    p256dh: text("p256dh").notNull(),
+    auth: text("auth").notNull(),
+    /** Shown to the person, e.g. "Chrome on Android". */
+    label: text("label"),
+    userAgent: text("user_agent"),
+    createdAt: createdAt(),
+    /** Last register/refresh by the app. */
+    lastSeenAt: timestamp("last_seen_at", { withTimezone: true }).notNull().defaultNow(),
+    /** Last push the push service accepted for it. */
+    lastPushedAt: timestamp("last_pushed_at", { withTimezone: true }),
+  },
+  (t) => [uniqueIndex("push_devices_endpoint_idx").on(t.endpoint), index("push_devices_user_idx").on(t.userOid, t.lastSeenAt)],
+);

@@ -1,6 +1,6 @@
 import { OpenAPIHono } from "@hono/zod-openapi";
 import { zValidator } from "@hono/zod-validator";
-import { CHANNELS, resolveEmailLayout } from "@relayboss/shared";
+import { ADDRESS_CHANNELS, CHANNELS, resolveEmailLayout } from "@relayboss/shared";
 import { and, desc, eq, isNull, lt } from "drizzle-orm";
 import { randomBytes } from "node:crypto";
 import { z } from "zod";
@@ -10,7 +10,7 @@ import { adminAuth, userOnly, type AdminEnv } from "../lib/auth";
 import { generateAdminToken, generateApiKey } from "../lib/crypto";
 import { ApiError } from "../lib/errors";
 import { zodHook } from "../lib/validate";
-import { ADMIN_SCOPES, API_KEY_SCOPES } from "../lib/scopes";
+import { ADMIN_SCOPES, API_KEY_SCOPES, DEFAULT_API_KEY_SCOPES } from "../lib/scopes";
 import { pingWebhook } from "../jobs/notify";
 import { appView, listAppsWithSenders } from "../services/admin";
 import { addOptOut, removeOptOut, removeOptOutById } from "../services/opt-outs";
@@ -29,7 +29,7 @@ const appSchema = z.object({
   rateLimitPerMinute: z.number().int().min(1).max(100_000).optional(),
   /** Channels recipients cannot opt out of for this app (opt-outs are ignored on them). */
   optOutLockedChannels: z
-    .array(z.enum(CHANNELS))
+    .array(z.enum(ADDRESS_CHANNELS))
     .max(3)
     .transform((v) => [...new Set(v)])
     .optional(),
@@ -41,7 +41,7 @@ export const optOutSchema = z.object({
   kind: z.enum(["phone", "email"]),
   value: z.string().min(3).max(320),
   app: z.string().max(32).nullable().optional(),
-  channel: z.enum(CHANNELS).nullable().optional(),
+  channel: z.enum(ADDRESS_CHANNELS).nullable().optional(),
   reason: z.string().trim().max(500).optional(),
 });
 
@@ -241,7 +241,7 @@ export function adminRoutes(deps: Deps) {
         "json",
         z.object({
           name: z.string().min(1).max(100),
-          scopes: z.array(z.enum(API_KEY_SCOPES)).min(1).default([...API_KEY_SCOPES]),
+          scopes: z.array(z.enum(API_KEY_SCOPES)).min(1).default([...DEFAULT_API_KEY_SCOPES]),
           allowedChannels: z.array(z.enum(CHANNELS)).min(1).nullable().optional(),
         }),
         zodHook,
@@ -339,7 +339,7 @@ export function adminRoutes(deps: Deps) {
       const channel = c.req.query("channel");
       await removeOptOut(deps, kind, c.req.param("value"), {
         appId: c.req.query("app") || null,
-        channel: (CHANNELS as readonly string[]).includes(channel ?? "") ? (channel as (typeof CHANNELS)[number]) : null,
+        channel: (ADDRESS_CHANNELS as readonly string[]).includes(channel ?? "") ? (channel as (typeof ADDRESS_CHANNELS)[number]) : null,
       });
       return c.json({ ok: true });
     })

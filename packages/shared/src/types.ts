@@ -1,5 +1,12 @@
-export const CHANNELS = ["whatsapp", "sms", "email"] as const;
+export const CHANNELS = ["whatsapp", "sms", "email", "push"] as const;
 export type Channel = (typeof CHANNELS)[number];
+
+/**
+ * Channels addressed by a phone number or an email address: the ones opt-outs and opt-out locks apply to. Push is
+ * addressed to a person's registered devices (by Entra object id); removing the device is how a person stops it.
+ */
+export const ADDRESS_CHANNELS = ["whatsapp", "sms", "email"] as const;
+export type AddressChannel = (typeof ADDRESS_CHANNELS)[number];
 
 export const LANGS = ["dv", "en"] as const;
 export type Lang = (typeof LANGS)[number];

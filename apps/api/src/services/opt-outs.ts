@@ -1,4 +1,4 @@
-import { NOT_OPTED_OUT, normalizeEmail, normalizePhone, type Channel, type OptedOut } from "@relayboss/shared";
+import { NOT_OPTED_OUT, normalizeEmail, normalizePhone, type AddressChannel, type OptedOut } from "@relayboss/shared";
 import { and, desc, eq, ilike, inArray, isNull, or, sql, type SQL } from "drizzle-orm";
 import { apps, contacts, optOuts } from "../db/schema";
 import type { Deps } from "../deps";
@@ -14,7 +14,7 @@ export type OptOutKind = (typeof OPT_OUT_KINDS)[number];
 export type OptOutRow = typeof optOuts.$inferSelect;
 
 /** Channels an address of this kind can be messaged on. */
-export function channelsOf(kind: OptOutKind): Channel[] {
+export function channelsOf(kind: OptOutKind): AddressChannel[] {
   return kind === "email" ? ["email"] : ["whatsapp", "sms"];
 }
 
@@ -35,7 +35,7 @@ export function normaliseOptOut(deps: Pick<Deps, "config">, kind: OptOutKind, va
  * The channel as stored: null for "every channel". An email address has one channel, so its opt-outs are always
  * stored with channel null. A phone opt-out cannot name email.
  */
-export function scopeChannel(kind: OptOutKind, channel: Channel | null | undefined): Channel | null {
+export function scopeChannel(kind: OptOutKind, channel: AddressChannel | null | undefined): AddressChannel | null {
   if (!channel || (kind === "email" && channel === "email")) return null;
   if (!channelsOf(kind).includes(channel)) {
     throw new ApiError(422, "invalid_value", `a ${kind} opt-out cannot be for ${channel}`, {
@@ -49,7 +49,7 @@ export function scopeChannel(kind: OptOutKind, channel: Channel | null | undefin
  * Which channels the matching opt-out rows block, after the app's locked channels (which ignore opt-outs).
  * Rows must already be limited to the recipient and to this app or every app.
  */
-export function effectiveOptOuts(rows: ReadonlyArray<Pick<OptOutRow, "kind" | "channel">>, locked: readonly Channel[] = []): OptedOut {
+export function effectiveOptOuts(rows: ReadonlyArray<Pick<OptOutRow, "kind" | "channel">>, locked: readonly AddressChannel[] = []): OptedOut {
   const out: OptedOut = { ...NOT_OPTED_OUT };
   for (const r of rows) {
     for (const c of r.channel ? [r.channel] : channelsOf(r.kind)) out[c] = true;
@@ -61,7 +61,7 @@ export function effectiveOptOuts(rows: ReadonlyArray<Pick<OptOutRow, "kind" | "c
 /** Opt-outs that apply to this recipient when `appId` sends, per channel. */
 export async function recipientOptOuts(
   deps: Pick<Deps, "db">,
-  app: { id: string; optOutLockedChannels?: readonly Channel[] | null },
+  app: { id: string; optOutLockedChannels?: readonly AddressChannel[] | null },
   phone: string | null,
   email: string | null,
 ): Promise<OptedOut> {
@@ -77,7 +77,7 @@ export async function recipientOptOuts(
 }
 
 /** Is this delivery's recipient opted out of its channel right now (checked again just before sending)? */
-export async function optedOutNow(deps: Pick<Deps, "db">, appId: string, channel: Channel, address: string): Promise<boolean> {
+export async function optedOutNow(deps: Pick<Deps, "db">, appId: string, channel: AddressChannel, address: string): Promise<boolean> {
   const [app] = await deps.db.select({ id: apps.id, optOutLockedChannels: apps.optOutLockedChannels }).from(apps).where(eq(apps.id, appId));
   const locked = app?.optOutLockedChannels ?? [];
   if (locked.includes(channel)) return false;
@@ -96,8 +96,8 @@ export interface OptOutView {
   value: string;
   /** App it applies to; null = every app. */
   app: string | null;
-  /** Channel it applies to; null = every channel the address can get. */
-  channel: Channel | null;
+  /** AddressChannel it applies to; null = every channel the address can get. */
+  channel: AddressChannel | null;
   reason: string | null;
   source: "admin" | "app";
   created_at: string;
@@ -122,7 +122,7 @@ export interface OptOutFilter {
   /** Only opt-outs for every app (app null). Ignored when `app` is given. */
   global?: boolean;
   /** Only opt-outs that block this channel (for it, or for every channel of a matching address). */
-  channel?: Channel;
+  channel?: AddressChannel;
   kind?: OptOutKind;
   /** Recipient, exact (as stored). */
   value?: string;
@@ -229,7 +229,7 @@ export interface NewOptOut {
   /** null/undefined = every app. */
   appId?: string | null;
   /** null/undefined = every channel. */
-  channel?: Channel | null;
+  channel?: AddressChannel | null;
   reason?: string | null;
   source: "admin" | "app";
 }
@@ -292,7 +292,7 @@ export async function removeOptOut(
   deps: Pick<Deps, "db" | "config">,
   kind: OptOutKind,
   value: string,
-  scope: { appId?: string | null; channel?: Channel | null } = {},
+  scope: { appId?: string | null; channel?: AddressChannel | null } = {},
 ) {
   let normalized = value;
   try {
