@@ -1,4 +1,6 @@
 import type { PushMessage, PushProvider } from "@relayboss/providers";
+import type { SQL } from "drizzle-orm";
+import { PgDialect } from "drizzle-orm/pg-core";
 import { describe, expect, it } from "vitest";
 import { createApp } from "../src/app";
 import type { Db } from "../src/db/client";
@@ -30,10 +32,17 @@ const itemId = "c0a8012e-7f3b-4b6e-9d21-2f6a3e9b7c10";
 /** Drizzle stand-in: every select/insert/update/delete takes the next queued result in order; transactions run inline. */
 function scriptDb(results: unknown[][]) {
   const writes: Array<{ op: string; payload: unknown }> = [];
+  const wheres: Array<{ op: string; where: unknown }> = [];
   const chain = (result: unknown, op: string): unknown => {
     const p: unknown = new Proxy(function () {}, {
       get(_t, prop) {
         if (prop === "then") return (ok: (v: unknown) => unknown, fail: (e: unknown) => unknown) => Promise.resolve(result).then(ok, fail);
+        if (prop === "where") {
+          return (w: unknown) => {
+            wheres.push({ op, where: w });
+            return p;
+          };
+        }
         if (prop === "values" || prop === "set") {
           return (v: unknown) => {
             writes.push({ op, payload: v });
@@ -52,7 +61,7 @@ function scriptDb(results: unknown[][]) {
   };
   const db: Record<string, unknown> = { select: next("select"), insert: next("insert"), update: next("update"), delete: next("delete") };
   db.transaction = async (fn: (tx: unknown) => Promise<unknown>) => fn(db);
-  return { db: db as unknown as Db, writes, ops, left: () => results.length };
+  return { db: db as unknown as Db, writes, wheres, ops, left: () => results.length };
 }
 
 function recordingQueue() {
@@ -412,6 +421,71 @@ describe("POST /v1/notifications", () => {
       headers: { authorization: "Bearer rb_helpdesk_x" },
     });
     expect(other.status).toBe(404);
+  });
+
+  it("marks a person's unread items of one group read for the sending app only", async () => {
+    const read = new Date("2026-12-14T10:00:00Z");
+    const second = "c0a8012e-7f3b-4b6e-9d21-2f6a3e9b7c11";
+    const s = scriptDb([
+      [keyRow(["messages:send"])],
+      [itemRow({ readAt: read, groupKey: "conversation-42" }), itemRow({ id: second, readAt: read, groupKey: "conversation-42" })], // marked
+      [{ n: 5 }], // unread elsewhere: not returned to the sending app
+      [{ id: "launcher" }],
+    ]);
+    const q = recordingQueue();
+    const res = await createApp(testDeps({ db: s.db, queue: q.queue })).request("/v1/notifications/read", {
+      method: "POST",
+      headers: { authorization: "Bearer rb_helpdesk_x", "content-type": "application/json" },
+      body: JSON.stringify({ user: oid.toUpperCase(), group: " conversation-42 " }),
+    });
+    expect(res.status).toBe(200);
+    expect(await res.json()).toEqual({ marked: 2 });
+    // One inbox.read per item to the front app, like read-all.
+    expect(q.jobs.map((j) => j.options)).toEqual([
+      { singletonKey: `${itemId}:inbox.read:launcher` },
+      { singletonKey: `${second}:inbox.read:launcher` },
+    ]);
+    expect(q.jobs[0]!.data).toMatchObject({ type: "inbox.read", appId: "launcher", user: oid, unreadCount: 5 });
+    // The update is scoped to this person, the calling app, the group and unread items.
+    const update = s.wheres.find((w) => w.op === "update")!;
+    const query = new PgDialect().sqlToQuery(update.where as SQL);
+    expect(query.sql).toContain('"inbox_items"."app_id" = $');
+    expect(query.sql).toContain('"inbox_items"."group_key" = $');
+    expect(query.sql).toContain('"inbox_items"."read_at" is null');
+    expect(query.params).toEqual(expect.arrayContaining([oid, "helpdesk", "conversation-42"]));
+  });
+
+  it("marks a group read again as 0 with no events", async () => {
+    const q = recordingQueue();
+    const s = scriptDb([[keyRow(["messages:send"])], [], [{ n: 0 }]]);
+    const res = await createApp(testDeps({ db: s.db, queue: q.queue })).request("/v1/notifications/read", {
+      method: "POST",
+      headers: { authorization: "Bearer rb_helpdesk_x", "content-type": "application/json" },
+      body: JSON.stringify({ user: oid, group: "conversation-42" }),
+    });
+    expect(res.status).toBe(200);
+    expect(await res.json()).toEqual({ marked: 0 });
+    expect(q.jobs).toEqual([]);
+  });
+
+  it("refuses a group read without messages:send, or without user or group", async () => {
+    const denied = await createApp(testDeps({ db: scriptDb([[keyRow(["inbox:proxy"])]]).db })).request("/v1/notifications/read", {
+      method: "POST",
+      headers: { authorization: "Bearer rb_helpdesk_x", "content-type": "application/json" },
+      body: JSON.stringify({ user: oid, group: "conversation-42" }),
+    });
+    expect(denied.status).toBe(403);
+    expect(await denied.json()).toMatchObject({ required_scope: "messages:send" });
+
+    for (const body of [{ user: oid }, { group: "conversation-42" }, { user: "nope", group: "conversation-42" }, { user: oid, group: " " }]) {
+      const bad = await createApp(testDeps({ db: scriptDb([[keyRow(["messages:send"])]]).db })).request("/v1/notifications/read", {
+        method: "POST",
+        headers: { authorization: "Bearer rb_helpdesk_x", "content-type": "application/json" },
+        body: JSON.stringify(body),
+      });
+      expect(bad.status).toBe(400);
+      expect(await bad.json()).toMatchObject({ code: "validation_failed" });
+    }
   });
 
   it("reads a notification back with messages:read", async () => {

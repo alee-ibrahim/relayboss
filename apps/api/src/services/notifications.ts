@@ -269,6 +269,20 @@ export async function markNotificationRead(deps: Pick<Deps, "db" | "config" | "q
   return notificationView(viewMessage(deps, full), { ...item, readAt: new Date(read.item.read_at!) });
 }
 
+/**
+ * The sending app marks all of a person's unread items from this app with this group read (the person read the
+ * conversation in the app). Only `marked` comes back: the person's unread count over other apps is not the app's.
+ */
+export async function markNotificationGroupRead(
+  deps: Pick<Deps, "db" | "queue">,
+  appId: string,
+  user: string,
+  group: string,
+): Promise<{ marked: number }> {
+  const { marked } = await markAllRead(deps, user, appId, group);
+  return { marked };
+}
+
 // ---------------------------------------------------------------------------------------------------------------
 // Inbox
 
@@ -372,15 +386,17 @@ export async function markRead(
   return { item: inboxItemView(row.i, row.appName), unread_count: unread };
 }
 
-/** Mark all of a person's unread items read, or one app's. */
+/** Mark all of a person's unread items read, or one app's (and, with `group`, only that group of the app). */
 export async function markAllRead(
   deps: Pick<Deps, "db" | "queue">,
   user: string,
   app?: string,
+  group?: string,
 ): Promise<{ marked: number; unread_count: number }> {
   const oid = personOf(user);
   const where = [eq(inboxItems.userOid, oid), isNull(inboxItems.readAt)];
   if (app) where.push(eq(inboxItems.appId, app));
+  if (group !== undefined) where.push(eq(inboxItems.groupKey, group));
   const marked = await deps.db
     .update(inboxItems)
     .set({ readAt: new Date() })
