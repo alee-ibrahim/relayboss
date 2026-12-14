@@ -167,7 +167,7 @@ const contactsRoute = createRoute({
   method: "get",
   path: "/contacts",
   tags: ["admin"],
-  summary: "Contacts (address book): name, phone, email, organisation, notes, WhatsApp lookup and WhatsApp confirmed; A-Z by name",
+  summary: "Contacts (address book): name, phone, email, organisation, notes, Entra object id, WhatsApp lookup and WhatsApp confirmed; A-Z by name",
   security,
   request: { query: ContactListQuery },
   responses: { 200: json(ContactListSchema, "Contacts"), ...errors },
@@ -184,10 +184,10 @@ const optOutsRoute = createRoute({
 });
 
 const contactNotFound = problemResponse("Unknown contact", [["not_found", "contact not found"]]);
-const contactConflict = problemResponse("Another contact has this phone number or email address", [
+const contactConflict = problemResponse("Another contact has this phone number, email address or Entra object id", [
   ["contact_exists", "Alex Morgan already has this phone number.", { contact_id: "6f1c2b9e-0000-4000-8000-000000000001" }],
 ]);
-const contactInvalid = problemResponse("Invalid phone number or email address, or neither given", [["invalid_value", "Not a valid phone number."]]);
+const contactInvalid = problemResponse("Invalid phone number, email address or Entra object id, or neither phone nor email given", [["invalid_value", "Not a valid phone number."]]);
 const contactId = z.object({ id: z.uuid() });
 
 const contactRoute = createRoute({

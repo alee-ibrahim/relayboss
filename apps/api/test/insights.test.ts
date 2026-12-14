@@ -169,6 +169,7 @@ const messageRow = {
   content: { subject: "Visitor", text: "Alex replied to #1042." },
   toPhone: "9607771234",
   toEmail: null,
+  toUser: null,
   requestedChannels: "auto",
   smsFallback: true,
   senders: { sms: "Example" },

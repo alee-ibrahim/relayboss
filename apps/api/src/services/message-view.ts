@@ -63,7 +63,8 @@ export interface MessageView {
   /** The email subject, when there was one (null once redacted). */
   subject: string | null;
   status: PublicStatus;
-  to: { phone: string | null; email: string | null };
+  /** Recipient as normalized; `user` is the Entra object id when the app sent `to.user`. */
+  to: { phone: string | null; email: string | null; user: string | null };
   /** Routing decision per channel with its reason; `sender` on channels that send. */
   plan: Array<PlanEntry & { sender?: string | null }>;
   channels: ChannelView[];
@@ -261,7 +262,7 @@ export function buildMessageView(
     app: m.appId,
     subject: m.content?.subject ?? null,
     status: overallStatus(liveStatuses),
-    to: { phone: m.toPhone, email: m.toEmail },
+    to: { phone: m.toPhone, email: m.toEmail, user: m.toUser ?? null },
     plan,
     channels,
     created_at: m.createdAt.toISOString(),

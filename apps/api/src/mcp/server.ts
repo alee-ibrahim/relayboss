@@ -114,15 +114,16 @@ export function mcpTools(deps: Deps): McpTool[] {
       name: "list_contacts",
       title: "List contacts",
       description:
-        "The address book, A-Z by name: name, phone, email, organisation, notes, the last WhatsApp lookup of the number " +
-        "and whether an admin marked it WhatsApp confirmed (no missing-receipt backup SMS). Filter by q (name, organisation, " +
-        "email or digits of the number), whatsapp_confirmed or on_whatsapp.",
+        "The address book, A-Z by name: name, phone, email, organisation, notes, Entra object id, the last WhatsApp lookup of " +
+        "the number and whether an admin marked it WhatsApp confirmed (no missing-receipt backup SMS). Filter by q (name, " +
+        "organisation, email or digits of the number), whatsapp_confirmed, on_whatsapp or entra_oid.",
       scope: "admin:read",
       readOnly: true,
       inputSchema: z.object({
         q: z.string().trim().max(200).optional().describe("Name, organisation or email (substring), or digits of the phone number"),
         whatsapp_confirmed: z.boolean().optional(),
         on_whatsapp: z.boolean().optional(),
+        entra_oid: z.string().trim().max(64).optional().describe("Only the contact with this Entra object id"),
         limit: z.number().int().min(1).max(500).default(100),
       }),
       run: async (args) => listContacts(deps, args),
@@ -141,7 +142,7 @@ export function mcpTools(deps: Deps): McpTool[] {
       title: "Create contact",
       description:
         "Add a contact: a name and a phone number, an email address or both (normalised; each can belong to one contact only). " +
-        "Organisation and notes are optional.",
+        "Organisation, notes and the person's Entra object id (a GUID, unique; apps can then send with to.user) are optional.",
       scope: "admin:write",
       readOnly: false,
       inputSchema: z.object({
@@ -150,6 +151,7 @@ export function mcpTools(deps: Deps): McpTool[] {
         email: z.string().max(254).optional(),
         organisation: z.string().max(200).optional(),
         notes: z.string().max(2000).optional(),
+        entra_oid: z.string().max(64).optional(),
       }),
       run: async (args, who) => createContact(deps, args, who.name ?? who.sub),
     }),
@@ -157,7 +159,7 @@ export function mcpTools(deps: Deps): McpTool[] {
       name: "update_contact",
       title: "Update contact",
       description:
-        "Change a contact by id. Fields left out stay as they are; an empty string clears phone, email, organisation or notes " +
+        "Change a contact by id. Fields left out stay as they are; an empty string clears phone, email, organisation, notes or entra_oid " +
         "(a contact keeps a phone or an email). A new phone number unticks WhatsApp confirmed; use set_whatsapp_confirmed to tick it.",
       scope: "admin:write",
       readOnly: false,
@@ -168,6 +170,7 @@ export function mcpTools(deps: Deps): McpTool[] {
         email: z.string().max(254).optional(),
         organisation: z.string().max(200).optional(),
         notes: z.string().max(2000).optional(),
+        entra_oid: z.string().max(64).optional(),
       }),
       run: async ({ id, ...patch }, who) => updateContact(deps, id, patch, who.name ?? who.sub),
     }),
@@ -270,7 +273,11 @@ export function mcpTools(deps: Deps): McpTool[] {
       readOnly: false,
       inputSchema: z.object({
         app: z.string().min(1).max(32),
-        to: z.object({ phone: z.string().min(3).max(32).optional(), email: z.email().optional() }),
+        to: z.object({
+          phone: z.string().min(3).max(32).optional(),
+          email: z.email().optional(),
+          user: z.string().max(64).optional().describe("Entra object id: sends to that contact's phone and email"),
+        }),
         content: z.object({
           subject: z.string().min(1).max(300).optional(),
           text: z.string().min(1).max(10_000),

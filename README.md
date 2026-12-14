@@ -193,7 +193,8 @@ curl -X POST https://relayboss.example.com/v1/opt-outs \
 ### Contacts
 
 The admin's address book: a name, a phone number and/or an email address (normalised; each belongs to one contact
-only), organisation and notes. Contacts are for admins; apps keep sending to plain numbers and addresses.
+only), organisation, notes and an optional Microsoft Entra ID object id (`entra_oid`, a GUID; stored lower case,
+unique). Apps send to plain numbers and addresses, or to a person by Entra object id (below).
 
 - The message log shows the contact's name next to a recipient that matches a contact's phone or email.
 - The *Opt-outs* page (and `GET /admin/api/opt-outs`, MCP `list_opt_outs`) shows the contact with the opted-out
@@ -205,6 +206,12 @@ only), organisation and notes. Contacts are for admins; apps keep sending to pla
   *WhatsApp confirmed*, so the number gets backup SMS again.
 - Admin API: `GET/POST /admin/api/contacts`, `GET/PATCH/DELETE /admin/api/contacts/{id}`; MCP: `list_contacts`,
   `get_contact`, `create_contact`, `update_contact`, `delete_contact`, `set_whatsapp_confirmed`.
+- **Sending to a person:** `"to": { "user": "<Entra object id>" }` on `POST /v1/messages` sends to the phone number
+  and email address of the contact with that id; routing, opt-outs and `channels` work exactly as if the app had given
+  them. A `to.phone` or `to.email` next to `to.user` takes the place of the contact's own. No contact with the id is
+  `422 unknown_user`. The message shows the id as `to.user`. Apps never read the address book itself.
+- Set the id with `entra_oid` on `POST/PATCH /admin/api/contacts` or MCP `create_contact` / `update_contact`
+  (`""` clears it); find a contact by it with `GET /admin/api/contacts?entra_oid=` or MCP `list_contacts`.
 - WhatsApp lookups stay a separate cache (`whatsapp_contacts`); a number shows up as a contact only when an admin
   adds it. Upgrading from 0.6 moves every number someone ticked or unticked *WhatsApp confirmed* on into contacts
   (without a name).
@@ -330,7 +337,7 @@ message with `Idempotent-Replayed: true`; the same key with a different body is 
   "app": "helpdesk",
   "subject": "Ticket #1042 updated",
   "status": "queued",
-  "to": { "phone": "9607771234", "email": "host@example.com" },
+  "to": { "phone": "9607771234", "email": "host@example.com", "user": null },
   "plan": [
     { "channel": "whatsapp", "decision": "send", "reason_code": "on_whatsapp",
       "reason": "The number is on WhatsApp (checked 2026-12-05).", "sender": "main" },

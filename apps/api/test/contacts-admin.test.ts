@@ -6,6 +6,8 @@ import {
   contactView,
   createContact,
   deleteContact,
+  normaliseEntraOid,
+  recipientByEntraOid,
   setWhatsappConfirmed,
   updateContact,
 } from "../src/services/contacts";
@@ -44,6 +46,7 @@ const row = (over: Record<string, unknown> = {}) => ({
   email: null as string | null,
   organisation: null,
   notes: null,
+  entraOid: null as string | null,
   whatsappConfirmed: false,
   whatsappConfirmedBy: null as string | null,
   whatsappConfirmedAt: null as Date | null,
@@ -134,6 +137,55 @@ describe("updateContact", () => {
   it("404s an unknown contact", async () => {
     await expect(updateContact(testDeps({ db: scriptDb([[]]).db }), cid, { name: "X" }, "ops")).rejects.toMatchObject({ status: 404 });
     await expect(deleteContact(testDeps({ db: scriptDb([[]]).db }), cid)).rejects.toMatchObject({ status: 404 });
+  });
+});
+
+const oid = "3F1C2B9E-0000-4000-8000-0000000000C1";
+
+describe("Entra object id", () => {
+  it("is a GUID, stored lower case; blank clears it", () => {
+    expect(normaliseEntraOid(` ${oid} `)).toBe(oid.toLowerCase());
+    expect(normaliseEntraOid("")).toBeNull();
+    expect(normaliseEntraOid(undefined)).toBeUndefined();
+    expect(() => normaliseEntraOid("alex@example.com")).toThrow(expect.objectContaining({ status: 422, code: "invalid_value" }));
+  });
+
+  it("is saved on create and shown on the contact", async () => {
+    const created = row({ entraOid: oid.toLowerCase() });
+    const s = scriptDb([[], [created], [{ c: created, w: noLookup }]]);
+    const c = await createContact(testDeps({ db: s.db }), { name: "Alex", phone: "7771234", entra_oid: oid }, "dev");
+    expect(s.writes[0]).toEqual({ op: "insert", payload: expect.objectContaining({ entraOid: oid.toLowerCase() }) });
+    expect(c.entra_oid).toBe(oid.toLowerCase());
+  });
+
+  it("belongs to one contact only", async () => {
+    const s = scriptDb([[{ id: "other", name: "Ali", phone: "9607654321", email: null, entraOid: oid.toLowerCase() }]]);
+    await expect(createContact(testDeps({ db: s.db }), { name: "Alex", phone: "7771234", entra_oid: oid }, "dev")).rejects.toMatchObject({
+      status: 409,
+      code: "contact_exists",
+      message: "Ali already has this Entra object id.",
+    });
+  });
+
+  it("is cleared on update with an empty string", async () => {
+    const before = row({ entraOid: oid.toLowerCase() });
+    const s = scriptDb([[{ c: before, w: noLookup }], [], [{ c: row(), w: noLookup }]]);
+    await updateContact(testDeps({ db: s.db }), cid, { entra_oid: "" }, "ops");
+    expect(s.writes).toEqual([{ op: "update", payload: expect.objectContaining({ entraOid: null }) }]);
+  });
+
+  it("resolves a send to.user to the contact's phone and email", async () => {
+    const s = scriptDb([[{ phone: "9607771234", email: "alex@example.com" }]]);
+    expect(await recipientByEntraOid(testDeps({ db: s.db }), oid)).toEqual({
+      oid: oid.toLowerCase(),
+      phone: "9607771234",
+      email: "alex@example.com",
+    });
+  });
+
+  it("422s a to.user no contact has, or that is not a GUID", async () => {
+    await expect(recipientByEntraOid(testDeps({ db: scriptDb([[]]).db }), oid)).rejects.toMatchObject({ status: 422, code: "unknown_user" });
+    await expect(recipientByEntraOid(testDeps({ db: scriptDb([]).db }), "nobody")).rejects.toMatchObject({ status: 422 });
   });
 });
 

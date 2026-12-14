@@ -150,6 +150,7 @@ export const MessageDetailSchema = z
     updated_at: z.string(),
     to_phone: z.string().nullable(),
     to_email: z.string().nullable(),
+    to_user: z.string().nullable().openapi({ description: "Entra object id the app addressed (to.user), if any" }),
     contact: ContactRefSchema,
     requested_channels: z.union([z.literal("auto"), z.array(z.string())]),
     sms_fallback: z.boolean(),
@@ -423,6 +424,7 @@ export const ContactListQuery = z.object({
     .openapi({ description: "Name, organisation or email address (substring, any case), or digits anywhere in the phone number" }),
   whatsapp_confirmed: boolParam.openapi({ description: "Only contacts an admin marked WhatsApp confirmed (true) or not (false)" }),
   on_whatsapp: boolParam.openapi({ description: "Only contacts whose number the last lookup found on WhatsApp (true) or not (false)" }),
+  entra_oid: z.string().trim().max(64).optional().openapi({ description: "Only the contact with this Entra object id (any case)" }),
   limit: z.coerce.number().int().min(1).max(500).default(200),
 });
 
@@ -434,6 +436,9 @@ export const ContactSchema = z
     email: z.string().nullable().openapi({ description: "Email address, lower case" }),
     organisation: z.string().nullable(),
     notes: z.string().nullable(),
+    entra_oid: z.string().nullable().openapi({
+      description: "Microsoft Entra ID object id of the person (lower case GUID); apps can send to it with to.user",
+    }),
     whatsapp: z
       .object({
         on_whatsapp: z.boolean().openapi({ description: "Last WhatsApp lookup result" }),
@@ -505,6 +510,7 @@ export const ContactCreateInput = z
     email: text(254),
     organisation: text(200),
     notes: text(2000),
+    entra_oid: text(64).openapi({ description: "Entra object id (a GUID; stored lower case, unique). Lets apps send with to.user." }),
     whatsapp_confirmed: z.boolean().optional().openapi({ description: "Tick WhatsApp confirmed (needs a phone number)" }),
   })
   .openapi("ContactCreate");
@@ -516,6 +522,7 @@ export const ContactUpdateInput = z
     email: text(254),
     organisation: text(200),
     notes: text(2000),
+    entra_oid: text(64).openapi({ description: "Entra object id (a GUID); null or \"\" clears it" }),
     whatsapp_confirmed: z.boolean().optional().openapi({
       description: "Tick or untick WhatsApp confirmed: no missing-receipt backup SMS for WhatsApp messages the server accepted (also those already waiting)",
     }),

@@ -191,6 +191,7 @@ export async function getMessageLogDetail(deps: Pick<Deps, "db" | "config">, id:
     updated_at: m.updatedAt.toISOString(),
     to_phone: m.toPhone,
     to_email: m.toEmail,
+    to_user: m.toUser,
     contact,
     requested_channels: m.requestedChannels,
     sms_fallback: m.smsFallback,
