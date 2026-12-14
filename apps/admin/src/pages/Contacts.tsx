@@ -99,7 +99,7 @@ export function ContactsPage() {
             aria-label="Search contacts"
             type="search"
             className="text-base md:text-sm"
-            placeholder="Search name, phone or email"
+            placeholder="Search name, phone, email or Entra id"
             value={q}
             onChange={(e) => setSearch(e.target.value)}
           />

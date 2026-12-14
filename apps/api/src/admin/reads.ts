@@ -6,11 +6,17 @@ import { problemResponse } from "../lib/problem-schema";
 import { zodHook } from "../lib/validate";
 import { getBreakdown, getChannelStats, getVolume } from "../services/analytics";
 import { getRatesView, recalculateEstimates, resetRates, saveRates } from "../services/cost";
-import { createContact, deleteContact, getContact, listContacts, setWhatsappConfirmed, updateContact } from "../services/contacts";
+import { contactEntraOid, createContact, deleteContact, getContact, listContacts, setWhatsappConfirmed, updateContact } from "../services/contacts";
 import { costMonthCsv, getCostSummary } from "../services/cost-analytics";
 import { getMessageLogDetail, listMessages } from "../services/message-log";
+import { listInbox } from "../services/notifications";
 import { listOptOutsForAdmin } from "../services/opt-outs";
+import { listDevices, removeDevice } from "../services/push";
 import {
+  AdminInboxQuery,
+  AdminInboxSchema,
+  AdminPushDeviceListSchema,
+  AdminPushDeviceSchema,
   AnalyticsQuery,
   BreakdownSchema,
   ChannelStatsSchema,
@@ -250,6 +256,40 @@ const confirmContactRoute = createRoute({
   },
 });
 
+const contactDevicesRoute = createRoute({
+  method: "get",
+  path: "/contacts/{id}/devices",
+  tags: ["admin"],
+  summary: "The contact's push devices (by its Entra object id), most recently seen first; empty without an Entra object id",
+  security,
+  request: { params: contactId },
+  responses: { 200: json(AdminPushDeviceListSchema, "Devices"), ...errors, 404: contactNotFound },
+});
+
+const removeContactDeviceRoute = createRoute({
+  method: "delete",
+  path: "/contacts/{id}/devices/{deviceId}",
+  tags: ["admin"],
+  summary: "Remove one of the contact's push devices (it gets no more pushes until the app registers it again)",
+  security,
+  request: { params: contactId.extend({ deviceId: z.uuid() }) },
+  responses: {
+    200: json(AdminPushDeviceSchema, "The removed device"),
+    ...writeErrors,
+    404: problemResponse("Unknown contact, or not one of its devices", [["not_found", "device not found"]]),
+  },
+});
+
+const contactInboxRoute = createRoute({
+  method: "get",
+  path: "/contacts/{id}/inbox",
+  tags: ["admin"],
+  summary: "The contact's notification inbox (by its Entra object id), newest first, cursor-paged; read only (nothing is marked read)",
+  security,
+  request: { params: contactId, query: AdminInboxQuery },
+  responses: { 200: json(AdminInboxSchema, "A page of the inbox"), ...errors, 404: contactNotFound },
+});
+
 /**
  * Documented admin endpoints (message log, analytics, cost rates), documented in /openapi.json under "admin".
  * Mounted inside adminRoutes, so they share its authentication: a signed-in admin or an admin token with admin:read.
@@ -296,6 +336,25 @@ export function adminReadRoutes(deps: Deps) {
     })
     .openapi(contactsRoute, async (c) => c.json(await listContacts(deps, c.req.valid("query")), 200))
     .openapi(contactRoute, async (c) => c.json(await getContact(deps, c.req.valid("param").id), 200))
+    .openapi(contactDevicesRoute, async (c) => {
+      const oid = await contactEntraOid(deps, c.req.valid("param").id);
+      return c.json({ items: oid ? await listDevices(deps, oid) : [] }, 200);
+    })
+    .openapi(removeContactDeviceRoute, async (c) => {
+      const { id, deviceId } = c.req.valid("param");
+      const oid = await contactEntraOid(deps, id);
+      const owned = oid ? (await listDevices(deps, oid)).some((d) => d.id === deviceId) : false;
+      const removed = owned ? await removeDevice(deps, deviceId) : null;
+      if (!removed) throw new ApiError(404, "not_found", "device not found");
+      c.set("auditDetail", { contact: id, removedDevice: removed.id, label: removed.label, pushService: removed.push_service });
+      return c.json(removed, 200);
+    })
+    .openapi(contactInboxRoute, async (c) => {
+      const oid = await contactEntraOid(deps, c.req.valid("param").id);
+      const q = c.req.valid("query");
+      if (!oid) return c.json({ items: [], unread_count: 0, next_cursor: null }, 200);
+      return c.json(await listInbox(deps, { user: oid, limit: q.limit, cursor: q.cursor }), 200);
+    })
     .openapi(createContactRoute, async (c) => {
       const contact = await createContact(deps, c.req.valid("json"), adminName(c.var.admin));
       c.set("auditDetail", { contact: contact.id, created: true });

@@ -229,6 +229,7 @@ export const messages = pgTable(
     index("messages_status_created_idx").on(t.status, t.createdAt),
     index("messages_phone_created_idx").on(t.toPhone, t.createdAt),
     index("messages_email_created_idx").on(t.toEmail, t.createdAt),
+    index("messages_user_created_idx").on(t.toUser, t.createdAt),
     index("messages_idempotency_key_idx").on(t.idempotencyKey),
   ],
 );

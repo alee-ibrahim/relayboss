@@ -262,3 +262,91 @@ describe("admin contacts API", () => {
     });
   });
 });
+
+const personOid = "3f2a8c10-5b6d-4e7f-8a9b-0c1d2e3f4a5b";
+
+describe("contactsByRecipient by Entra object id", () => {
+  it("matches to.user before email and phone", async () => {
+    const s = scriptDb([
+      [
+        { id: "a", name: "Alex", phone: "12025550101", email: null, entraOid: null },
+        { id: "b", name: "Sam", phone: null, email: "sam@example.com", entraOid: personOid },
+      ],
+    ]);
+    const find = await contactsByRecipient(testDeps({ db: s.db }), ["12025550101"], [null], [personOid]);
+    expect(find("12025550101", null, personOid)).toEqual({ id: "b", name: "Sam" });
+    expect(find("12025550101", null, null)).toEqual({ id: "a", name: "Alex" });
+  });
+});
+
+const deviceRow = (over: Record<string, unknown> = {}) => ({
+  id: "7a1b2c3d-0000-4000-8000-0000000000d1",
+  userOid: personOid,
+  appId: "launcher",
+  endpoint: "https://push.example.com/send/abc",
+  p256dh: "k",
+  auth: "a",
+  label: "Firefox on Linux",
+  userAgent: null,
+  createdAt: t0,
+  lastSeenAt: t0,
+  lastPushedAt: null,
+  ...over,
+});
+
+describe("admin person view (devices and inbox)", () => {
+  it("lists the contact's devices without the endpoint, and nothing without an Entra object id", async () => {
+    const s = scriptDb([[{ entraOid: personOid }], [deviceRow()]]);
+    const res = await createApp(testDeps({ db: s.db })).request(`/admin/api/contacts/${cid}/devices`);
+    expect(res.status).toBe(200);
+    const body = (await res.json()) as { items: Array<Record<string, unknown>> };
+    expect(body.items).toEqual([expect.objectContaining({ label: "Firefox on Linux", push_service: "push.example.com", last_pushed_at: null })]);
+    expect(JSON.stringify(body)).not.toContain("/send/abc");
+
+    const none = scriptDb([[{ entraOid: null }]]);
+    const empty = await createApp(testDeps({ db: none.db })).request(`/admin/api/contacts/${cid}/devices`);
+    expect(await empty.json()).toEqual({ items: [] });
+    expect((await createApp(testDeps({ db: scriptDb([[]]).db })).request(`/admin/api/contacts/${cid}/devices`)).status).toBe(404);
+  });
+
+  it("removes only a device of that person", async () => {
+    const d = deviceRow();
+    const s = scriptDb([[{ entraOid: personOid }], [d], [d]]);
+    const ok = await createApp(testDeps({ db: s.db })).request(`/admin/api/contacts/${cid}/devices/${d.id}`, { method: "DELETE" });
+    expect(ok.status).toBe(200);
+    expect(s.writes).toEqual([{ op: "insert", payload: expect.objectContaining({ detail: expect.objectContaining({ removedDevice: d.id }) }) }]);
+    expect(s.left()).toBe(0);
+
+    const other = scriptDb([[{ entraOid: personOid }], [deviceRow({ id: "7a1b2c3d-0000-4000-8000-0000000000d2" })]]);
+    const res = await createApp(testDeps({ db: other.db })).request(`/admin/api/contacts/${cid}/devices/${d.id}`, { method: "DELETE" });
+    expect(res.status).toBe(404);
+  });
+
+  it("pages the inbox newest first with the unread count", async () => {
+    const item = {
+      id: "8b2c3d4e-0000-4000-8000-0000000000e1",
+      userOid: personOid,
+      appId: "helpdesk",
+      messageId: "9c3d4e5f-0000-4000-8000-0000000000f1",
+      kind: "ticket_assigned",
+      approval: true,
+      title: "Ticket assigned",
+      text: "A ticket needs your review.",
+      link: "https://helpdesk.example.com/t/1",
+      groupKey: null,
+      sensitive: false,
+      createdAt: t0,
+      readAt: null,
+      redactedAt: null,
+    };
+    const s = scriptDb([[{ entraOid: personOid }], [{ i: item, appName: "Helpdesk" }], [{ n: 3 }]]);
+    const res = await createApp(testDeps({ db: s.db })).request(`/admin/api/contacts/${cid}/inbox?limit=5`);
+    expect(res.status).toBe(200);
+    expect(await res.json()).toEqual({
+      items: [expect.objectContaining({ app_name: "Helpdesk", approval: true, read_at: null, link: "https://helpdesk.example.com/t/1" })],
+      unread_count: 3,
+      next_cursor: null,
+    });
+    expect((await createApp(testDeps({ db: scriptDb([]).db })).request(`/admin/api/contacts/${cid}/inbox?limit=0`)).status).toBe(400);
+  });
+});

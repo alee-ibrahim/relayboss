@@ -48,7 +48,7 @@ function selectWithLookup(deps: Pick<Deps, "db">) {
 const escapeLike = (s: string) => s.replace(/[\\%_]/g, (m) => `\\${m}`);
 
 export interface ContactFilter {
-  /** Name, organisation or email (substring, any case), or digits anywhere in the phone number. */
+  /** Name, organisation, email or Entra object id (substring, any case), or digits anywhere in the phone number. */
   q?: string;
   whatsapp_confirmed?: boolean;
   on_whatsapp?: boolean;
@@ -62,7 +62,7 @@ export async function listContacts(deps: Pick<Deps, "db">, f: ContactFilter = {}
   const q = f.q?.trim();
   if (q) {
     const text = `%${escapeLike(q)}%`;
-    const any: SQL[] = [ilike(contacts.name, text), ilike(contacts.organisation, text), ilike(contacts.email, text)];
+    const any: SQL[] = [ilike(contacts.name, text), ilike(contacts.organisation, text), ilike(contacts.email, text), ilike(contacts.entraOid, text)];
     const digits = q.replace(/\D/g, "");
     if (digits.length >= 3) any.push(sql`${contacts.phone} like ${`%${digits}%`}`);
     conds.push(or(...any)!);
@@ -84,7 +84,7 @@ async function findContact(deps: Pick<Deps, "db">, id: string) {
   return row;
 }
 
-/** One contact with its opt-outs (by its phone and email, every scope) and the latest messages to it. */
+/** One contact with its opt-outs (by its phone and email, every scope) and the latest messages to it (phone, email or to.user). */
 export async function getContact(deps: Pick<Deps, "db" | "config">, id: string, opts: { messages?: number } = {}) {
   const row = await findContact(deps, id);
   const c = row.c;
@@ -93,6 +93,7 @@ export async function getContact(deps: Pick<Deps, "db" | "config">, id: string, 
   const to: SQL[] = [];
   if (c.phone) to.push(eq(messages.toPhone, c.phone));
   if (c.email) to.push(eq(messages.toEmail, c.email));
+  if (c.entraOid) to.push(eq(messages.toUser, c.entraOid));
   const recent = await listMessages(deps, { limit: opts.messages ?? 10 }, or(...to));
   return {
     ...contactView(c, row.w),
@@ -101,6 +102,13 @@ export async function getContact(deps: Pick<Deps, "db" | "config">, id: string, 
   };
 }
 export type ContactDetail = Awaited<ReturnType<typeof getContact>>;
+
+/** A contact's Entra object id (null when it has none); 404 for an unknown contact. */
+export async function contactEntraOid(deps: Pick<Deps, "db">, id: string): Promise<string | null> {
+  const [row] = await deps.db.select({ entraOid: contacts.entraOid }).from(contacts).where(eq(contacts.id, id));
+  if (!row) throw new ApiError(404, "not_found", "contact not found");
+  return row.entraOid;
+}
 
 export interface ContactInput {
   name?: string | null;
@@ -334,27 +342,37 @@ export interface ContactRef {
   name: string | null;
 }
 
-/** Contacts for message recipients, found by phone and by email (a match by email wins). */
+/** Contacts for message recipients, found by Entra object id (to.user), email and phone, in that order. */
 export async function contactsByRecipient(
   deps: Pick<Deps, "db">,
   phones: ReadonlyArray<string | null>,
   emails: ReadonlyArray<string | null>,
-): Promise<(phone: string | null, email: string | null) => ContactRef | null> {
-  const ps = [...new Set(phones.filter((p): p is string => Boolean(p)))];
-  const es = [...new Set(emails.filter((e): e is string => Boolean(e)))];
+  users: ReadonlyArray<string | null> = [],
+): Promise<(phone: string | null, email: string | null, user?: string | null) => ContactRef | null> {
+  const uniq = (xs: ReadonlyArray<string | null>) => [...new Set(xs.filter((x): x is string => Boolean(x)))];
+  const ps = uniq(phones);
+  const es = uniq(emails);
+  const us = uniq(users);
   const who: SQL[] = [];
   if (ps.length) who.push(inArray(contacts.phone, ps));
   if (es.length) who.push(inArray(contacts.email, es));
+  if (us.length) who.push(inArray(contacts.entraOid, us));
   const rows = who.length
-    ? await deps.db.select({ id: contacts.id, name: contacts.name, phone: contacts.phone, email: contacts.email }).from(contacts).where(or(...who))
+    ? await deps.db
+        .select({ id: contacts.id, name: contacts.name, phone: contacts.phone, email: contacts.email, entraOid: contacts.entraOid })
+        .from(contacts)
+        .where(or(...who))
     : [];
   const byPhone = new Map<string, ContactRef>();
   const byEmail = new Map<string, ContactRef>();
+  const byUser = new Map<string, ContactRef>();
   for (const r of rows ?? []) {
     if (r.phone) byPhone.set(r.phone, { id: r.id, name: r.name });
     if (r.email) byEmail.set(r.email, { id: r.id, name: r.name });
+    if (r.entraOid) byUser.set(r.entraOid, { id: r.id, name: r.name });
   }
-  return (phone, email) => (email ? byEmail.get(email) : undefined) ?? (phone ? byPhone.get(phone) : undefined) ?? null;
+  return (phone, email, user) =>
+    (user ? byUser.get(user) : undefined) ?? (email ? byEmail.get(email) : undefined) ?? (phone ? byPhone.get(phone) : undefined) ?? null;
 }
 
 /**

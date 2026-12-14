@@ -79,6 +79,12 @@ export type AppList = InferResponseType<typeof api.apps.$get, 200>;
 export type AppItem = AppList["items"][number];
 export type Contact = InferResponseType<typeof api.contacts.$get, 200>["items"][number];
 export type ContactDetail = InferResponseType<(typeof api.contacts)[":id"]["$get"], 200>;
+export type PushDevice = InferResponseType<(typeof api.contacts)[":id"]["devices"]["$get"], 200>["items"][number];
+export type InboxPage = InferResponseType<(typeof api.contacts)[":id"]["inbox"]["$get"], 200>;
+export type InboxItem = InboxPage["items"][number];
+
+/** An Entra object id: a GUID. */
+export const ENTRA_OID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 /** What to call a contact: its name, else its number or address (old unnamed entries). */
 export function contactLabel(c: { name: string | null; phone?: string | null; email?: string | null }): string {

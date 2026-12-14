@@ -89,10 +89,19 @@ function SentContentView({ d, lang }: { d: DeliveryDetail; lang: string }) {
   return (
     <div className="flex flex-col gap-3">
       <div className="grid gap-3 text-sm sm:grid-cols-2 lg:grid-cols-4">
-        <Field label="From">{c.from_name ? `${c.from_name} <${c.from}>` : (c.from ?? "default")}</Field>
-        <Field label="To">{c.to}</Field>
+        {d.channel === "push" ? (
+          <Field label="To (person, every device)">
+            <code className="text-xs">{c.to}</code>
+          </Field>
+        ) : (
+          <>
+            <Field label="From">{c.from_name ? `${c.from_name} <${c.from}>` : (c.from ?? "default")}</Field>
+            <Field label="To">{c.to}</Field>
+          </>
+        )}
         {d.channel === "email" && <Field label="Reply-To">{c.reply_to}</Field>}
         {d.channel === "email" && <Field label="Subject">{c.subject}</Field>}
+        {d.channel === "push" && <Field label="Title">{c.subject}</Field>}
       </div>
       {c.redacted ? (
         <Alert>
@@ -146,8 +155,18 @@ function costLabel(d: DeliveryDetail): string | null {
   return `${native}${shown} (${notes.join(", ")})`;
 }
 
+/** Push fan-out result per device, from the recorded response: "2 sent · 1 gone (removed)". */
+function pushDevicesSummary(d: DeliveryDetail): string | null {
+  const devices = (d.provider_response as { devices?: Array<{ status?: string }> } | null)?.devices;
+  if (d.channel !== "push" || !Array.isArray(devices)) return null;
+  if (devices.length === 0) return "No devices";
+  const n = (s: string) => devices.filter((x) => x.status === s).length;
+  return [n("sent") && `${n("sent")} sent`, n("gone") && `${n("gone")} gone (removed)`, n("failed") && `${n("failed")} failed`].filter(Boolean).join(" · ");
+}
+
 function DeliveryCard({ d, all }: { d: DeliveryDetail; all: DeliveryDetail[] }) {
   const replaced = d.superseded_by ? all.find((x) => x.id === d.superseded_by) : null;
+  const devices = pushDevicesSummary(d);
   return (
     <Card size="sm">
       <CardHeader>
@@ -163,7 +182,11 @@ function DeliveryCard({ d, all }: { d: DeliveryDetail; all: DeliveryDetail[] }) 
         <Field label="Time to deliver">{fmtDuration(secondsBetween(d.created_at, d.delivered_at))}</Field>
         <Field label="Attempts">{d.attempts}</Field>
         <Field label="Cost">{costLabel(d)}</Field>
-        <Field label={d.channel === "sms" ? "Segments" : d.channel === "email" ? "Emails" : "Billed messages"}>{d.cost ? d.cost.units : null}</Field>
+        {d.channel === "push" ? (
+          <Field label="Devices">{devices}</Field>
+        ) : (
+          <Field label={d.channel === "sms" ? "Segments" : d.channel === "email" ? "Emails" : "Billed messages"}>{d.cost ? d.cost.units : null}</Field>
+        )}
         <div className="col-span-2">
           <Field label="Provider message id">
             <code>{d.provider_message_id ?? "-"}</code>
@@ -252,6 +275,13 @@ export function MessageDetailPage() {
           </Field>
           <Field label="To (email)">{m.to_email}</Field>
           <Field label="To (phone)">{m.to_phone}</Field>
+          {m.to_user && (
+            <Field label="To (person, to.user)">
+              <code className="text-xs" title="Entra object id">
+                {m.to_user}
+              </code>
+            </Field>
+          )}
           <Field label="App">{m.app}</Field>
           <Field label="Channels requested">
             {m.requested_channels === "auto" ? `auto${m.sms_fallback ? " (SMS fallback on)" : ""}` : m.requested_channels.join(", ")}
@@ -405,10 +435,10 @@ export function MessageDetailPage() {
         <JsonPanel title="Senders" value={m.senders} />
       </section>
 
-      <Link to={`/messages?q=${encodeURIComponent(m.to_email ?? m.to_phone ?? "")}`} className={buttonVariants({ variant: "outline", size: "sm" }) + " self-start"}>
+      <Link to={`/messages?q=${encodeURIComponent(m.to_email ?? m.to_phone ?? m.to_user ?? "")}`} className={buttonVariants({ variant: "outline", size: "sm" }) + " self-start"}>
         Other messages to this recipient
       </Link>
-      {addingContact && <ContactFormDialog initial={{ phone: m.to_phone, email: m.to_email }} onClose={() => setAddingContact(false)} />}
+      {addingContact && <ContactFormDialog initial={{ phone: m.to_phone, email: m.to_email, entra_oid: m.to_user }} onClose={() => setAddingContact(false)} />}
     </div>
   );
 }

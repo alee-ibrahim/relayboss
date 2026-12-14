@@ -53,7 +53,7 @@ export const ChannelBadgeSchema = z.object({
 export const ContactRefSchema = z
   .object({ id: z.string(), name: z.string().nullable() })
   .nullable()
-  .openapi("AdminContactRef", { description: "The contact with this recipient's email address or phone number, if any" });
+  .openapi("AdminContactRef", { description: "The contact with this recipient's email address, phone number or Entra object id (to.user), if any" });
 
 export const MessageListItemSchema = z
   .object({
@@ -64,6 +64,7 @@ export const MessageListItemSchema = z
     status: z.enum(MESSAGE_STATUSES),
     to_phone: z.string().nullable(),
     to_email: z.string().nullable(),
+    to_user: z.string().nullable().openapi({ description: "Entra object id the app addressed (to.user), if any" }),
     contact: ContactRefSchema,
     senders: SendersSchema,
     channels: z.array(ChannelBadgeSchema),
@@ -421,7 +422,9 @@ export const ContactListQuery = z.object({
     .trim()
     .max(200)
     .optional()
-    .openapi({ description: "Name, organisation or email address (substring, any case), or digits anywhere in the phone number" }),
+    .openapi({
+      description: "Name, organisation, email address or Entra object id (substring, any case), or digits anywhere in the phone number",
+    }),
   whatsapp_confirmed: boolParam.openapi({ description: "Only contacts an admin marked WhatsApp confirmed (true) or not (false)" }),
   on_whatsapp: boolParam.openapi({ description: "Only contacts whose number the last lookup found on WhatsApp (true) or not (false)" }),
   entra_oid: z.string().trim().max(64).optional().openapi({ description: "Only the contact with this Entra object id (any case)" }),
@@ -498,7 +501,9 @@ export const OptOutListSchema = z.object({ items: z.array(AdminOptOutSchema) }).
 
 export const ContactDetailSchema = ContactSchema.extend({
   opt_outs: z.array(ContactOptOutSchema).openapi({ description: "Opt-outs of the contact's phone number and email address, every scope" }),
-  recent_messages: z.array(MessageListItemSchema).openapi({ description: "The latest 10 messages to the phone number or email address" }),
+  recent_messages: z
+    .array(MessageListItemSchema)
+    .openapi({ description: "The latest 10 messages to the phone number, the email address or the Entra object id (to.user)" }),
 }).openapi("ContactDetail");
 
 const text = (max: number) => z.string().trim().max(max).nullable().optional();
@@ -532,3 +537,51 @@ export const ContactUpdateInput = z
 export const ContactConfirmInput = z
   .object({ confirmed: z.boolean().openapi({ description: "Tick (true) or untick (false) WhatsApp confirmed" }) })
   .openapi("WhatsAppContactConfirmInput");
+
+export const AdminPushDeviceSchema = z
+  .object({
+    id: z.string(),
+    user: z.string().openapi({ description: "Entra object id of the person (lower case)" }),
+    app: z.string().openapi({ description: "App that registered (or last refreshed) the device" }),
+    label: z.string().nullable().openapi({ description: 'Shown to the person, e.g. "Chrome on Android"' }),
+    user_agent: z.string().nullable(),
+    push_service: z.string().openapi({ description: "Host of the push service; the endpoint itself is never returned" }),
+    created_at: z.string(),
+    last_seen_at: z.string().openapi({ description: "Last register/refresh by the app" }),
+    last_pushed_at: z.string().nullable().openapi({ description: "Last push the push service accepted" }),
+  })
+  .openapi("AdminPushDevice", { description: "A browser or installed web app of the person that receives push notifications" });
+
+export const AdminPushDeviceListSchema = z
+  .object({ items: z.array(AdminPushDeviceSchema).openapi({ description: "Most recently seen first; empty when the contact has no Entra object id" }) })
+  .openapi("AdminPushDeviceList");
+
+export const AdminInboxItemSchema = z
+  .object({
+    id: z.string(),
+    notification: z.string().openapi({ description: "Id of the notification (a message in the message log)" }),
+    app: z.string(),
+    app_name: z.string(),
+    kind: z.string().openapi({ description: "The app's event name" }),
+    approval: z.boolean().openapi({ description: "Someone is waiting for this person" }),
+    title: z.string().nullable().openapi({ description: "Null after the content retention period" }),
+    text: z.string().nullable().openapi({ description: "Null after the content retention period" }),
+    link: z.string().nullable(),
+    group: z.string().nullable(),
+    created_at: z.string(),
+    read_at: z.string().nullable(),
+  })
+  .openapi("AdminInboxItem");
+
+export const AdminInboxQuery = z.object({
+  limit: z.coerce.number().int().min(1).max(100).default(20),
+  cursor: z.string().max(200).optional().openapi({ description: "next_cursor of the previous page" }),
+});
+
+export const AdminInboxSchema = z
+  .object({
+    items: z.array(AdminInboxItemSchema).openapi({ description: "Newest first; empty when the contact has no Entra object id" }),
+    unread_count: z.number(),
+    next_cursor: z.string().nullable(),
+  })
+  .openapi("AdminInbox");
