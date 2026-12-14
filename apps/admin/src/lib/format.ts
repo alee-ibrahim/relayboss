@@ -77,3 +77,13 @@ export function fmtMoney(amount: number | null | undefined, currency: string, op
     return `${currency} ${amount.toFixed(2)}`;
   }
 }
+
+/** The origin (scheme, host, port) of an http(s) URL, as the API stores it; null when it is not one. */
+export function linkOriginOf(value: string): string | null {
+  try {
+    const u = new URL(value);
+    return u.protocol === "https:" || u.protocol === "http:" ? u.origin : null;
+  } catch {
+    return null;
+  }
+}

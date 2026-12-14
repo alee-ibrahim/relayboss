@@ -201,10 +201,13 @@ unique). Apps send to plain numbers and addresses, or to a person by Entra objec
   number or address, and searches contact names; a number with no contact can be added to contacts from there.
   `/v1/opt-outs` never includes contacts: apps don't see the address book.
 - A contact's page shows its details, the last WhatsApp lookup of its number, the *WhatsApp confirmed* tick, its
-  opt-outs (every app and channel, added and removed right there) and its latest messages.
+  opt-outs (every app and channel, added and removed right there) and its latest messages. With an Entra object id it
+  also shows the person's push devices (an admin can remove one) and their notification inbox, read only.
 - Deleting a contact keeps the opt-outs of its number and address (they belong to the recipient) but drops
   *WhatsApp confirmed*, so the number gets backup SMS again.
-- Admin API: `GET/POST /admin/api/contacts`, `GET/PATCH/DELETE /admin/api/contacts/{id}`; MCP: `list_contacts`,
+- Admin API: `GET/POST /admin/api/contacts`, `GET/PATCH/DELETE /admin/api/contacts/{id}`,
+  `GET /admin/api/contacts/{id}/devices`, `DELETE /admin/api/contacts/{id}/devices/{deviceId}`,
+  `GET /admin/api/contacts/{id}/inbox`; MCP: `list_contacts`,
   `get_contact`, `create_contact`, `update_contact`, `delete_contact`, `set_whatsapp_confirmed`.
 - **Sending to a person:** `"to": { "user": "<Entra object id>" }` on `POST /v1/messages` sends to the phone number
   and email address of the contact with that id; routing, opt-outs and `channels` work exactly as if the app had given
@@ -213,7 +216,8 @@ unique). Apps send to plain numbers and addresses, or to a person by Entra objec
   `to.user`. A person with registered push devices also gets a push notification on each of them (see
   [Push notifications](#push-notifications)). Apps never read the address book itself.
 - Set the id with `entra_oid` on `POST/PATCH /admin/api/contacts` or MCP `create_contact` / `update_contact`
-  (`""` clears it); find a contact by it with `GET /admin/api/contacts?entra_oid=` or MCP `list_contacts`.
+  (`""` clears it); find a contact by it with `GET /admin/api/contacts?entra_oid=` or MCP `list_contacts`, or
+  paste it into the *Contacts* search. The message log search finds messages sent to it.
 - WhatsApp lookups stay a separate cache (`whatsapp_contacts`); a number shows up as a contact only when an admin
   adds it. Upgrading from 0.6 moves every number someone ticked or unticked *WhatsApp confirmed* on into contacts
   (without a name).

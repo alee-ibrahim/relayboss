@@ -20,7 +20,7 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { Textarea } from "@/components/ui/textarea";
 import { api, unwrap, type AppItem } from "@/lib/api";
-import { fmtRelative, fmtTime } from "@/lib/format";
+import { fmtRelative, fmtTime, linkOriginOf } from "@/lib/format";
 import { cardActionStack, cardHeaderStack } from "@/lib/responsive";
 import { AppStatusBadge } from "@/pages/Apps";
 
@@ -173,16 +173,25 @@ function GeneralCard({ app }: { app: AppItem }) {
   const [origin, setOrigin] = useState(app.linkOrigin ?? "");
   const rateNum = Number.parseInt(rate, 10);
   const originTrimmed = origin.trim();
-  const originOk = originTrimmed === "" || /^https?:\/\/[^\s/]+\/?$/i.test(originTrimmed);
-  const changed = name.trim() !== app.name || rateNum !== app.rateLimitPerMinute || originTrimmed !== (app.linkOrigin ?? "");
-  const save = useAppMutation(async () =>
-    unwrap(
-      await api.apps[":id"].$patch({
-        param: { id: app.id },
-        json: { name: name.trim(), rateLimitPerMinute: rateNum, linkOrigin: originTrimmed || null },
-      }),
-    ),
+  // A pasted page URL is fine: only its origin is kept.
+  const originValue = originTrimmed ? linkOriginOf(originTrimmed) : null;
+  const originOk = originTrimmed === "" || originValue !== null;
+  const changed = name.trim() !== app.name || rateNum !== app.rateLimitPerMinute || (originValue ?? "") !== (app.linkOrigin ?? "");
+  const save = useAppMutation(
+    async () =>
+      unwrap(
+        await api.apps[":id"].$patch({
+          param: { id: app.id },
+          json: { name: name.trim(), rateLimitPerMinute: rateNum, linkOrigin: originValue },
+        }),
+      ),
+    (res) => setOrigin(res.linkOrigin ?? ""),
   );
+  const originHint = !originOk
+    ? "Not an http(s) address, e.g. https://app.example.com"
+    : originValue && originValue !== originTrimmed.replace(/\/$/, "")
+      ? `Saved as ${originValue} (scheme and host only).`
+      : "Links in this app's notifications must start with it. Empty: notifications carry no links.";
   return (
     <Card>
       <CardHeader>
@@ -207,13 +216,16 @@ function GeneralCard({ app }: { app: AppItem }) {
               id="app-link-origin"
               type="url"
               inputMode="url"
+              autoComplete="off"
+              spellCheck={false}
               placeholder="https://app.example.com"
               aria-invalid={!originOk || undefined}
+              aria-describedby="app-link-origin-hint"
               value={origin}
               onChange={(e) => setOrigin(e.target.value)}
             />
-            <p className={originOk ? "text-sm text-muted-foreground" : "text-sm text-destructive"}>
-              {originOk ? "Links in this app's notifications must be on it. Empty: no links." : "Scheme and host only, e.g. https://app.example.com"}
+            <p id="app-link-origin-hint" className={originOk ? "text-sm text-muted-foreground" : "text-sm text-destructive"}>
+              {originHint}
             </p>
           </Field>
           <ErrorAlert error={save.error} />

@@ -3,6 +3,7 @@ import type { ReactNode } from "react";
 import { Link, useNavigate } from "react-router";
 import { RelativeTime, Truncated } from "@/components/cells";
 import { ChannelStatus, StatusBadge } from "@/components/status-badge";
+import { Badge } from "@/components/ui/badge";
 import { Card, CardAction, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Empty, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from "@/components/ui/empty";
 import { Skeleton } from "@/components/ui/skeleton";
@@ -20,24 +21,43 @@ function senderOf(m: MessageItem): string {
   return [s.email?.address, s.sms, s.whatsapp].filter(Boolean).join(", ") || "default";
 }
 
-/** The recipient's contact name when there is one, else the address; the rest goes on the second line. */
-function recipientLines(m: Pick<MessageItem, "to_email" | "to_phone" | "contact">): { main: string; other: string | null } {
+/**
+ * The recipient's contact name when there is one, else the address (or the Entra object id of a message sent to a
+ * person with to.user); the rest goes on the second line.
+ */
+export function recipientLines(m: Pick<MessageItem, "to_email" | "to_phone" | "to_user" | "contact">): { main: string; other: string | null } {
   const addresses = [m.to_email, m.to_phone].filter((v): v is string => Boolean(v));
   if (m.contact?.name) return { main: m.contact.name, other: addresses.join(" · ") || null };
+  if (!addresses.length && m.to_user) return { main: m.to_user, other: null };
   return { main: addresses[0] ?? "-", other: addresses[1] ?? null };
+}
+
+/** Marks a message an app addressed to a person (to.user); the Entra object id is in the tooltip. */
+export function ToUserBadge({ user }: { user: string | null }) {
+  if (!user) return null;
+  return (
+    <Badge variant="outline" className="shrink-0 font-mono text-[0.6875rem]" title={`Sent to a person (to.user): ${user}`}>
+      to.user
+    </Badge>
+  );
 }
 
 function Recipient({ m }: { m: MessageItem }) {
   const { main, other } = recipientLines(m);
-  const Icon = m.contact?.name ? UserRoundIcon : m.to_email ? AtSignIcon : PhoneIcon;
+  const Icon = m.contact?.name || m.to_user ? UserRoundIcon : m.to_email ? AtSignIcon : PhoneIcon;
   return (
     <div className="flex min-w-0 items-center gap-2.5">
       <span className="flex size-8 shrink-0 items-center justify-center rounded-md bg-muted">
         <Icon aria-hidden className="size-4 text-muted-foreground" />
       </span>
       <div className="min-w-0">
-        <Truncated text={main} className="font-medium" />
-        {other && <Truncated text={other} className="text-xs text-muted-foreground" />}
+        <Truncated text={main} className={`font-medium ${main === m.to_user ? "font-mono text-xs" : ""}`} />
+        {(other || m.to_user) && (
+          <div className="flex min-w-0 items-center gap-1.5">
+            <ToUserBadge user={m.to_user} />
+            {other && <Truncated text={other} className="min-w-0 text-xs text-muted-foreground" />}
+          </div>
+        )}
       </div>
     </div>
   );
@@ -174,7 +194,9 @@ export function MessageCards({ items, loading, empty }: { items: MessageItem[] |
         <Link key={m.id} to={`/messages/${m.id}`} className="rounded-xl focus-visible:ring-3 focus-visible:ring-ring/50 focus-visible:outline-none">
           <Card size="sm" className="active:bg-muted/50">
             <CardHeader>
-              <CardTitle className="truncate">{m.contact?.name ?? [m.to_email, m.to_phone].filter(Boolean).join(", ")}</CardTitle>
+              <CardTitle className={`truncate ${!m.contact?.name && !m.to_email && !m.to_phone ? "font-mono text-xs" : ""}`}>
+                {m.contact?.name ?? ([m.to_email, m.to_phone].filter(Boolean).join(", ") || m.to_user || "-")}
+              </CardTitle>
               <CardDescription className="truncate" dir="auto">
                 {messageTitle(m)}
               </CardDescription>
@@ -183,7 +205,8 @@ export function MessageCards({ items, loading, empty }: { items: MessageItem[] |
               </CardAction>
             </CardHeader>
             <CardContent className="flex flex-wrap items-center justify-between gap-2">
-              <div className="flex flex-wrap gap-2">
+              <div className="flex flex-wrap items-center gap-2">
+                <ToUserBadge user={m.to_user} />
                 {m.channels.map((c) => (
                   <ChannelStatus key={c.delivery_id} channel={c.channel} status={c.status} />
                 ))}

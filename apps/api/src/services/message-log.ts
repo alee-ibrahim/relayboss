@@ -46,9 +46,9 @@ function deliveryFilter(channel?: string, state?: DisplayStatus): SQL | undefine
   return sql`exists (select 1 from ${deliveries} where ${sql.join(conds, sql` and `)})`;
 }
 
-/** Exact-match search: message id, email, phone (normalised) or idempotency key. All indexed. */
+/** Exact-match search: message id or Entra object id (to.user), email, phone (normalised) or idempotency key. All indexed. */
 function searchFilter(deps: Pick<Deps, "config">, q: string): SQL {
-  if (UUID.test(q)) return eq(messages.id, q.toLowerCase());
+  if (UUID.test(q)) return or(eq(messages.id, q.toLowerCase()), eq(messages.toUser, q.toLowerCase()))!;
   if (q.includes("@")) return eq(messages.toEmail, normalizeEmail(q));
   const phone = normalizePhone(q, { defaultCountryCode: deps.config.DEFAULT_COUNTRY_CODE, localLength: deps.config.LOCAL_NUMBER_LENGTH });
   return phone ? or(eq(messages.toPhone, phone), eq(messages.idempotencyKey, q))! : eq(messages.idempotencyKey, q);
@@ -89,6 +89,7 @@ export function messageListQuery(db: Db, deps: Pick<Deps, "config">, q: MessageL
       status: messages.status,
       toPhone: messages.toPhone,
       toEmail: messages.toEmail,
+      toUser: messages.toUser,
       senders: messages.senders,
     })
     .from(messages)
@@ -124,6 +125,7 @@ export async function listMessages(deps: Pick<Deps, "db" | "config">, q: Message
         deps,
         page.map((m) => m.toPhone),
         page.map((m) => m.toEmail),
+        page.map((m) => m.toUser),
       )
     : () => null;
   const last = page[page.length - 1];
@@ -136,7 +138,8 @@ export async function listMessages(deps: Pick<Deps, "db" | "config">, q: Message
       status: m.status,
       to_phone: m.toPhone,
       to_email: m.toEmail,
-      contact: contactOf(m.toPhone, m.toEmail),
+      to_user: m.toUser,
+      contact: contactOf(m.toPhone, m.toEmail, m.toUser),
       senders: m.senders,
       channels: ds
         .filter((d) => d.messageId === m.id)
@@ -180,7 +183,7 @@ export async function getMessageLogDetail(deps: Pick<Deps, "db" | "config">, id:
   const channelOf = new Map(ds.map((d) => [d.id, d.channel]));
   const redacted = Boolean(m.redactedAt) || deps.config.MESSAGE_CONTENT_REDACT;
   const rates = ds.some((d) => d.costSource) ? await getRates(deps) : null;
-  const contact = (await contactsByRecipient(deps, [m.toPhone], [m.toEmail]))(m.toPhone, m.toEmail);
+  const contact = (await contactsByRecipient(deps, [m.toPhone], [m.toEmail], [m.toUser]))(m.toPhone, m.toEmail, m.toUser);
 
   return {
     id: m.id,

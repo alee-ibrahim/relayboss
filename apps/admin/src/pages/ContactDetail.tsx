@@ -6,6 +6,7 @@ import { RelativeTime } from "@/components/cells";
 import { ConfirmDialog, type ConfirmRequest } from "@/components/confirm-dialog";
 import { ContactFormDialog } from "@/components/contact-form-dialog";
 import { messageTitle } from "@/components/message-table";
+import { InboxCard, NoPersonCard, PushDevicesCard } from "@/components/person-cards";
 import { PageHeader } from "@/components/page-header";
 import { ChannelStatus, StatusBadge } from "@/components/status-badge";
 import { Alert, AlertDescription } from "@/components/ui/alert";
@@ -182,6 +183,7 @@ export function ContactDetailPage() {
                 <Field label="Phone">{c.phone}</Field>
                 <Field label="Email">{c.email}</Field>
                 <Field label="Organisation">{c.organisation}</Field>
+                <Field label="Entra object id">{c.entra_oid && <code className="text-xs break-all">{c.entra_oid}</code>}</Field>
                 <Field label="Added">
                   <RelativeTime iso={c.created_at} />
                   {c.created_by && <span className="text-muted-foreground"> by {c.created_by}</span>}
@@ -232,6 +234,8 @@ export function ContactDetailPage() {
               </CardContent>
             </Card>
           )}
+
+          {c.entra_oid ? <PushDevicesCard contactId={c.id} name={c.name ?? "this person"} /> : <NoPersonCard onEdit={() => setEditing(true)} />}
         </div>
 
         <div className="flex min-w-0 flex-col gap-3 lg:col-span-2 lg:gap-4">
@@ -277,6 +281,8 @@ export function ContactDetailPage() {
             </CardContent>
           </Card>
 
+          {c.entra_oid && <InboxCard contactId={c.id} name={c.name ?? "this person"} />}
+
           <Card size="sm">
             <CardHeader>
               <CardTitle>Latest messages</CardTitle>
@@ -299,7 +305,7 @@ export function ContactDetailPage() {
                       <InboxIcon />
                     </EmptyMedia>
                     <EmptyTitle>No messages yet</EmptyTitle>
-                    <EmptyDescription>Messages to this number or address show up here.</EmptyDescription>
+                    <EmptyDescription>Messages to this number, address or Entra object id show up here.</EmptyDescription>
                   </EmptyHeader>
                 </Empty>
               ) : (
