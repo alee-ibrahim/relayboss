@@ -3,7 +3,8 @@ import { ApiError } from "./errors";
 /**
  * Scopes an app API key can carry.
  * opt-outs:read / opt-outs:write = the app's own recipient opt-outs (/v1/opt-outs).
- * inbox:proxy = act for people: register and remove their push devices (/v1/devices) and, later, read their inbox.
+ * inbox:proxy = act for people: register and remove their push devices (/v1/devices), read and mark their inbox
+ * (/v1/inbox) and receive inbox.* webhooks.
  * Only for the one app that fronts staff (owns the service worker); never given by default.
  */
 export const API_KEY_SCOPES = ["messages:send", "messages:read", "attachments:write", "opt-outs:read", "opt-outs:write", "inbox:proxy"] as const;

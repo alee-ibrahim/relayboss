@@ -4,6 +4,7 @@ import { describe, expect, it } from "vitest";
 import { createApp } from "../src/app";
 import type { Db } from "../src/db/client";
 import { DEFAULT_API_KEY_SCOPES } from "../src/lib/scopes";
+import { cleanContent } from "../src/services/messages";
 import { checkEndpoint, deviceView, fanOutPush, hostAllowed, listDevices, pushPayload, registerDevice, topicFor } from "../src/services/push";
 import { testDeps } from "../src/test-deps";
 
@@ -151,7 +152,18 @@ describe("device registry", () => {
 describe("push payload", () => {
   it("defaults the title to the subject, then the app name, and the body to text", () => {
     const m = { id: "m1", appId: "helpdesk", content: { text: "Ticket 42 was updated." } };
-    expect(pushPayload(m, "Helpdesk")).toEqual({ id: "m1", app: "helpdesk", app_name: "Helpdesk", title: "Helpdesk", body: "Ticket 42 was updated.", link: null, tag: null });
+    expect(pushPayload(m, "Helpdesk")).toEqual({
+      id: "m1",
+      inbox_item: null,
+      app: "helpdesk",
+      app_name: "Helpdesk",
+      kind: null,
+      approval: false,
+      title: "Helpdesk",
+      body: "Ticket 42 was updated.",
+      link: null,
+      tag: null,
+    });
     expect(pushPayload({ ...m, content: { ...m.content, subject: "Ticket" } }, "Helpdesk").title).toBe("Ticket");
     expect(
       pushPayload(
@@ -159,6 +171,14 @@ describe("push payload", () => {
         "Helpdesk",
       ),
     ).toMatchObject({ title: "Ticket 42", body: "Fixed", link: "https://helpdesk.example.com/tickets/1", tag: "ticket-1" });
+  });
+
+  it("keeps the push fields of the content when the message is stored", () => {
+    expect(cleanContent({ text: "Hi", push: { title: " Ticket 42 ", text: "", link: "https://helpdesk.example.com/tickets/42", tag: null } })).toEqual({
+      text: "Hi",
+      push: { title: "Ticket 42", link: "https://helpdesk.example.com/tickets/42" },
+    });
+    expect(cleanContent({ text: "Hi", push: { title: " " } })).toEqual({ text: "Hi" });
   });
 
   it("derives a short base64url topic from the tag", () => {

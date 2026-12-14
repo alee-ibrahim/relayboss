@@ -238,7 +238,38 @@ RelayBoss server to server; every other app just sends with `to.user`.
   tap) and `tag` (newer notifications with the same tag replace older ones). Push is free and not in cost reports;
   opt-outs do not apply (removing the device is how a person stops it).
 
-The full contract for the front app, including the planned notifications inbox, is in
+### Notifications and the inbox
+
+`POST /v1/notifications` sends to a person by Entra object id and puts the notification in their **inbox**, which the
+front app shows. Any app with `messages:send` can send:
+
+```json
+{
+  "to": { "user": "3f1c2b9e-0000-4000-8000-0000000000c1" },
+  "approval": false,
+  "kind": "ticket_updated",
+  "title": "Ticket updated",
+  "text": "Ticket 42 was updated: the printer on floor 2 is fixed.",
+  "link": "https://helpdesk.example.com/tickets/42",
+  "group": "ticket-42"
+}
+```
+
+- `approval: false` (default): push and inbox only, **never WhatsApp**. `approval: true` (someone is waiting for this
+  person): WhatsApp with the usual SMS fallback, push with urgency high, and the inbox. Never email. A person with no
+  push device still gets the inbox item.
+- `link` must be on the sending app's **link origin** (`https://helpdesk.example.com`), set by an admin on the app
+  (General card, or `linkOrigin` on `PATCH /admin/api/apps/{id}`); otherwise `422 link_not_allowed`.
+- `sensitive: true` keeps the title and text off the lock screen: the push says only "New item in <app>".
+- The sending app marks its notification read when the person acts in the app itself:
+  `POST /v1/notifications/{id}/read` (`messages:send`). `GET /v1/notifications/{id}` (`messages:read`) reads it back.
+- The front app (`inbox:proxy`) reads and marks the inbox for the signed-in person: `GET /v1/inbox?user=` (cursor,
+  `unread_count` for the badge, filters `unread`, `app`, `approval`), `POST /v1/inbox/{id}/read` and
+  `POST /v1/inbox/read-all`. It gets signed `inbox.created` and `inbox.read` webhooks at its status webhook URL.
+- Inbox items keep their title and text for `MESSAGE_CONTENT_RETENTION_DAYS` (90 by default); then they show as
+  removed.
+
+The full contract for the front app (devices, sends, inbox, what the service worker receives) is in
 [docs/push-api.md](docs/push-api.md).
 
 ## Architecture
@@ -559,8 +590,9 @@ default, then the global `EMAIL_FROM` /
 <summary><b>Status webhooks to your app</b></summary>
 
 Give an app a status webhook URL and RelayBoss POSTs an event for every channel change: `message.sent`,
-`message.delivered`, `message.read`, `message.failed`, `message.fallback`. Every event has the same shape, and
-`data.message` is exactly what `GET /v1/messages/{id}` returns:
+`message.delivered`, `message.read`, `message.failed`, `message.fallback` (the front app also gets `inbox.created` and
+`inbox.read`, see [Notifications and the inbox](#notifications-and-the-inbox)). Every message event has the same
+shape, and `data.message` is exactly what `GET /v1/messages/{id}` returns:
 
 ```json
 { "id": "evt_…", "object": "event", "type": "message.delivered", "created_at": "…",
@@ -811,7 +843,7 @@ other countries.
 
 | Credential | Prefix | Used for | Limits |
 | --- | --- | --- | --- |
-| App API key | `rb_<app>_…` | `/v1/*` | Scopes `messages:send`, `messages:read`, `attachments:write`, `opt-outs:read`, `opt-outs:write`, `inbox:proxy` (people's push devices; front app only, never by default); optional channel list; per-app senders. Missing scope → `403 insufficient_scope`, channel → `403 channel_not_allowed`. |
+| App API key | `rb_<app>_…` | `/v1/*` | Scopes `messages:send`, `messages:read`, `attachments:write`, `opt-outs:read`, `opt-outs:write`, `inbox:proxy` (people's push devices and inboxes; front app only, never by default); optional channel list; per-app senders. Missing scope → `403 insufficient_scope`, channel → `403 channel_not_allowed`. |
 | Admin session | OIDC token | Admin UI, `/admin/api/*` | Must carry `OIDC_ADMIN_CLAIM` = `OIDC_ADMIN_VALUE`. |
 | Admin token | `rba_…` | `/admin/api/*`, `/mcp` | `admin:read` / `admin:write`, expiring, revocable, audited; cannot mint credentials. |
 

@@ -1,5 +1,5 @@
 import { and, inArray, isNull, lt, notInArray, sql } from "drizzle-orm";
-import { deliveries, messages } from "../db/schema";
+import { deliveries, inboxItems, messages } from "../db/schema";
 import type { Deps } from "../deps";
 
 const DAY_MS = 86_400_000;
@@ -45,6 +45,29 @@ export async function redactExpiredContent(deps: Pick<Deps, "db" | "config">, no
           ),
         );
     }
+    total += done.length;
+    if (done.length < batch) return total;
+  }
+}
+
+/**
+ * Retention for the inbox: clear the title and text of items older than MESSAGE_CONTENT_RETENTION_DAYS (the inbox
+ * shows them as removed). Items stay, with their read state. Returns the number of items cleared.
+ */
+export async function redactExpiredInbox(deps: Pick<Deps, "db" | "config">, now = new Date(), batch = 1000): Promise<number> {
+  const cutoff = new Date(now.getTime() - deps.config.MESSAGE_CONTENT_RETENTION_DAYS * DAY_MS);
+  let total = 0;
+  for (;;) {
+    const due = deps.db
+      .select({ id: inboxItems.id })
+      .from(inboxItems)
+      .where(and(isNull(inboxItems.redactedAt), lt(inboxItems.createdAt, cutoff)))
+      .limit(batch);
+    const done = await deps.db
+      .update(inboxItems)
+      .set({ title: null, text: null, redactedAt: now })
+      .where(inArray(inboxItems.id, due))
+      .returning({ id: inboxItems.id });
     total += done.length;
     if (done.length < batch) return total;
   }

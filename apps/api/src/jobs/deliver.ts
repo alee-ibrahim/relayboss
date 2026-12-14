@@ -1,7 +1,7 @@
 import { deliveryError, ProviderError, type DeliveryError, type SendResult } from "@relayboss/providers";
 import { needsSmsFallback, phoneText, type MetaTemplatePayload } from "@relayboss/shared";
 import { and, eq, gt, lt } from "drizzle-orm";
-import { deliveries, deliveryEvents, messages, type SentContent } from "../db/schema";
+import { deliveries, deliveryEvents, inboxItems, messages, type SentContent } from "../db/schema";
 import type { Deps } from "../deps";
 import { alertOperators } from "../lib/alerts";
 import { downloadUrl, loadMedia } from "../services/attachments";
@@ -273,9 +273,15 @@ async function runPushDelivery(deps: Deps, d: DeliveryRow, m: typeof messages.$i
     return fail(deps, d, deliveryError("template_missing", { reason: "The message has no content (it was redacted)." }));
   }
   await deps.db.update(deliveries).set({ attempts: d.attempts + 1 }).where(eq(deliveries.id, d.id));
-  const payload = pushPayload({ id: m.id, appId: m.appId, content: m.content }, await appName(deps, m.appId));
+  // A notification (POST /v1/notifications) has an inbox item: its id, kind and flags go with the push.
+  const [item] = await deps.db
+    .select({ id: inboxItems.id, kind: inboxItems.kind, approval: inboxItems.approval, sensitive: inboxItems.sensitive })
+    .from(inboxItems)
+    .where(eq(inboxItems.messageId, m.id));
+  const payload = pushPayload({ id: m.id, appId: m.appId, content: m.content }, await appName(deps, m.appId), item ?? null);
   await saveContent(deps, d.id, sentContent(deps.config, { to: m.toUser, subject: payload.title, text: payload.body }));
-  const out = await fanOutPush(deps, m.toUser, payload);
+  // Approvals: someone is waiting, so ask the push service to deliver at once (wakes the device).
+  const out = await fanOutPush(deps, m.toUser, payload, { urgency: item?.approval ? "high" : undefined });
   const response = { devices: out.devices };
   if (out.kind === "sent") {
     await applyDeliveryStatus(deps, d, "sent", { provider: push.name, providerMessageId: out.providerMessageId ?? undefined, response });

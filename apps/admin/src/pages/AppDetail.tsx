@@ -170,10 +170,18 @@ function EnableToggle({ app, actions }: { app: AppItem; actions: PageActions }) 
 function GeneralCard({ app }: { app: AppItem }) {
   const [name, setName] = useState(app.name);
   const [rate, setRate] = useState(String(app.rateLimitPerMinute));
+  const [origin, setOrigin] = useState(app.linkOrigin ?? "");
   const rateNum = Number.parseInt(rate, 10);
-  const changed = name.trim() !== app.name || rateNum !== app.rateLimitPerMinute;
+  const originTrimmed = origin.trim();
+  const originOk = originTrimmed === "" || /^https?:\/\/[^\s/]+\/?$/i.test(originTrimmed);
+  const changed = name.trim() !== app.name || rateNum !== app.rateLimitPerMinute || originTrimmed !== (app.linkOrigin ?? "");
   const save = useAppMutation(async () =>
-    unwrap(await api.apps[":id"].$patch({ param: { id: app.id }, json: { name: name.trim(), rateLimitPerMinute: rateNum } })),
+    unwrap(
+      await api.apps[":id"].$patch({
+        param: { id: app.id },
+        json: { name: name.trim(), rateLimitPerMinute: rateNum, linkOrigin: originTrimmed || null },
+      }),
+    ),
   );
   return (
     <Card>
@@ -194,10 +202,24 @@ function GeneralCard({ app }: { app: AppItem }) {
           <Field id="app-rate" label="Rate limit (messages per minute) *">
             <Input id="app-rate" type="number" min={1} max={100000} value={rate} onChange={(e) => setRate(e.target.value)} />
           </Field>
+          <Field id="app-link-origin" label="Notification link origin">
+            <Input
+              id="app-link-origin"
+              type="url"
+              inputMode="url"
+              placeholder="https://app.example.com"
+              aria-invalid={!originOk || undefined}
+              value={origin}
+              onChange={(e) => setOrigin(e.target.value)}
+            />
+            <p className={originOk ? "text-sm text-muted-foreground" : "text-sm text-destructive"}>
+              {originOk ? "Links in this app's notifications must be on it. Empty: no links." : "Scheme and host only, e.g. https://app.example.com"}
+            </p>
+          </Field>
           <ErrorAlert error={save.error} />
         </CardContent>
         <CardFooter className="mt-auto">
-          <Button type="submit" disabled={save.isPending || !changed || !name.trim() || !(rateNum >= 1)}>
+          <Button type="submit" disabled={save.isPending || !changed || !name.trim() || !(rateNum >= 1) || !originOk}>
             Save
           </Button>
         </CardFooter>

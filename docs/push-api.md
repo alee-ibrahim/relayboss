@@ -5,14 +5,14 @@ example a launcher or portal app), which owns the service worker and shows the n
 
 | # | What | Status |
 | --- | --- | --- |
-| 0 | `GET /v1/push/public-key`: VAPID public key | **Live** (this release) |
+| 0 | `GET /v1/push/public-key`: VAPID public key | **Live** |
 | 1 | `POST /v1/devices`: register or refresh a device | **Live** |
 | 2 | `DELETE /v1/devices/{id}`, `POST /v1/devices/unregister`: remove a device; `GET /v1/devices?user=` | **Live** |
-| 3 | `POST /v1/notifications`: send to a person (approval → WhatsApp + push + inbox, else push + inbox) | **Planned (PR 3)**, final shape |
-| 4 | `GET /v1/inbox?user=`: a person's inbox, paginated, with unread count | **Planned (PR 3)**, final shape |
-| 5 | `POST /v1/inbox/{id}/read`, `POST /v1/inbox/read-all`: mark read | **Planned (PR 3)**, final shape |
+| 3 | `POST /v1/notifications`: send to a person (approval → WhatsApp + push + inbox, else push + inbox) | **Live** |
+| 4 | `GET /v1/inbox?user=`: a person's inbox, paginated, with unread count | **Live** |
+| 5 | `POST /v1/inbox/{id}/read`, `POST /v1/inbox/read-all`: mark read | **Live** |
 
-Planned endpoints may still gain optional fields, never lose or rename the ones below.
+Endpoints may still gain optional fields, never lose or rename the ones below.
 
 ## Conventions
 
@@ -22,7 +22,7 @@ Planned endpoints may still gain optional fields, never lose or rename the ones 
   - `inbox:proxy`: devices (0, 1, 2) and the inbox (4, 5) for any person. Give it **only** to the front app's key.
     New keys never get it by default; an admin ticks it on the key.
   - `messages:send`: sending (3). Every app that sends needs it (the front app too, for its own notifications).
-  - `messages:read`: reading back a sent notification by id.
+  - `messages:read`: reading back a sent notification by id (`GET /v1/notifications/{id}`).
 - **People** are identified by their Microsoft Entra ID **object id** (`oid` claim), a GUID; any case accepted,
   always returned lower case.
 - **JSON** in and out (`Content-Type: application/json`); times are ISO 8601 UTC.
@@ -147,7 +147,7 @@ Authorization: Bearer rb_launcher_...
 
 `200`: `{ "items": [ <device>, ... ] }` (empty list when none).
 
-## 3. Send to a person (planned, PR 3)
+## 3. Send to a person
 
 Any app with `messages:send`:
 
@@ -177,7 +177,7 @@ Content-Type: application/json
 | `kind` | yes | The app's event name, ≤ 64 characters (`approval_needed`, `ticket_updated`...). Shown and filterable in the inbox. |
 | `title` | yes | ≤ 200 characters. |
 | `text` | yes | ≤ 1000 characters, plain text. |
-| `link` | no | Where a tap goes; http(s), ≤ 2000 characters. Must be on the sending app's registered link origin. |
+| `link` | no | Where a tap goes; http(s), ≤ 2000 characters. Must be on the sending app's registered link origin (an admin sets it on the app). |
 | `group` | no | ≤ 100 characters. Newer notifications with the same group replace older ones on the device (push `tag`). |
 | `sensitive` | no, default `false` | `true`: the push shows only "New item in <app>"; the full title and text are only in the inbox. |
 | `whatsapp.text` | no | WhatsApp text for approvals (default: `title` + `text` + `link`). Ignored when `approval` is `false`. |
@@ -197,6 +197,7 @@ No email.
   "approval": false,
   "status": "queued",
   "inbox_item": "c0a8012e-7f3b-4b6e-9d21-2f6a3e9b7c10",
+  "read_at": null,
   "channels": [
     { "channel": "push", "status": "queued", "devices": 2 }
   ],
@@ -205,16 +206,20 @@ No email.
 }
 ```
 
-For `approval: true`, `channels` also has `{ "channel": "whatsapp", "status": "queued" }`. `channels[].status`
-uses the message statuses of [errors.md](errors.md#message-and-channel-statuses).
+For `approval: true`, `channels` also has `{ "channel": "whatsapp", "status": "queued" }` (and an `sms` entry once
+the SMS fallback takes over). `status` and `channels[].status` use the message statuses of
+[errors.md](errors.md#message-and-channel-statuses); with nothing to send on (no device, not an approval) they are
+`skipped`, and the inbox item is still there. `read_at` is when the inbox item was marked read (null until then). A
+repeat with the same `Idempotency-Key` and body answers `202` with the original and `Idempotent-Replayed: true`.
 
 Errors: `409 idempotency_conflict` (same key, different body), `422 unknown_user` (no contact and no device with
 this id), `422 link_not_allowed` (link not on the app's link origin), `422 no_recipient` (approval without a phone
 on the contact: the push and inbox still go if you resend with `approval: false`).
 
 The sending app can mark the item read when the person acts in the app itself (approves, opens the record):
-`POST /v1/notifications/{id}/read` (no body) → `200` with the notification. Status webhooks to the sending app are
-the existing `message.sent/delivered/read/failed` events.
+`POST /v1/notifications/{id}/read` (no body, `messages:send`) → `200` with the notification; `404 not_found` when it
+is not this app's. `GET /v1/notifications/{id}` (`messages:read`) reads it back with its current status. Status
+webhooks to the sending app are the existing `message.sent/delivered/read/failed` events.
 
 ### What the service worker receives
 
@@ -235,12 +240,12 @@ Every push carries this JSON (encrypted to the device):
 }
 ```
 
-Today's sends (`POST /v1/messages` with `to.user`) already push `id`, `app`, `app_name`, `title`, `body`, `link`
-and `tag`; `inbox_item`, `kind` and `approval` arrive with PR 3. For a `sensitive` item, `title` is the app name and
-`body` is "New item in <app name>". Always show a notification for every push (iOS stops delivering to web apps that
+Plain sends (`POST /v1/messages` with `to.user`) carry the same fields with `inbox_item: null`, `kind: null` and
+`approval: false`. For a `sensitive` item, `title` is the app name and `body` is "New item in <app name>". Approvals
+are pushed with urgency `high`. Always show a notification for every push (iOS stops delivering to web apps that
 do not). On tap: mark the item read (5) through your backend, then open `link` (or your inbox when it is null).
 
-## 4. Inbox (planned, PR 3)
+## 4. Inbox
 
 ```http
 GET /v1/inbox?user=3f1c2b9e-0000-4000-8000-0000000000c1&limit=30&cursor=eyJ0Ijo...&unread=1&app=helpdesk&approval=1
@@ -282,14 +287,16 @@ Authorization: Bearer rb_launcher_...
 ```
 
 `unread_count` counts all the person's unread items (ignoring `app`/`approval`/`cursor`), for the badge.
-`next_cursor` is `null` on the last page. Items older than the content retention (90 days by default) have
+`next_cursor` is `null` on the last page; a cursor RelayBoss did not give out is `400 invalid_cursor`. Items older than the content retention (90 days by default) have
 `title` and `text` replaced by `null`; show "removed".
 
-Live updates (planned, PR 3): RelayBoss POSTs signed webhooks `inbox.created` and `inbox.read`
+Live updates: RelayBoss POSTs signed webhooks `inbox.created` and `inbox.read`
 (`{ "id", "type", "created_at", "data": { "user", "item": <inbox item>, "unread_count" } }`, same signature
-scheme as status webhooks) to the front app's status webhook URL, so it can update its badge without polling.
+scheme as status webhooks, plus `"object": "event"`) to the front app's status webhook URL, so it can update its
+badge without polling. The front app is every enabled app with an active `inbox:proxy` key and a status webhook URL.
+`read-all` sends one `inbox.read` per item it marked.
 
-## 5. Mark read (planned, PR 3)
+## 5. Mark read
 
 One item:
 
@@ -319,4 +326,7 @@ Content-Type: application/json
 ## Typed client
 
 [`@relayboss/client`](../packages/client/src/index.ts) has `pushPublicKey()`, `registerDevice()`, `listDevices()`,
-`removeDevice()` and `unregisterDevice()`; the PR 3 calls follow the same pattern.
+`removeDevice()` and `unregisterDevice()` for devices; `sendNotification()`, `getNotification()` and
+`markNotificationRead()` for sending apps; `listInbox()`, `markInboxRead()` and `markAllInboxRead()` for the inbox.
+`verifyWebhook<WebhookEvent | InboxWebhookEvent>()` verifies inbox events too, and `PushPayload` types what the service
+worker receives.

@@ -113,6 +113,11 @@ export const API_ERRORS = {
     title: "Content cannot be sent",
     hint: "Email needs content.subject; fix the fields listed in `errors`.",
   },
+  link_not_allowed: {
+    status: 422,
+    title: "Link not allowed",
+    hint: "Use a link on the app's link origin (set by an admin on the app), or leave `link` out.",
+  },
   unknown_attachment: {
     status: 422,
     title: "Unknown attachment",
