@@ -13,6 +13,7 @@ export function appView(a: typeof apps.$inferSelect) {
     statusWebhookUrl: a.statusWebhookUrl,
     rateLimitPerMinute: a.rateLimitPerMinute,
     whatsappSender: a.whatsappSender,
+    linkOrigin: a.linkOrigin ?? null,
     emailLayout: a.emailLayout ?? null,
     optOutLockedChannels: a.optOutLockedChannels ?? [],
     disabled: a.disabled,

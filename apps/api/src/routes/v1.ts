@@ -13,7 +13,8 @@ import { storeAttachment } from "../services/attachments";
 import { ENTRA_OID } from "../services/contacts";
 import { listDevices, registerDevice, removeDevice, removeDeviceByEndpoint } from "../services/push";
 import { addOptOut, listOptOuts, normaliseOptOut, removeOptOutById } from "../services/opt-outs";
-import { createMessage, getMessage, viewMessage, WEBHOOK_EVENTS } from "../services/messages";
+import { createMessage, getMessage, INBOX_EVENTS, viewMessage, WEBHOOK_EVENTS } from "../services/messages";
+import { createNotification, getNotification, listInbox, markAllRead, markNotificationRead, markRead } from "../services/notifications";
 
 /** JSON bodies of /v1 requests are small; files go through POST /v1/attachments. */
 export const JSON_BODY_LIMIT = 1024 * 1024;
@@ -1008,6 +1009,361 @@ const deviceUnregisterRoute = createRoute({
   },
 });
 
+const NotificationBody = z
+  .object({
+    to: z
+      .object({
+        user: EntraOidField.openapi({ description: "Entra object id of the person", example: "3f1c2b9e-0000-4000-8000-0000000000c1" }),
+      })
+      .openapi({ description: "The person" }),
+    approval: z.boolean().default(false).openapi({
+      description:
+        "true: WhatsApp (SMS fallback, like POST /v1/messages), push with urgency high, and the inbox: someone is waiting " +
+        "for this person. false: push and inbox only, never WhatsApp.",
+    }),
+    kind: z.string().trim().min(1).max(64).openapi({ description: "The app's event name, shown and filterable in the inbox", example: "ticket_updated" }),
+    title: z.string().trim().min(1).max(200).openapi({ example: "Ticket updated" }),
+    text: z.string().trim().min(1).max(1_000).openapi({ description: "Plain text", example: "Ticket 42 was updated: the printer on floor 2 is fixed." }),
+    link: z
+      .url({ protocol: /^https?$/, error: "an http(s):// URL" })
+      .max(2_000)
+      .optional()
+      .openapi({ description: "Where a tap goes. Must be on the app's link origin (422 link_not_allowed).", example: "https://helpdesk.example.com/tickets/42" }),
+    group: z
+      .string()
+      .trim()
+      .min(1)
+      .max(100)
+      .optional()
+      .openapi({ description: "Newer notifications with the same group replace older ones on the device (push tag)", example: "ticket-42" }),
+    sensitive: z.boolean().default(false).openapi({
+      description: 'true: the push shows only "New item in <app>"; the title and text are only in the inbox',
+    }),
+    whatsapp: z
+      .object({ text: z.string().trim().min(1).max(4_096).optional() })
+      .optional()
+      .openapi({ description: "WhatsApp text of an approval (default: title, text and link). Ignored when approval is false." }),
+  })
+  .openapi("SendNotification");
+
+const NOTIFICATION_EXAMPLE = {
+  id: "6f1c2b9e-3a7d-4c1e-9b0a-5d2e8f4a1c3b",
+  object: "notification",
+  app: "helpdesk",
+  user: "3f1c2b9e-0000-4000-8000-0000000000c1",
+  approval: false,
+  status: "queued",
+  inbox_item: "c0a8012e-7f3b-4b6e-9d21-2f6a3e9b7c10",
+  read_at: null,
+  channels: [{ channel: "push", status: "queued", devices: 2 }],
+  created_at: "2026-12-14T09:30:00.000Z",
+  links: { self: "https://relay.example.com/v1/notifications/6f1c2b9e-3a7d-4c1e-9b0a-5d2e8f4a1c3b" },
+};
+
+const NotificationSchema = z
+  .object({
+    id: z.string().openapi({ description: "Notification id (also the id the push carries)" }),
+    object: z.literal("notification"),
+    app: z.string(),
+    user: z.string().openapi({ description: "Entra object id of the person (lower case)" }),
+    approval: z.boolean(),
+    status: z.enum(PUBLIC_STATUSES).openapi({ description: "Overall status of the channels (skipped when there was nothing to send on)" }),
+    inbox_item: z.string().openapi({ description: "The person's inbox item" }),
+    read_at: z.string().nullable().openapi({ description: "When the inbox item was marked read" }),
+    channels: z.array(
+      z.object({
+        channel: z.enum(CHANNELS),
+        status: z.enum(PUBLIC_STATUSES),
+        devices: z.number().int().optional().openapi({ description: "Push: devices the person had when it was accepted" }),
+      }),
+    ),
+    created_at: z.string(),
+    links: z.object({ self: z.string() }),
+  })
+  .openapi("Notification", { example: NOTIFICATION_EXAMPLE });
+
+const INBOX_ITEM_EXAMPLE = {
+  id: "c0a8012e-7f3b-4b6e-9d21-2f6a3e9b7c10",
+  notification: "6f1c2b9e-3a7d-4c1e-9b0a-5d2e8f4a1c3b",
+  app: "helpdesk",
+  app_name: "Helpdesk",
+  kind: "ticket_updated",
+  approval: false,
+  title: "Ticket updated",
+  text: "Ticket 42 was updated: the printer on floor 2 is fixed.",
+  link: "https://helpdesk.example.com/tickets/42",
+  group: "ticket-42",
+  created_at: "2026-12-14T09:30:00.000Z",
+  read_at: null,
+};
+
+const InboxItemSchema = z
+  .object({
+    id: z.uuid(),
+    notification: z.string().openapi({ description: "Id of the notification" }),
+    app: z.string(),
+    app_name: z.string(),
+    kind: z.string(),
+    approval: z.boolean(),
+    title: z.string().nullable().openapi({ description: "Null after the content retention period: show it as removed" }),
+    text: z.string().nullable().openapi({ description: "Null after the content retention period" }),
+    link: z.string().nullable(),
+    group: z.string().nullable(),
+    created_at: z.string(),
+    read_at: z.string().nullable(),
+  })
+  .openapi("InboxItem", { example: INBOX_ITEM_EXAMPLE });
+
+const InboxWebhookEventSchema = z
+  .object({
+    id: z.string().openapi({ example: "evt_2c1d3e4f-5a6b-4c7d-8e9f-0a1b2c3d4e5f", description: "Same on every retry; dedupe on it" }),
+    object: z.literal("event"),
+    type: z.enum(INBOX_EVENTS),
+    created_at: z.string(),
+    data: z.object({
+      user: z.string(),
+      item: InboxItemSchema,
+      unread_count: z.number().int().openapi({ description: "The person's unread items when the event happened" }),
+    }),
+  })
+  .openapi("InboxWebhookEvent", {
+    description:
+      "POSTed to the status webhook URL of the front app (every enabled app with an active inbox:proxy key) when an inbox " +
+      "item is created or read. Signed like WebhookEvent.",
+  });
+
+const sendScopeError = {
+  403: problemResponse("The key lacks messages:send", [
+    ["insufficient_scope", 'This key or token lacks the "messages:send" scope.', { required_scope: "messages:send" }],
+  ]),
+};
+
+const notificationSendRoute = createRoute({
+  method: "post",
+  path: "/v1/notifications",
+  tags: ["notifications"],
+  summary: "Send a notification to a person",
+  description:
+    "Push and an inbox item for a person; an approval (approval: true) also goes by WhatsApp, with the SMS fallback, and " +
+    "its push has urgency high. A person with no push device still gets the inbox item. No email. The same " +
+    "Idempotency-Key and body return the original notification with `Idempotent-Replayed: true`.",
+  security: [{ bearer: [] }],
+  request: {
+    headers: z.object({
+      "idempotency-key": z.string().min(1).max(200).optional().openapi({ description: "Repeat a request safely", example: "helpdesk-notif-48211" }),
+    }),
+    body: {
+      required: true,
+      content: {
+        "application/json": {
+          schema: NotificationBody,
+          examples: {
+            update: {
+              summary: "An update: push and inbox",
+              value: {
+                to: { user: "3f1c2b9e-0000-4000-8000-0000000000c1" },
+                kind: "ticket_updated",
+                title: "Ticket updated",
+                text: "Ticket 42 was updated: the printer on floor 2 is fixed.",
+                link: "https://helpdesk.example.com/tickets/42",
+                group: "ticket-42",
+              },
+            },
+            approval: {
+              summary: "An approval: WhatsApp, push (urgency high) and inbox",
+              value: {
+                to: { user: "3f1c2b9e-0000-4000-8000-0000000000c1" },
+                approval: true,
+                kind: "approval_needed",
+                title: "Approval needed",
+                text: "Alex asked for a new laptop.",
+                link: "https://helpdesk.example.com/requests/7",
+              },
+            },
+          },
+        },
+      },
+    },
+  },
+  responses: {
+    202: {
+      description: "Accepted and queued (or a replay of an earlier request with the same Idempotency-Key)",
+      headers: {
+        ...rateLimitResponseHeaders,
+        Location: { description: "URL of the notification", schema: { type: "string" as const } },
+        "Idempotent-Replayed": { description: "true when this is a replay", schema: { type: "string" as const } },
+      },
+      content: { "application/json": { schema: NotificationSchema } },
+    },
+    400: problemResponse("Missing or malformed fields", [
+      ["validation_failed", "body.kind: Required.", { errors: [{ field: "body.kind", code: "invalid_type", message: "Required." }] }],
+    ]),
+    ...commonErrors,
+    ...sendScopeError,
+    409: problemResponse("Idempotency-Key reused with a different body", [
+      ["idempotency_conflict", 'Idempotency-Key "helpdesk-notif-48211" was already used for message 6f1c2b9e-3a7d-4c1e-9b0a-5d2e8f4a1c3b with a different request body.'],
+    ]),
+    422: problemResponse("Unknown person, link not on the app's link origin, or an approval for a contact without a phone", [
+      ["unknown_user", "No contact has Entra object id 3f1c2b9e-0000-4000-8000-0000000000c1."],
+      ["link_not_allowed", 'The link must be on https://helpdesk.example.com, the link origin of app "helpdesk".'],
+      ["no_recipient", "An approval goes by WhatsApp, but the person's contact has no phone number."],
+    ]),
+  },
+});
+
+const notificationGetRoute = createRoute({
+  method: "get",
+  path: "/v1/notifications/{id}",
+  tags: ["notifications"],
+  summary: "Get a notification",
+  description: "The notification with its current status, as POST /v1/notifications answered it. Full channel details: GET /v1/messages/{id}.",
+  security: [{ bearer: [] }],
+  request: { params: z.object({ id: z.uuid() }) },
+  responses: {
+    200: { description: "The notification", headers: rateLimitResponseHeaders, content: { "application/json": { schema: NotificationSchema } } },
+    ...commonErrors,
+    403: problemResponse("The key lacks messages:read", [
+      ["insufficient_scope", 'This key or token lacks the "messages:read" scope.', { required_scope: "messages:read" }],
+    ]),
+    404: problemResponse("No such notification for this app", [["not_found", "Notification 6f1c2b9e-3a7d-4c1e-9b0a-5d2e8f4a1c3b not found for this app."]]),
+  },
+});
+
+const notificationReadRoute = createRoute({
+  method: "post",
+  path: "/v1/notifications/{id}/read",
+  tags: ["notifications"],
+  summary: "Mark a notification read",
+  description:
+    "The sending app marks the person's inbox item read when they act in the app itself (approve, open the record). " +
+    "Safe to repeat (keeps the first read_at). No body.",
+  security: [{ bearer: [] }],
+  request: { params: z.object({ id: z.uuid() }) },
+  responses: {
+    200: { description: "The notification, read", headers: rateLimitResponseHeaders, content: { "application/json": { schema: NotificationSchema } } },
+    ...commonErrors,
+    ...sendScopeError,
+    404: problemResponse("No such notification for this app", [["not_found", "Notification 6f1c2b9e-3a7d-4c1e-9b0a-5d2e8f4a1c3b not found for this app."]]),
+  },
+});
+
+const inboxScopeError = {
+  403: problemResponse("The key lacks inbox:proxy", [
+    ["insufficient_scope", 'This key or token lacks the "inbox:proxy" scope.', { required_scope: "inbox:proxy" }],
+  ]),
+};
+
+/** Query flag: "1"/"true" on, "0"/"false"/absent off. */
+const flag = z
+  .enum(["0", "1", "true", "false"])
+  .optional()
+  .transform((v) => v === "1" || v === "true");
+
+const inboxListRoute = createRoute({
+  method: "get",
+  path: "/v1/inbox",
+  tags: ["inbox"],
+  summary: "A person's inbox",
+  description:
+    "Newest first, paginated with next_cursor. unread_count counts all the person's unread items (ignoring app, approval " +
+    "and cursor), for the badge.",
+  security: [{ bearer: [] }],
+  request: {
+    query: z.object({
+      user: EntraOidField.openapi({ description: "Entra object id of the person" }),
+      limit: z.coerce.number().int().min(1).max(100).default(30).openapi({ description: "1-100, default 30" }),
+      cursor: z.string().max(500).optional().openapi({ description: "next_cursor of the previous page" }),
+      unread: flag.openapi({ type: "string", enum: ["0", "1"], description: "1: unread items only" }),
+      app: z.string().max(32).optional().openapi({ description: "Only this app's items" }),
+      approval: flag.openapi({ type: "string", enum: ["0", "1"], description: "1: approvals only" }),
+    }),
+  },
+  responses: {
+    200: {
+      description: "A page of items",
+      headers: rateLimitResponseHeaders,
+      content: {
+        "application/json": {
+          schema: z
+            .object({
+              items: z.array(InboxItemSchema),
+              unread_count: z.number().int(),
+              next_cursor: z.string().nullable().openapi({ description: "Null on the last page" }),
+            })
+            .openapi("InboxPage"),
+        },
+      },
+    },
+    400: problemResponse("user missing or not a GUID, or a cursor RelayBoss did not give out", [
+      ["validation_failed", "query.user: Required.", { errors: [{ field: "query.user", code: "invalid_type", message: "Required." }] }],
+      ["invalid_cursor", "The cursor is not one RelayBoss gave out."],
+    ]),
+    ...commonErrors,
+    ...inboxScopeError,
+  },
+});
+
+const InboxUserBody = z.object({
+  user: EntraOidField.openapi({ description: "Entra object id of the person", example: "3f1c2b9e-0000-4000-8000-0000000000c1" }),
+});
+
+const inboxReadRoute = createRoute({
+  method: "post",
+  path: "/v1/inbox/{id}/read",
+  tags: ["inbox"],
+  summary: "Mark an inbox item read",
+  description: "Safe to repeat (keeps the first read_at).",
+  security: [{ bearer: [] }],
+  request: {
+    params: z.object({ id: z.uuid() }),
+    body: { required: true, content: { "application/json": { schema: InboxUserBody.openapi("InboxRead") } } },
+  },
+  responses: {
+    200: {
+      description: "The item, read, and the person's unread count",
+      headers: rateLimitResponseHeaders,
+      content: { "application/json": { schema: z.object({ item: InboxItemSchema, unread_count: z.number().int() }).openapi("InboxReadResult") } },
+    },
+    400: problemResponse("user missing or not a GUID", [
+      ["validation_failed", "body.user: Required.", { errors: [{ field: "body.user", code: "invalid_type", message: "Required." }] }],
+    ]),
+    ...commonErrors,
+    ...inboxScopeError,
+    404: problemResponse("The item is not this person's", [["not_found", "Inbox item c0a8012e-7f3b-4b6e-9d21-2f6a3e9b7c10 not found for this person."]]),
+  },
+});
+
+const inboxReadAllRoute = createRoute({
+  method: "post",
+  path: "/v1/inbox/read-all",
+  tags: ["inbox"],
+  summary: "Mark all of a person's inbox read",
+  description: "All unread items, or only one app's (app).",
+  security: [{ bearer: [] }],
+  request: {
+    body: {
+      required: true,
+      content: {
+        "application/json": {
+          schema: InboxUserBody.extend({ app: z.string().max(32).optional().openapi({ description: "Only this app's items" }) }).openapi("InboxReadAll"),
+        },
+      },
+    },
+  },
+  responses: {
+    200: {
+      description: "How many were marked, and the person's unread count",
+      headers: rateLimitResponseHeaders,
+      content: { "application/json": { schema: z.object({ marked: z.number().int(), unread_count: z.number().int() }).openapi("InboxReadAllResult") } },
+    },
+    400: problemResponse("user missing or not a GUID", [
+      ["validation_failed", "body.user: Required.", { errors: [{ field: "body.user", code: "invalid_type", message: "Required." }] }],
+    ]),
+    ...commonErrors,
+    ...inboxScopeError,
+  },
+});
+
 /** 415 unless the request's Content-Type is one of `types`. */
 function requireContentType(types: string[], detail: string): MiddlewareHandler {
   return async (c, next) => {
@@ -1037,6 +1393,16 @@ export function v1Routes(deps: Deps) {
   app.on("GET", "/v1/opt-outs", requireApiScope("opt-outs:read"));
   app.on(["POST", "DELETE"], ["/v1/opt-outs", "/v1/opt-outs/:id"], requireApiScope("opt-outs:write"));
   app.on(["GET", "POST", "DELETE"], ["/v1/devices", "/v1/devices/*", "/v1/push/public-key"], requireApiScope("inbox:proxy"));
+  app.on(["GET", "POST"], ["/v1/inbox", "/v1/inbox/*"], requireApiScope("inbox:proxy"));
+  // The sending app marks its own notification read with messages:send; it never needs inbox:proxy.
+  app.on("POST", ["/v1/notifications", "/v1/notifications/:id/read"], requireApiScope("messages:send"));
+  app.on("GET", "/v1/notifications/:id", requireApiScope("messages:read"));
+  app.on(
+    "POST",
+    ["/v1/notifications", "/v1/inbox/read-all", "/v1/inbox/:id/read"],
+    requireContentType(["application/json"], 'Send the body as JSON with "Content-Type: application/json".'),
+    limitBody(64 * 1024, "The request body"),
+  );
   app.on(
     "POST",
     ["/v1/devices", "/v1/devices/unregister"],
@@ -1184,13 +1550,56 @@ export function v1Routes(deps: Deps) {
     return c.json(removed, 200);
   });
 
+  app.openapi(notificationSendRoute, async (c) => {
+    const body = c.req.valid("json");
+    const headers = c.req.valid("header");
+    const { view, created } = await createNotification(
+      deps,
+      c.var.app,
+      { ...body, idempotencyKey: headers["idempotency-key"] },
+      { allowedChannels: c.var.apiKey.allowedChannels, apiKeyId: c.var.apiKey.id },
+    );
+    c.header("location", view.links.self);
+    if (!created) c.header("idempotent-replayed", "true");
+    return c.json(view, 202);
+  });
+
+  app.openapi(notificationGetRoute, async (c) => {
+    const { id } = c.req.valid("param");
+    const view = await getNotification(deps, id, c.var.app.id);
+    if (!view) throw new ApiError(404, "not_found", `Notification ${id} not found for this app.`);
+    return c.json(view, 200);
+  });
+
+  app.openapi(notificationReadRoute, async (c) => {
+    const { id } = c.req.valid("param");
+    const view = await markNotificationRead(deps, id, c.var.app.id);
+    if (!view) throw new ApiError(404, "not_found", `Notification ${id} not found for this app.`);
+    return c.json(view, 200);
+  });
+
+  app.openapi(inboxListRoute, async (c) => c.json(await listInbox(deps, c.req.valid("query")), 200));
+
+  app.openapi(inboxReadRoute, async (c) => {
+    const { id } = c.req.valid("param");
+    const out = await markRead(deps, id, c.req.valid("json").user);
+    if (!out) throw new ApiError(404, "not_found", `Inbox item ${id} not found for this person.`);
+    return c.json(out, 200);
+  });
+
+  app.openapi(inboxReadAllRoute, async (c) => {
+    const { user, app: appId } = c.req.valid("json");
+    return c.json(await markAllRead(deps, user, appId), 200);
+  });
+
   app.openAPIRegistry.registerComponent("securitySchemes", "bearer", {
     type: "http",
     scheme: "bearer",
     description:
-      "App API key (rb_<app>_...). Scopes: messages:send, messages:read, attachments:write, opt-outs:read, opt-outs:write, inbox:proxy (push devices: only for the app that fronts people; never given by default).",
+      "App API key (rb_<app>_...). Scopes: messages:send, messages:read, attachments:write, opt-outs:read, opt-outs:write, inbox:proxy (push devices and people's inboxes: only for the app that fronts people; never given by default).",
   });
   app.openAPIRegistry.register("WebhookEvent", WebhookEventSchema);
+  app.openAPIRegistry.register("InboxWebhookEvent", InboxWebhookEventSchema);
 
   return app;
 }

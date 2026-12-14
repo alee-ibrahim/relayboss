@@ -82,6 +82,11 @@ export const apps = pgTable("apps", {
     .array()
     .notNull()
     .default(sql`'{}'::text[]`),
+  /**
+   * Origin (scheme, host and port, e.g. https://helpdesk.example.com) that links in this app's notifications must be
+   * on (POST /v1/notifications). Null = the app cannot send notification links.
+   */
+  linkOrigin: text("link_origin"),
   disabled:boolean("disabled").notNull().default(false),
   createdAt: createdAt(),
 });
@@ -503,4 +508,51 @@ export const pushDevices = pgTable(
     lastPushedAt: timestamp("last_pushed_at", { withTimezone: true }),
   },
   (t) => [uniqueIndex("push_devices_endpoint_idx").on(t.endpoint), index("push_devices_user_idx").on(t.userOid, t.lastSeenAt)],
+);
+
+/**
+ * A person's notification inbox: one item per notification (POST /v1/notifications), shown by the front app.
+ * `title` and `text` are cleared by the retention job (MESSAGE_CONTENT_RETENTION_DAYS); the item itself stays.
+ */
+export const inboxItems = pgTable(
+  "inbox_items",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    /** Entra object id of the person (lower-case GUID). */
+    userOid: text("user_oid").notNull(),
+    /** Sending app. */
+    appId: text("app_id")
+      .notNull()
+      .references(() => apps.id, { onDelete: "cascade" }),
+    /** The notification: the message that carries its push (and, for approvals, WhatsApp) deliveries. */
+    messageId: uuid("message_id")
+      .notNull()
+      .references(() => messages.id, { onDelete: "cascade" }),
+    /** The app's event name, e.g. ticket_updated. */
+    kind: text("kind").notNull(),
+    /** Someone is waiting for this person (WhatsApp and push urgency high). */
+    approval: boolean("approval").notNull().default(false),
+    title: text("title"),
+    text: text("text"),
+    link: text("link"),
+    /** Push tag: newer notifications of the same group replace older ones on the device. */
+    groupKey: text("group_key"),
+    /** The push shows only "New item in <app>"; title and text are only in the inbox. */
+    sensitive: boolean("sensitive").notNull().default(false),
+    createdAt: createdAt(),
+    readAt: timestamp("read_at", { withTimezone: true }),
+    /** Set when the retention job cleared title and text. */
+    redactedAt: timestamp("redacted_at", { withTimezone: true }),
+  },
+  (t) => [
+    uniqueIndex("inbox_items_message_idx").on(t.messageId),
+    // (created_at, id) newest first is the cursor of the inbox list.
+    index("inbox_items_user_created_idx").on(t.userOid, t.createdAt, t.id),
+    index("inbox_items_user_unread_idx")
+      .on(t.userOid, t.appId)
+      .where(sql`${t.readAt} is null`),
+    index("inbox_items_redact_idx")
+      .on(t.createdAt)
+      .where(sql`${t.redactedAt} is null`),
+  ],
 );

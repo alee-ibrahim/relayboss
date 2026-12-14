@@ -61,6 +61,43 @@ describe("RelayBoss client", () => {
     ]);
   });
 
+  it("sends notifications and reads and marks a person's inbox", async () => {
+    const calls: Array<{ url: string; init: RequestInit }> = [];
+    const user = "3f1c2b9e-0000-4000-8000-0000000000c1";
+    const notification = { id: "n1", object: "notification", inbox_item: "i1", status: "queued" };
+    const replies = [
+      { status: 202, body: notification, headers: { "idempotent-replayed": "true" } },
+      { status: 200, body: { ...notification, read_at: "2026-12-14T10:00:00.000Z" } },
+      { status: 200, body: { items: [], unread_count: 3, next_cursor: null } },
+      { status: 200, body: { item: { id: "i1" }, unread_count: 2 } },
+      { status: 200, body: { marked: 2, unread_count: 0 } },
+    ];
+    const fetchFn = (async (url: string, init: RequestInit) => {
+      calls.push({ url, init });
+      const r = replies.shift()!;
+      return new Response(JSON.stringify(r.body), { status: r.status, headers: { "content-type": "application/json", ...r.headers } });
+    }) as unknown as typeof fetch;
+    const rb = new RelayBoss({ baseUrl: "https://relay.example.com", apiKey: "rb_helpdesk_x", fetch: fetchFn });
+    const sent = await rb.sendNotification(
+      { to: { user }, kind: "ticket_updated", title: "Ticket updated", text: "Ticket 42 is fixed." },
+      { idempotencyKey: "helpdesk-1" },
+    );
+    expect(sent).toMatchObject({ replayed: true, notification: { id: "n1", inbox_item: "i1" } });
+    expect(new Headers(calls[0]?.init.headers).get("idempotency-key")).toBe("helpdesk-1");
+    expect(await rb.markNotificationRead("n1")).toMatchObject({ read_at: "2026-12-14T10:00:00.000Z" });
+    expect(await rb.listInbox({ user, unread: true, approval: true, app: "helpdesk", limit: 10 })).toMatchObject({ unread_count: 3 });
+    expect(await rb.markInboxRead("i1", user)).toMatchObject({ unread_count: 2 });
+    expect(await rb.markAllInboxRead(user, "helpdesk")).toEqual({ marked: 2, unread_count: 0 });
+    expect(calls.map((c) => `${c.init.method} ${c.url}`)).toEqual([
+      "POST https://relay.example.com/v1/notifications",
+      "POST https://relay.example.com/v1/notifications/n1/read",
+      `GET https://relay.example.com/v1/inbox?user=${user}&limit=10&unread=1&app=helpdesk&approval=1`,
+      "POST https://relay.example.com/v1/inbox/i1/read",
+      "POST https://relay.example.com/v1/inbox/read-all",
+    ]);
+    expect(JSON.parse(String(calls[4]?.init.body))).toEqual({ user, app: "helpdesk" });
+  });
+
   it("throws RelayBossError with the problem and Retry-After", async () => {
     const fetchFn = (async () =>
       new Response(JSON.stringify(problem), {

@@ -6,7 +6,8 @@ import type { Deps } from "../deps";
 import { alertWebhookFailing } from "../lib/alerts";
 import { signWebhook } from "../lib/crypto";
 import type { ChannelView, MessageView } from "../services/message-view";
-import { getMessage, viewMessage, WEBHOOK_EVENTS, type NotifyJob, type WebhookEventType } from "../services/messages";
+import { getMessage, viewMessage, WEBHOOK_EVENTS, type InboxEventType, type InboxNotifyJob, type NotifyJob, type WebhookEventType } from "../services/messages";
+import { inboxItemsByIds, type InboxItemView } from "../services/notifications";
 
 /** Body of a status webhook. Every event type has the same shape. */
 export interface WebhookEvent {
@@ -21,6 +22,22 @@ export interface WebhookEvent {
     message: MessageView;
   };
 }
+
+/** Body of an inbox webhook (to the front app): the item and the person's unread count, for the badge. */
+export interface InboxWebhookEvent {
+  id: string;
+  object: "event";
+  type: InboxEventType;
+  created_at: string;
+  data: { user: string; item: InboxItemView; unread_count: number };
+}
+
+export function buildInboxEvent(job: InboxNotifyJob, item: InboxItemView): InboxWebhookEvent {
+  return { id: job.eventId, object: "event", type: job.type, created_at: job.at, data: { user: job.user, item, unread_count: job.unreadCount } };
+}
+
+const isInboxJob = (data: NotifyJob | InboxNotifyJob | LegacyJob): data is InboxNotifyJob =>
+  "type" in data && typeof data.type === "string" && data.type.startsWith("inbox.");
 
 /** Jobs queued before event ids existed carried only a status. */
 type LegacyJob = { messageId: string; deliveryId: string; status?: string };
@@ -99,18 +116,32 @@ export function webhookRetryDecision(statusCode: number | null, attempt: number)
  */
 export async function notifyApp(
   deps: Pick<Deps, "db" | "config">,
-  data: NotifyJob | LegacyJob,
+  data: NotifyJob | InboxNotifyJob | LegacyJob,
   retryCount = 0,
   fetchFn: typeof fetch = fetch,
   now: () => Date = () => new Date(),
 ): Promise<void> {
-  const job = normalizeJob(data);
-  if (!job) return;
-  const full = await getMessage(deps, job.messageId);
-  if (!full) return;
-  const [app] = await deps.db.select().from(apps).where(eq(apps.id, full.message.appId));
+  let event: WebhookEvent | InboxWebhookEvent;
+  let appId: string;
+  let job: NotifyJob | InboxNotifyJob;
+  if (isInboxJob(data)) {
+    // Inbox events go to the front app named in the job, not to the sending app.
+    const [item] = await inboxItemsByIds(deps, [data.itemId]);
+    if (!item) return;
+    job = data;
+    appId = data.appId;
+    event = buildInboxEvent(data, item);
+  } else {
+    const normalized = normalizeJob(data);
+    if (!normalized) return;
+    const full = await getMessage(deps, normalized.messageId);
+    if (!full) return;
+    job = normalized;
+    appId = full.message.appId;
+    event = buildWebhookEvent(normalized, viewMessage(deps, full));
+  }
+  const [app] = await deps.db.select().from(apps).where(eq(apps.id, appId));
   if (!app?.statusWebhookUrl) return;
-  const event = buildWebhookEvent(job, viewMessage(deps, full));
   const body = JSON.stringify(event);
   const url = app.statusWebhookUrl;
   const host = urlHost(url);

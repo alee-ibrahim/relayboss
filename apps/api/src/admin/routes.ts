@@ -27,6 +27,13 @@ const appSchema = z.object({
   name: z.string().trim().min(1).max(100),
   statusWebhookUrl: webhookUrlSchema.nullable().optional(),
   rateLimitPerMinute: z.number().int().min(1).max(100_000).optional(),
+  /** Links in the app's notifications must be on this origin; stored as the origin only (scheme, host, port). */
+  linkOrigin: z
+    .url({ protocol: /^https?$/, error: "an http(s):// URL" })
+    .max(200)
+    .transform((v) => new URL(v).origin)
+    .nullable()
+    .optional(),
   /** Channels recipients cannot opt out of for this app (opt-outs are ignored on them). */
   optOutLockedChannels: z
     .array(z.enum(ADDRESS_CHANNELS))

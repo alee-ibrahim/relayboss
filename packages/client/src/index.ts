@@ -238,7 +238,112 @@ export interface RegisterDevice {
   user_agent?: string;
 }
 
+/** POST /v1/notifications: a notification to a person (push and inbox; approvals also WhatsApp). */
+export interface SendNotificationRequest {
+  /** The person, by Entra object id. */
+  to: { user: string };
+  /** true: WhatsApp (SMS fallback), push with urgency high, and the inbox. false (default): push and inbox only. */
+  approval?: boolean;
+  /** The app's event name (<= 64), shown and filterable in the inbox, e.g. "ticket_updated". */
+  kind: string;
+  /** <= 200 characters. */
+  title: string;
+  /** Plain text, <= 1000 characters. */
+  text: string;
+  /** Where a tap goes; must be on the app's link origin (422 link_not_allowed). */
+  link?: string;
+  /** Newer notifications with the same group replace older ones on the device. */
+  group?: string;
+  /** true: the push shows only "New item in <app>"; title and text only in the inbox. */
+  sensitive?: boolean;
+  /** WhatsApp text of an approval (default: title, text and link). Ignored when approval is false. */
+  whatsapp?: { text?: string };
+}
+
+export interface Notification {
+  id: string;
+  object: "notification";
+  app: string;
+  /** Entra object id of the person (lower case). */
+  user: string;
+  approval: boolean;
+  status: Status;
+  inbox_item: string;
+  /** When the inbox item was marked read. */
+  read_at: string | null;
+  /** push (with the device count), and whatsapp (sms after a fallback) for approvals. */
+  channels: Array<{ channel: Channel; status: Status; devices?: number }>;
+  created_at: string;
+  links: { self: string };
+}
+
+export interface NotificationResult {
+  notification: Notification;
+  /** True when the Idempotency-Key matched an earlier request and the original notification came back. */
+  replayed: boolean;
+  requestId: string | null;
+}
+
+/** An item of a person's inbox. */
+export interface InboxItem {
+  id: string;
+  /** Id of the notification. */
+  notification: string;
+  app: string;
+  app_name: string;
+  kind: string;
+  approval: boolean;
+  /** Null after the content retention period: show it as removed. */
+  title: string | null;
+  text: string | null;
+  link: string | null;
+  group: string | null;
+  created_at: string;
+  read_at: string | null;
+}
+
+export interface InboxPage {
+  items: InboxItem[];
+  /** All the person's unread items (filters and cursor ignored), for the badge. */
+  unread_count: number;
+  /** Null on the last page. */
+  next_cursor: string | null;
+}
+
+export interface InboxQuery {
+  user: string;
+  /** 1-100, default 30. */
+  limit?: number;
+  cursor?: string;
+  /** Unread items only. */
+  unread?: boolean;
+  /** Only this app's items. */
+  app?: string;
+  /** Approvals only. */
+  approval?: boolean;
+}
+
+/** What the service worker receives in every push (JSON). */
+export interface PushPayload {
+  /** Message (notification) id. */
+  id: string;
+  /** Inbox item of a notification; null for a plain message. */
+  inbox_item: string | null;
+  app: string;
+  app_name: string;
+  /** The notification's kind; null for a plain message. */
+  kind: string | null;
+  approval: boolean;
+  /** For a sensitive item: the app name. */
+  title: string;
+  /** For a sensitive item: "New item in <app name>". */
+  body: string;
+  link: string | null;
+  tag: string | null;
+}
+
 export type WebhookEventType = "message.sent" | "message.delivered" | "message.read" | "message.failed" | "message.fallback";
+export type InboxWebhookEventType = "inbox.created" | "inbox.read";
 
 export interface WebhookEvent {
   id: string;
@@ -246,6 +351,15 @@ export interface WebhookEvent {
   type: WebhookEventType;
   created_at: string;
   data: { channel: MessageChannel | null; message: Message };
+}
+
+/** Sent to the front app (the app with an inbox:proxy key) when an inbox item is created or read. */
+export interface InboxWebhookEvent {
+  id: string;
+  object: "event";
+  type: InboxWebhookEventType;
+  created_at: string;
+  data: { user: string; item: InboxItem; unread_count: number };
 }
 
 /** RFC 9457 problem details as RelayBoss returns them. */
@@ -442,6 +556,65 @@ export class RelayBoss {
     return (await res.json()) as Device;
   }
 
+  /**
+   * POST /v1/notifications: notify a person (needs messages:send). Pass an idempotency key to make retries safe: the
+   * same key and body return the original notification (`replayed: true`).
+   */
+  async sendNotification(body: SendNotificationRequest, opts: RequestOptions & { idempotencyKey?: string } = {}): Promise<NotificationResult> {
+    const headers: Record<string, string> = { "content-type": "application/json" };
+    if (opts.idempotencyKey) headers["idempotency-key"] = opts.idempotencyKey;
+    const res = await this.call("/v1/notifications", { method: "POST", headers, body: JSON.stringify(body) }, opts);
+    return {
+      notification: (await res.json()) as Notification,
+      replayed: res.headers.get("idempotent-replayed") === "true",
+      requestId: res.headers.get("x-request-id"),
+    };
+  }
+
+  /** GET /v1/notifications/{id}: one of this app's notifications with its current status (needs messages:read). */
+  async getNotification(id: string, opts: RequestOptions = {}): Promise<Notification> {
+    const res = await this.call(`/v1/notifications/${encodeURIComponent(id)}`, { method: "GET" }, opts);
+    return (await res.json()) as Notification;
+  }
+
+  /** POST /v1/notifications/{id}/read: the person acted in this app; mark the inbox item read (needs messages:send). */
+  async markNotificationRead(id: string, opts: RequestOptions = {}): Promise<Notification> {
+    const res = await this.call(`/v1/notifications/${encodeURIComponent(id)}/read`, { method: "POST" }, opts);
+    return (await res.json()) as Notification;
+  }
+
+  /** GET /v1/inbox: a person's inbox, newest first (needs inbox:proxy). */
+  async listInbox(query: InboxQuery, opts: RequestOptions = {}): Promise<InboxPage> {
+    const q = new URLSearchParams({ user: query.user });
+    if (query.limit) q.set("limit", String(query.limit));
+    if (query.cursor) q.set("cursor", query.cursor);
+    if (query.unread) q.set("unread", "1");
+    if (query.app) q.set("app", query.app);
+    if (query.approval) q.set("approval", "1");
+    const res = await this.call(`/v1/inbox?${q}`, { method: "GET" }, opts);
+    return (await res.json()) as InboxPage;
+  }
+
+  /** POST /v1/inbox/{id}/read: mark one of a person's items read (needs inbox:proxy). Safe to repeat. */
+  async markInboxRead(id: string, user: string, opts: RequestOptions = {}): Promise<{ item: InboxItem; unread_count: number }> {
+    const res = await this.call(
+      `/v1/inbox/${encodeURIComponent(id)}/read`,
+      { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ user }) },
+      opts,
+    );
+    return (await res.json()) as { item: InboxItem; unread_count: number };
+  }
+
+  /** POST /v1/inbox/read-all: mark all of a person's items read, or one app's (needs inbox:proxy). */
+  async markAllInboxRead(user: string, app?: string, opts: RequestOptions = {}): Promise<{ marked: number; unread_count: number }> {
+    const res = await this.call(
+      "/v1/inbox/read-all",
+      { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(app ? { user, app } : { user }) },
+      opts,
+    );
+    return (await res.json()) as { marked: number; unread_count: number };
+  }
+
   /** DELETE /v1/opt-outs/{id}: remove one of this app's opt-outs (needs opt-outs:write). */
   async removeOptOut(id: string, opts: RequestOptions = {}): Promise<OptOut> {
     const res = await this.call(`/v1/opt-outs/${encodeURIComponent(id)}`, { method: "DELETE" }, opts);
@@ -470,14 +643,15 @@ export class WebhookVerificationError extends Error {
 /**
  * Verify a status webhook and return its event. `rawBody` must be the body exactly as received;
  * `signature` is the RelayBoss-Signature header (`t=<unix>,v1=<hex>`). Rejects signatures older or newer than
- * `toleranceSeconds` (default 300).
+ * `toleranceSeconds` (default 300). The front app also gets inbox events: use
+ * `verifyWebhook<WebhookEvent | InboxWebhookEvent>(...)` and branch on `type`.
  */
-export async function verifyWebhook(
+export async function verifyWebhook<E extends WebhookEvent | InboxWebhookEvent = WebhookEvent>(
   secret: string,
   rawBody: string,
   signature: string | null | undefined,
   options: { toleranceSeconds?: number; now?: Date } = {},
-): Promise<WebhookEvent> {
+): Promise<E> {
   const parts = Object.fromEntries(
     (signature ?? "")
       .split(",")
@@ -492,5 +666,5 @@ export async function verifyWebhook(
   const key = await crypto.subtle.importKey("raw", enc.encode(secret), { name: "HMAC", hash: "SHA-256" }, false, ["sign"]);
   const expected = toHex(await crypto.subtle.sign("HMAC", key, enc.encode(`${parts.t}.${rawBody}`)));
   if (!safeEqual(expected, parts.v1)) throw new WebhookVerificationError("signature mismatch");
-  return JSON.parse(rawBody) as WebhookEvent;
+  return JSON.parse(rawBody) as E;
 }

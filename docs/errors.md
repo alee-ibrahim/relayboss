@@ -64,7 +64,7 @@ Fix those fields and retry.
 
 ### invalid_cursor
 
-`400` — admin message log: `cursor` is not a value returned by the previous page.
+`400` — admin message log or `GET /v1/inbox`: `cursor` is not a value returned by the previous page.
 
 ### invalid_range
 
@@ -103,7 +103,8 @@ With `"channels": "auto"` the limits are applied silently and show up in the pla
 
 ### not_found
 
-`404` — no such message for your app (messages of other apps are never visible), or no such route.
+`404` — no such message or notification for your app (those of other apps are never visible), no such inbox item
+for this person (`POST /v1/inbox/{id}/read`), or no such route.
 
 ### idempotency_conflict
 
@@ -160,7 +161,9 @@ of `LOCAL_NUMBER_LENGTH` digits.
 
 ### no_recipient
 
-`422` — none of `to.phone`, `to.email` and `to.user` was given.
+`422` — none of `to.phone`, `to.email` and `to.user` was given. `POST /v1/notifications` with `approval: true`:
+the person's contact has no phone number, so the approval cannot go by WhatsApp; send it again with
+`approval: false` for push and the inbox only, or add the phone to the contact.
 
 ### unknown_user
 
@@ -178,6 +181,12 @@ push devices but no contact yet gets push only). Add the id to the person's cont
 
 `422` — the message would go out by email (an email address was given with `"channels": "auto"`, or `email` was
 listed in `channels`) but `content.subject` is missing. Add a subject, or leave `to.email` out.
+
+### link_not_allowed
+
+`422` — `POST /v1/notifications`: `link` is not on the sending app's link origin (scheme, host and port, e.g.
+`https://helpdesk.example.com`), or the app has none. `link_origin` is the app's origin (or null). An admin sets it
+on the app (admin app detail, or `PATCH /admin/api/apps/{id}` with `linkOrigin`); leave `link` out otherwise.
 
 ### unknown_attachment
 
@@ -547,6 +556,12 @@ Give an app a status webhook URL and RelayBoss POSTs an event for every channel 
 | `message.read` | A WhatsApp message was read. |
 | `message.failed` | A channel failed (`data.channel.error` says why). Check `data.message.status`: a fallback may still deliver. |
 | `message.fallback` | WhatsApp was handed over to SMS (`data.channel` is the new SMS). |
+| `inbox.created` | Front app only: a notification put an item in a person's inbox. |
+| `inbox.read` | Front app only: an inbox item was marked read (one event per item, also for read-all). |
+
+The `inbox.*` events go to every enabled app that has an active key with `inbox:proxy` (the front app) and a status
+webhook URL, with `data: { "user", "item": <inbox item>, "unread_count" }` instead of a message; see
+[push-api.md](push-api.md#4-inbox).
 
 Every event has the same shape; `data.message` is exactly what `GET /v1/messages/{id}` returns at that moment:
 

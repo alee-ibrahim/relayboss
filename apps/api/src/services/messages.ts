@@ -65,6 +65,24 @@ export interface NotifyJob {
   at: string;
 }
 
+/** Inbox webhook event types, sent to the front app (the app with an inbox:proxy key). */
+export const INBOX_EVENTS = ["inbox.created", "inbox.read"] as const;
+export type InboxEventType = (typeof INBOX_EVENTS)[number];
+
+/** An inbox event for one front app. The item is read when the webhook is sent; the unread count is fixed here. */
+export interface InboxNotifyJob {
+  eventId: string;
+  type: InboxEventType;
+  /** The front app that receives it. */
+  appId: string;
+  itemId: string;
+  /** The notification (message) of the item. */
+  messageId: string;
+  user: string;
+  unreadCount: number;
+  at: string;
+}
+
 export interface SendInput {
   /**
    * Who gets it. `user` is an Entra object id: the person's contact gives the phone number and email address;
@@ -80,6 +98,11 @@ export interface SendInput {
   idempotencyKey?: string;
   /** Pick one of the app's senders instead of the default. */
   from?: { email?: string; sms?: string };
+  /**
+   * Notification fields (POST /v1/notifications) that are not part of the message itself: only part of the request
+   * hash, so an Idempotency-Key reused with another kind, group or flag is a 409.
+   */
+  notification?: Record<string, unknown>;
 }
 
 export interface SendOptions {
@@ -88,6 +111,10 @@ export interface SendOptions {
   /** Recorded on the message for the admin log. */
   apiKeyId?: string | null;
   adminTokenId?: string | null;
+  /** Leave the person's email address out (notifications never go by email). */
+  skipEmail?: boolean;
+  /** Runs in the transaction that creates the message (not on a replay), before any delivery is queued. */
+  onCreate?: (tx: Parameters<Parameters<Deps["db"]["transaction"]>[0]>[0], message: MessageRow) => Promise<void>;
 }
 
 /** Content as stored: empty optional fields dropped, HTML sanitized. */
@@ -98,6 +125,14 @@ export function cleanContent(c: MessageContent): MessageContent {
     if (typeof v === "string" && v.trim()) out[k] = v;
   }
   if (c.whatsapp_meta?.template) out.whatsapp_meta = c.whatsapp_meta;
+  if (c.push) {
+    const push: NonNullable<MessageContent["push"]> = {};
+    for (const k of ["title", "text", "link", "tag"] as const) {
+      const v = c.push[k];
+      if (typeof v === "string" && v.trim()) push[k] = v.trim();
+    }
+    if (Object.keys(push).length) out.push = push;
+  }
   if (c.email_layout === false || (c.email_layout && Object.keys(c.email_layout).length)) out.email_layout = c.email_layout;
   if (c.html?.trim()) {
     const html = sanitizeEmailHtml(c.html);
@@ -246,8 +281,9 @@ export async function createMessage(deps: Deps, app: AppRow, input: SendInput, o
     });
   }
   const phone = givenPhone ?? person?.phone ?? null;
-  const email = (input.to.email ? normalizeEmail(input.to.email) : null) ?? person?.email ?? null;
-  if (!phone && !email && !(userOid && pushDevices > 0)) throw new ApiError(422, "no_recipient", "Give to.phone, to.email or to.user.");
+  const givenOrContactEmail = (input.to.email ? normalizeEmail(input.to.email) : null) ?? person?.email ?? null;
+  if (!phone && !givenOrContactEmail && !(userOid && pushDevices > 0)) throw new ApiError(422, "no_recipient", "Give to.phone, to.email or to.user.");
+  const email = options.skipEmail ? null : givenOrContactEmail;
 
   const optedOut = await recipientOptOuts(deps, app, phone, email);
   const lookup = phone ? await readCachedLookup(deps, phone) : { onWhatsapp: null, checkedAt: null };
@@ -309,6 +345,7 @@ export async function createMessage(deps: Deps, app: AppRow, input: SendInput, o
       .returning();
     const m = inserted[0];
     if (!m) return null; // lost an idempotency race
+    if (options.onCreate) await options.onCreate(tx, m);
     const ds = plan.deliveries.length
       ? await tx
           .insert(deliveries)

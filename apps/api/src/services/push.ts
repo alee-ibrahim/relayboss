@@ -146,27 +146,50 @@ export async function countDevices(deps: Pick<Deps, "db">, user: string): Promis
   return Number(row?.n ?? 0);
 }
 
-/** What the service worker receives (JSON, encrypted to the device). PR-level hook: the inbox adds its own fields. */
+/** What the service worker receives (JSON, encrypted to the device). */
 export interface PushPayload {
-  /** Message id. */
+  /** Message (notification) id. */
   id: string;
+  /** Inbox item of a notification (POST /v1/notifications); null for a plain message. */
+  inbox_item: string | null;
   /** Sending app id and display name. */
   app: string;
   app_name: string;
+  /** The notification's kind (the app's event name); null for a plain message. */
+  kind: string | null;
+  /** An approval: someone is waiting for this person. */
+  approval: boolean;
   title: string;
   body: string;
   link: string | null;
   tag: string | null;
 }
 
-export function pushPayload(message: { id: string; appId: string; content: MessageContent }, appName: string): PushPayload {
+/** The inbox side of a notification, as the push needs it. */
+export interface PushInboxFields {
+  id: string;
+  kind: string;
+  approval: boolean;
+  /** Only "New item in <app name>" goes to the device; the details stay in the inbox. */
+  sensitive: boolean;
+}
+
+export function pushPayload(
+  message: { id: string; appId: string; content: MessageContent },
+  appName: string,
+  inbox: PushInboxFields | null = null,
+): PushPayload {
   const c = message.content;
+  const sensitive = inbox?.sensitive ?? false;
   return {
     id: message.id,
+    inbox_item: inbox?.id ?? null,
     app: message.appId,
     app_name: appName,
-    title: c.push?.title?.trim() || c.subject?.trim() || appName,
-    body: pushText(c),
+    kind: inbox?.kind ?? null,
+    approval: inbox?.approval ?? false,
+    title: sensitive ? appName : c.push?.title?.trim() || c.subject?.trim() || appName,
+    body: sensitive ? `New item in ${appName}` : pushText(c),
     link: c.push?.link ?? null,
     tag: c.push?.tag ?? null,
   };

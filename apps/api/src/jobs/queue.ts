@@ -3,8 +3,8 @@ import { PgBoss, type Job } from "pg-boss";
 import type { Deps } from "../deps";
 import { cleanupAttachments } from "../services/attachments";
 import { pollEmailEvents } from "../services/email-events";
-import { QUEUES, type NotifyJob } from "../services/messages";
-import { redactExpiredContent } from "../services/retention";
+import { QUEUES, type InboxNotifyJob, type NotifyJob } from "../services/messages";
+import { redactExpiredContent, redactExpiredInbox } from "../services/retention";
 import { pollWhatsappConnections } from "../services/whatsapp-connection";
 import { checkSmsBalance, DELIVER_RETRY_LIMIT, pollSmsStatuses, runDelivery, runSmsFallback } from "./deliver";
 import { NOTIFY_RETRY_LIMIT, notifyApp, pruneWebhookDeliveries } from "./notify";
@@ -101,7 +101,7 @@ export async function startWorkers(boss: PgBoss, deps: Deps) {
     QUEUES.smsFallback,
     each(async (job) => runSmsFallback(deps, job.data.deliveryId)),
   );
-  await boss.work<NotifyJob>(
+  await boss.work<NotifyJob | InboxNotifyJob>(
     QUEUES.notifyApp,
     each(async (job) => notifyApp(deps, job.data, job.retryCount)),
   );
@@ -126,6 +126,8 @@ export async function startWorkers(boss: PgBoss, deps: Deps) {
     each(async () => {
       const n = await redactExpiredContent(deps);
       if (n) console.info(`message log: redacted content of ${n} messages`);
+      const i = await redactExpiredInbox(deps);
+      if (i) console.info(`inbox: cleared title and text of ${i} items`);
     }),
   );
   await boss.work(
