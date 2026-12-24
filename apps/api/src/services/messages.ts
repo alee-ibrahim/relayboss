@@ -113,6 +113,11 @@ export interface SendOptions {
   adminTokenId?: string | null;
   /** Leave the person's email address out (notifications never go by email). */
   skipEmail?: boolean;
+  /**
+   * Accept a person (to.user) with neither a contact nor a push device instead of 422 unknown_user: notifications
+   * still create the inbox item, and every channel is skipped.
+   */
+  allowUnknownUser?: boolean;
   /** Runs in the transaction that creates the message (not on a replay), before any delivery is queued. */
   onCreate?: (tx: Parameters<Parameters<Deps["db"]["transaction"]>[0]>[0], message: MessageRow) => Promise<void>;
 }
@@ -268,10 +273,12 @@ export async function createMessage(deps: Deps, app: AppRow, input: SendInput, o
   });
 
   // A person (to.user): their contact's phone and email, and their push devices. Someone with push devices but no
-  // contact yet can still be sent to (push only).
+  // contact yet can still be sent to (push only); with allowUnknownUser, so can someone with neither.
   const userOid = input.to.user ? (normaliseEntraOid(input.to.user, "to.user") ?? null) : null;
   const pushDevices = userOid ? await countDevices(deps, userOid) : 0;
-  const person = userOid ? await recipientByEntraOid(deps, userOid, { optional: pushDevices > 0 }) : null;
+  const person = userOid
+    ? await recipientByEntraOid(deps, userOid, { optional: pushDevices > 0 || Boolean(options.allowUnknownUser) })
+    : null;
   const givenPhone = input.to.phone
     ? normalizePhone(input.to.phone, { defaultCountryCode: config.DEFAULT_COUNTRY_CODE, localLength: config.LOCAL_NUMBER_LENGTH })
     : null;
@@ -282,7 +289,7 @@ export async function createMessage(deps: Deps, app: AppRow, input: SendInput, o
   }
   const phone = givenPhone ?? person?.phone ?? null;
   const givenOrContactEmail = (input.to.email ? normalizeEmail(input.to.email) : null) ?? person?.email ?? null;
-  if (!phone && !givenOrContactEmail && !(userOid && pushDevices > 0)) throw new ApiError(422, "no_recipient", "Give to.phone, to.email or to.user.");
+  if (!phone && !givenOrContactEmail && !(userOid && (pushDevices > 0 || options.allowUnknownUser))) throw new ApiError(422, "no_recipient", "Give to.phone, to.email or to.user.");
   const email = options.skipEmail ? null : givenOrContactEmail;
 
   const optedOut = await recipientOptOuts(deps, app, phone, email);
@@ -302,6 +309,9 @@ export async function createMessage(deps: Deps, app: AppRow, input: SendInput, o
     whatsappDownSince: whatsappDown,
     user: userOid,
     pushDevices,
+    noContact: Boolean(person && !person.found),
+    // Approvals want WhatsApp: without a phone the plan says why it was skipped.
+    requirePhone: input.notification?.approval === true,
   };
   const plan = planDeliveries(planInput);
   const planEntries = explainPlan(planInput, plan, { lookupCheckedAt: lookup.checkedAt, fallbackMinutes: config.SMS_FALLBACK_MINUTES });

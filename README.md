@@ -212,7 +212,8 @@ unique). Apps send to plain numbers and addresses, or to a person by Entra objec
 - **Sending to a person:** `"to": { "user": "<Entra object id>" }` on `POST /v1/messages` sends to the phone number
   and email address of the contact with that id; routing, opt-outs and `channels` work exactly as if the app had given
   them. A `to.phone` or `to.email` next to `to.user` takes the place of the contact's own. No contact with the id is
-  `422 unknown_user` (unless the person has a registered push device: then push only). The message shows the id as
+  `422 unknown_user` (unless the person has a registered push device: then push only; `POST /v1/notifications`
+  accepts them anyway for the inbox). The message shows the id as
   `to.user`. A person with registered push devices also gets a push notification on each of them (see
   [Push notifications](#push-notifications)). Apps never read the address book itself.
 - Set the id with `entra_oid` on `POST/PATCH /admin/api/contacts` or MCP `create_contact` / `update_contact`
@@ -260,8 +261,10 @@ front app shows. Any app with `messages:send` can send:
 ```
 
 - `approval: false` (default): push and inbox only, **never WhatsApp**. `approval: true` (someone is waiting for this
-  person): WhatsApp with the usual SMS fallback, push with urgency high, and the inbox. Never email. A person with no
-  push device still gets the inbox item.
+  person): WhatsApp with the usual SMS fallback, push with urgency high, and the inbox. Never email.
+- The inbox item is always created: a person with no push device, no contact, or (for an approval) no phone still
+  gets it, with `202` and those channels `skipped` (`no_push_device`, `no_contact`, `no_address`). Unlike
+  `POST /v1/messages`, an unknown person is not `422 unknown_user` here.
 - `link` must be on the sending app's **link origin** (`https://helpdesk.example.com`), set by an admin on the app
   (General card, or `linkOrigin` on `PATCH /admin/api/apps/{id}`); otherwise `422 link_not_allowed`.
 - `sensitive: true` keeps the title and text off the lock screen: the push says only "New item in <app>".

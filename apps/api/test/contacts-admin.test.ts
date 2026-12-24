@@ -180,6 +180,7 @@ describe("Entra object id", () => {
       oid: oid.toLowerCase(),
       phone: "12025550101",
       email: "alex@example.com",
+      found: true,
     });
   });
 

@@ -183,8 +183,19 @@ Content-Type: application/json
 | `whatsapp.text` | no | WhatsApp text for approvals (default: `title` + `text` + `link`). Ignored when `approval` is `false`. |
 
 Routing: the WhatsApp part of an approval goes to the person's contact phone exactly like `POST /v1/messages`
-(opt-outs, SMS fallback when WhatsApp is not delivered). A person with no push device still gets the inbox item.
-No email.
+(opt-outs, SMS fallback when WhatsApp is not delivered). No email. The inbox item is always created, whoever the
+person is:
+
+| Person | `approval: false` | `approval: true` |
+| --- | --- | --- |
+| Contact with a phone, push devices | push | WhatsApp (SMS fallback) and push |
+| Contact without a phone | push, or push `skipped` (`no_push_device`) | WhatsApp `skipped` (`no_address`), push as usual |
+| No contact, push devices | push | WhatsApp `skipped` (`no_contact`), push |
+| No contact, no push device | push `skipped` (`no_push_device`) | WhatsApp `skipped` (`no_contact`), push `skipped` (`no_push_device`) |
+
+All of these answer `202`. When every channel is skipped, `status` is `skipped` and the inbox item is the only thing
+the person gets; the front app still receives `inbox.created`. Add the person's id to their contact (with a phone)
+to reach them by WhatsApp.
 
 `202`:
 
@@ -208,13 +219,16 @@ No email.
 
 For `approval: true`, `channels` also has `{ "channel": "whatsapp", "status": "queued" }` (and an `sms` entry once
 the SMS fallback takes over). `status` and `channels[].status` use the message statuses of
-[errors.md](errors.md#message-and-channel-statuses); with nothing to send on (no device, not an approval) they are
-`skipped`, and the inbox item is still there. `read_at` is when the inbox item was marked read (null until then). A
+[errors.md](errors.md#message-and-channel-statuses); with nothing to send on they are `skipped`, and the inbox item is
+still there. A skipped channel carries its skip reason code in `reason`, e.g.
+`{ "channel": "whatsapp", "status": "skipped", "reason": "no_contact" }` or
+`{ "channel": "push", "status": "skipped", "devices": 0, "reason": "no_push_device" }`. `read_at` is when the inbox item was marked read (null until then). A
 repeat with the same `Idempotency-Key` and body answers `202` with the original and `Idempotent-Replayed: true`.
 
-Errors: `409 idempotency_conflict` (same key, different body), `422 unknown_user` (no contact and no device with
-this id), `422 link_not_allowed` (link not on the app's link origin), `422 no_recipient` (approval without a phone
-on the contact: the push and inbox still go if you resend with `approval: false`).
+Errors: `409 idempotency_conflict` (same key, different body), `422 link_not_allowed` (link not on the app's link
+origin). An unknown person (no contact, no device) or an approval to a contact without a phone is not an error here:
+see the table above. (`POST /v1/messages`, which has no inbox, still answers `422 unknown_user` for an unknown
+person.)
 
 The sending app can mark the item read when the person acts in the app itself (approves, opens the record):
 `POST /v1/notifications/{id}/read` (no body, `messages:send`) → `200` with the notification; `404 not_found` when it

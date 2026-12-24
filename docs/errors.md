@@ -161,16 +161,16 @@ of `LOCAL_NUMBER_LENGTH` digits.
 
 ### no_recipient
 
-`422` — none of `to.phone`, `to.email` and `to.user` was given. `POST /v1/notifications` with `approval: true`:
-the person's contact has no phone number, so the approval cannot go by WhatsApp; send it again with
-`approval: false` for push and the inbox only, or add the phone to the contact.
+`422` — none of `to.phone`, `to.email` and `to.user` was given. (`POST /v1/notifications` never answers this: an
+approval to a contact without a phone is accepted with the WhatsApp channel `skipped`, reason `no_address`.)
 
 ### unknown_user
 
-`422` — `to.user` is an Entra object id that no contact has and that has no registered push device (a person with
-push devices but no contact yet gets push only). Add the id to the person's contact (admin API
+`422` — `POST /v1/messages`: `to.user` is an Entra object id that no contact has and that has no registered push
+device (a person with push devices but no contact yet gets push only). Add the id to the person's contact (admin API
 `PATCH /admin/api/contacts/{id}` with `entra_oid`, or the MCP tool `update_contact`), or send to `to.phone` /
-`to.email` instead.
+`to.email` instead. `POST /v1/notifications` accepts such a person: the inbox item is created and every channel is
+`skipped` (push `no_push_device`; WhatsApp of an approval `no_contact`).
 
 ### sms_too_long
 
@@ -300,6 +300,7 @@ message is for a person, `to.user`): `decision` is `send`, `fallback` or `skip`,
 | `channel_not_allowed` | skip | The API key may not send on this channel. |
 | `provider_not_configured` | skip | No provider is configured for this channel. |
 | `no_push_device` | skip | Push: the person has no registered push device (also when every device turned out to be gone at send time). |
+| `no_contact` | skip | The person (`to.user`) has no contact, so no phone number or email address. Shown instead of `no_address`; an approval to an unknown person reports its WhatsApp channel skipped with it. |
 | `whatsapp_disconnected` | skip | Auto mode: the sending WhatsApp instance (Evolution) is disconnected; `disconnected_since` says since when. SMS goes out instead. A WhatsApp delivery already queued when the instance went down is also skipped with this reason and handed to SMS. |
 
 A channel can also show `skip_reason.code = "whatsapp_delivered"`: the SMS fallback was not needed.
