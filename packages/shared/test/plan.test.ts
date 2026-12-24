@@ -179,4 +179,29 @@ describe("push", () => {
       planDeliveries({ ...person, requested: ["push"], pushDevices: 1, available: new Set<Channel>(["sms"]) }).deliveries[0]?.reason,
     ).toBe("provider_not_configured");
   });
+
+  it("auto with requirePhone: no phone records WhatsApp as skipped (no_address, or no_contact for an unknown person)", () => {
+    const noPhone = { ...person, phone: null, email: null, pushDevices: 0, requirePhone: true };
+    expect(planDeliveries(noPhone).deliveries).toEqual([
+      { channel: "whatsapp", status: "skipped", reason: "no_address" },
+      { channel: "push", status: "skipped", reason: "no_push_device" },
+    ]);
+    expect(planDeliveries({ ...noPhone, noContact: true }).deliveries).toEqual([
+      { channel: "whatsapp", status: "skipped", reason: "no_contact" },
+      { channel: "push", status: "skipped", reason: "no_push_device" },
+    ]);
+    expect(explain({ ...noPhone, noContact: true })[0]).toEqual({
+      channel: "whatsapp",
+      decision: "skip",
+      reason_code: "no_contact",
+      reason: "No contact has this person's Entra object id, so there is no phone number or email address.",
+    });
+    // Without requirePhone a missing phone leaves WhatsApp out of the deliveries, as before.
+    expect(planDeliveries({ ...noPhone, requirePhone: false }).deliveries.map((d) => d.channel)).toEqual(["push"]);
+    // A phone is used as usual.
+    expect(planDeliveries({ ...person, email: null, pushDevices: 1, requirePhone: true }).deliveries.map((d) => [d.channel, d.status])).toEqual([
+      ["whatsapp", "pending"],
+      ["push", "pending"],
+    ]);
+  });
 });

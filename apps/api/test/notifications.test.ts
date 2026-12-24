@@ -357,17 +357,133 @@ describe("POST /v1/notifications", () => {
     expect(q.jobs).toEqual([]);
   });
 
-  it("refuses an approval for a contact without a phone (422 no_recipient)", async () => {
-    const s = scriptDb([[keyRow(["messages:send"])], [{ n: 1 }], [{ phone: null, email: "alex@example.com" }]]);
-    const res = await post(testDeps({ db: s.db, providers: { push: pushProvider().provider } }), { ...body, approval: true });
-    expect(res.status).toBe(422);
-    expect(await res.json()).toMatchObject({ code: "no_recipient" });
+  it("accepts an approval for a contact without a phone: inbox item, WhatsApp skipped (no_address), push sent", async () => {
+    const contact = [{ phone: null, email: "alex@example.com" }];
+    const wa = deliveryRow({ id: "1b8f0a52-7e0e-4f4e-9a55-1d3c2b1a0f9e", channel: "whatsapp", status: "skipped", reason: "no_address" });
+    const s = scriptDb([
+      [keyRow(["messages:send"])],
+      [], // senders
+      [{ n: 1 }], // devices
+      contact,
+      [messageRow({ requestedChannels: "auto" })],
+      [itemRow({ approval: true, kind: "approval_needed" })],
+      [wa, deliveryRow()],
+      [],
+      [{ n: 1 }],
+      [],
+    ]);
+    const q = recordingQueue();
+    const deps = testDeps({ db: s.db, queue: q.queue, providers: { push: pushProvider().provider, whatsapp: { name: "meta" } as never } });
+    const res = await post(deps, { ...body, approval: true, kind: "approval_needed" });
+    expect(res.status).toBe(202);
+    expect(await res.json()).toMatchObject({
+      approval: true,
+      status: "queued",
+      inbox_item: itemId,
+      channels: [
+        { channel: "whatsapp", status: "skipped", reason: "no_address" },
+        { channel: "push", status: "queued", devices: 1 },
+      ],
+    });
+    const planned = s.writes.find((w) => w.op === "insert" && Array.isArray(w.payload) && (w.payload as Array<{ channel?: string }>)[0]?.channel)!
+      .payload as Array<{ channel: string; status: string; reason: string | null }>;
+    expect(planned).toEqual([
+      expect.objectContaining({ channel: "whatsapp", status: "skipped", reason: "no_address" }),
+      expect.objectContaining({ channel: "push", status: "pending" }),
+    ]);
+    expect(s.writes.some((w) => w.op === "insert" && (w.payload as { kind?: unknown }).kind === "approval_needed")).toBe(true);
+    expect(q.jobs.map((j) => j.name)).toEqual(["deliver"]);
   });
 
-  it("refuses an unknown person (422 unknown_user) and a link off the app's origin (422 link_not_allowed)", async () => {
-    const unknown = await post(testDeps({ db: scriptDb([[keyRow(["messages:send"])], [{ n: 0 }], []]).db }), body);
-    expect(unknown.status).toBe(422);
-    expect(await unknown.json()).toMatchObject({ code: "unknown_user" });
+  it("still creates the inbox item for an unknown person (no contact, no device): 202, push skipped", async () => {
+    const skipped = deliveryRow({ status: "skipped", reason: "no_push_device" });
+    const s = scriptDb([
+      [keyRow(["messages:send"])],
+      [], // senders
+      [{ n: 0 }], // devices
+      [], // no contact
+      [messageRow({ plan: [] })],
+      [itemRow()],
+      [skipped],
+      [{ deliveryId: skipped.id, status: "skipped", detail: { reason: "no_push_device" }, at: t0 }],
+      [{ n: 1 }], // unread
+      [{ id: "launcher" }], // front apps
+    ]);
+    const q = recordingQueue();
+    const res = await post(testDeps({ db: s.db, queue: q.queue, providers: { push: pushProvider().provider } }), body);
+    expect(res.status).toBe(202);
+    expect(await res.json()).toMatchObject({
+      status: "skipped",
+      inbox_item: itemId,
+      channels: [{ channel: "push", status: "skipped", devices: 0, reason: "no_push_device" }],
+    });
+    const item = s.writes.find((w) => w.op === "insert" && (w.payload as { kind?: unknown }).kind)!.payload;
+    expect(item).toMatchObject({ userOid: oid, appId: "helpdesk", kind: "ticket_updated" });
+    expect(s.writes.find((w) => w.op === "insert" && (w.payload as { requestedChannels?: unknown }).requestedChannels)!.payload).toMatchObject({
+      toUser: oid,
+      toPhone: null,
+      toEmail: null,
+      requestedChannels: ["push"],
+      status: "failed",
+    });
+    // Nothing to deliver; the front app still hears about the new inbox item.
+    expect(q.jobs.map((j) => j.name)).toEqual(["notify-app"]);
+    expect(q.jobs[0]!.data).toMatchObject({ type: "inbox.created", appId: "launcher", itemId, user: oid });
+  });
+
+  it("still creates the inbox item for an approval to an unknown person: WhatsApp skipped (no_contact), push skipped", async () => {
+    const wa = deliveryRow({ id: "1b8f0a52-7e0e-4f4e-9a55-1d3c2b1a0f9e", channel: "whatsapp", status: "skipped", reason: "no_contact" });
+    const push = deliveryRow({ status: "skipped", reason: "no_push_device" });
+    const s = scriptDb([
+      [keyRow(["messages:send"])],
+      [], // senders
+      [{ n: 0 }], // devices
+      [], // no contact
+      [messageRow({ requestedChannels: "auto", plan: [] })],
+      [itemRow({ approval: true, kind: "approval_needed" })],
+      [wa, push],
+      [],
+      [{ n: 1 }],
+      [],
+    ]);
+    const q = recordingQueue();
+    const deps = testDeps({ db: s.db, queue: q.queue, providers: { push: pushProvider().provider, whatsapp: { name: "meta" } as never } });
+    const res = await post(deps, { ...body, approval: true, kind: "approval_needed" });
+    expect(res.status).toBe(202);
+    expect(await res.json()).toMatchObject({
+      approval: true,
+      status: "skipped",
+      inbox_item: itemId,
+      channels: [
+        { channel: "whatsapp", status: "skipped", reason: "no_contact" },
+        { channel: "push", status: "skipped", devices: 0, reason: "no_push_device" },
+      ],
+    });
+    const planned = s.writes.find((w) => w.op === "insert" && Array.isArray(w.payload) && (w.payload as Array<{ channel?: string }>)[0]?.channel)!
+      .payload as Array<{ channel: string; status: string; reason: string | null }>;
+    expect(planned).toEqual([
+      expect.objectContaining({ channel: "whatsapp", status: "skipped", reason: "no_contact" }),
+      expect.objectContaining({ channel: "push", status: "skipped", reason: "no_push_device" }),
+    ]);
+    const msg = s.writes.find((w) => w.op === "insert" && (w.payload as { requestedChannels?: unknown }).requestedChannels)!.payload;
+    expect(msg).toMatchObject({ requestedChannels: "auto", toPhone: null, toEmail: null });
+    expect((msg as { plan: Array<{ channel: string; reason_code: string }> }).plan[0]).toMatchObject({ channel: "whatsapp", reason_code: "no_contact" });
+    expect(s.writes.some((w) => w.op === "insert" && (w.payload as { kind?: unknown }).kind === "approval_needed")).toBe(true);
+    expect(q.jobs).toEqual([]);
+  });
+
+  it("keeps 422 unknown_user on POST /v1/messages (no inbox there)", async () => {
+    const s = scriptDb([[keyRow([...DEFAULT_API_KEY_SCOPES])], [], [{ n: 0 }], []]);
+    const res = await createApp(testDeps({ db: s.db, providers: { push: pushProvider().provider } })).request("/v1/messages", {
+      method: "POST",
+      headers: { authorization: "Bearer rb_helpdesk_x", "content-type": "application/json" },
+      body: JSON.stringify({ to: { user: oid }, content: { text: "Ticket 42 was updated." } }),
+    });
+    expect(res.status).toBe(422);
+    expect(await res.json()).toMatchObject({ code: "unknown_user" });
+  });
+
+  it("refuses a link off the app's origin (422 link_not_allowed)", async () => {
     const link = await post(testDeps({ db: scriptDb([[keyRow(["messages:send"])]]).db }), { ...body, link: "https://other.example.com/x" });
     expect(link.status).toBe(422);
     expect(await link.json()).toMatchObject({ code: "link_not_allowed", errors: [expect.objectContaining({ field: "body.link" })] });
