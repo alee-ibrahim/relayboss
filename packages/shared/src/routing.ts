@@ -12,6 +12,8 @@ export type SkipReason =
   | "whatsapp_disconnected"
   /** Push: the person (to.user) has no registered push device, or none was given. */
   | "no_push_device"
+  /** The person (to.user) has no contact, so no phone number or email address (reached by push and inbox only). */
+  | "no_contact"
   /** Only on messages from before RelayBoss dropped templates. */
   | "no_template_variant"
   /** Only on messages from before RelayBoss relayed WhatsApp through Meta as given. */
@@ -46,6 +48,15 @@ export interface PlanInput {
    */
   user?: string | null;
   pushDevices?: number;
+  /**
+   * The person (`user`) has no contact: phone and email channels are skipped with no_contact instead of no_address.
+   */
+  noContact?: boolean;
+  /**
+   * Auto mode: without a phone, record WhatsApp as skipped (no_address, or no_contact) instead of leaving it out.
+   * Approvals want WhatsApp, so the answer says why it was not used.
+   */
+  requirePhone?: boolean;
 }
 
 export interface PlannedDelivery {
@@ -71,7 +82,7 @@ function optedOutFor(channel: Channel, input: PlanInput): boolean {
 
 /** Why a channel cannot be used for this message (opt-outs included unless `ignoreOptOut`), or null when it can. */
 export function blockReason(channel: Channel, input: PlanInput, ignoreOptOut = false): SkipReason | null {
-  if (!hasAddress(channel, input)) return channel === "push" ? "no_push_device" : "no_address";
+  if (!hasAddress(channel, input)) return channel === "push" ? "no_push_device" : input.noContact ? "no_contact" : "no_address";
   if (input.allowed && !input.allowed.has(channel)) return "channel_not_allowed";
   if (!input.withContent.has(channel)) return "no_content";
   if (input.available && !input.available.has(channel)) return "provider_not_configured";
@@ -120,6 +131,8 @@ export function planDeliveries(input: PlanInput): Plan {
     } else {
       deliveries.push({ channel: "sms", status: "skipped", reason: blockReason("sms", input) ?? "no_content" });
     }
+  } else if (input.requirePhone) {
+    deliveries.push({ channel: "whatsapp", status: "skipped", reason: blockReason("whatsapp", input) ?? "no_address" });
   }
 
   if (input.email && usable("email", input)) {
@@ -205,6 +218,8 @@ export function skipReasonText(
       return channel === "email" ? "No email address given." : "No phone number given.";
     case "no_push_device":
       return "The person has no registered push device.";
+    case "no_contact":
+      return "No contact has this person's Entra object id, so there is no phone number or email address.";
     case "channel_not_allowed":
       return `This API key may not send ${name}.`;
     case "no_template_variant":

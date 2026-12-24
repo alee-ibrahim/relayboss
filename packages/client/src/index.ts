@@ -271,8 +271,11 @@ export interface Notification {
   inbox_item: string;
   /** When the inbox item was marked read. */
   read_at: string | null;
-  /** push (with the device count), and whatsapp (sms after a fallback) for approvals. */
-  channels: Array<{ channel: Channel; status: Status; devices?: number }>;
+  /**
+   * push (with the device count), and whatsapp (sms after a fallback) for approvals. A skipped channel has its skip
+   * reason code in `reason`: no_push_device, no_contact (no contact has the id) or no_address (no phone).
+   */
+  channels: Array<{ channel: Channel; status: Status; devices?: number; reason?: string }>;
   created_at: string;
   links: { self: string };
 }

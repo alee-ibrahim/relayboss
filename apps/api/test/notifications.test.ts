@@ -246,11 +246,9 @@ describe("POST /v1/notifications", () => {
   it("sends push only and creates the inbox item, with an inbox.created event for the front app", async () => {
     const s = scriptDb([
       [keyRow([...DEFAULT_API_KEY_SCOPES])],
+      [], // senders
       [{ n: 2 }], // devices
       [], // no contact (devices are enough)
-      [], // senders
-      [{ n: 2 }],
-      [],
       [messageRow()], // insert message
       [itemRow()], // insert inbox item
       [deliveryRow()],
@@ -292,9 +290,7 @@ describe("POST /v1/notifications", () => {
     const contact = [{ phone: "15555550123", email: "alex@example.com" }];
     const s = scriptDb([
       [keyRow(["messages:send"])],
-      [{ n: 1 }],
-      contact,
-      [],
+      [], // senders
       [{ n: 1 }],
       contact,
       [], // opt-outs
@@ -336,9 +332,7 @@ describe("POST /v1/notifications", () => {
     const skipped = deliveryRow({ status: "skipped", reason: "no_push_device" });
     const s = scriptDb([
       [keyRow(["messages:send"])],
-      [{ n: 0 }],
-      contact,
-      [],
+      [], // senders
       [{ n: 0 }],
       contact,
       [messageRow({ plan: [] })],
@@ -365,7 +359,7 @@ describe("POST /v1/notifications", () => {
       [], // senders
       [{ n: 1 }], // devices
       contact,
-      [messageRow({ requestedChannels: "auto" })],
+      [messageRow({ requestedChannels: "auto", plan: [{ channel: "push", decision: "send", reason_code: "push_devices", reason: "", devices: 1 }] })],
       [itemRow({ approval: true, kind: "approval_needed" })],
       [wa, deliveryRow()],
       [],
@@ -501,7 +495,7 @@ describe("POST /v1/notifications", () => {
     const q = recordingQueue();
     // A stored message without a request hash replays for any body (rows from before hashes were kept).
     const existing = messageRow({ idempotencyKey: "k1", requestHash: null });
-    const s = scriptDb([[keyRow(["messages:send"])], [{ id: msgId }], [existing], [existing], [], [itemRow()]]);
+    const s = scriptDb([[keyRow(["messages:send"])], [existing], [existing], [], [itemRow()]]);
     const deps = testDeps({ db: s.db, queue: q.queue, providers: { push: pushProvider().provider } });
     const res = await post(deps, body, { "idempotency-key": "k1" });
     expect(res.status).toBe(202);

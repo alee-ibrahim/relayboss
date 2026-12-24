@@ -1,10 +1,10 @@
 import { checkSmsLength } from "@relayboss/shared";
 import { randomUUID } from "node:crypto";
 import { and, arrayContains, count, desc, eq, inArray, isNotNull, isNull, lt, or, type SQL } from "drizzle-orm";
-import { apiKeys, apps, inboxItems, messages } from "../db/schema";
+import { apiKeys, apps, inboxItems } from "../db/schema";
 import type { Deps } from "../deps";
 import { ApiError } from "../lib/errors";
-import { normaliseEntraOid, recipientByEntraOid } from "./contacts";
+import { normaliseEntraOid } from "./contacts";
 import type { MessageView } from "./message-view";
 import {
   createMessage,
@@ -16,7 +16,6 @@ import {
   type InboxNotifyJob,
   type SendOptions,
 } from "./messages";
-import { countDevices } from "./push";
 
 /**
  * Notifications to a person (POST /v1/notifications) and their inbox. A notification is a message addressed to
@@ -107,7 +106,13 @@ export interface NotificationView {
   inbox_item: string;
   /** When the person (or the sending app) marked the inbox item read. */
   read_at: string | null;
-  channels: Array<{ channel: MessageView["channels"][number]["channel"]; status: MessageView["channels"][number]["status"]; devices?: number }>;
+  /** `reason` is the skip reason code of a skipped channel, e.g. no_push_device, no_contact or no_address. */
+  channels: Array<{
+    channel: MessageView["channels"][number]["channel"];
+    status: MessageView["channels"][number]["status"];
+    devices?: number;
+    reason?: string;
+  }>;
   created_at: string;
   links: { self: string };
 }
@@ -126,7 +131,12 @@ export function notificationView(m: MessageView, item: InboxItemRow): Notificati
     // Channels that exist (an SMS fallback shows up once it is created).
     channels: m.channels
       .filter((c) => c.id !== null)
-      .map((c) => (c.channel === "push" ? { channel: c.channel, status: c.status, devices } : { channel: c.channel, status: c.status })),
+      .map((c) => ({
+        channel: c.channel,
+        status: c.status,
+        ...(c.channel === "push" ? { devices } : {}),
+        ...(c.status === "skipped" && c.skip_reason ? { reason: c.skip_reason.code } : {}),
+      })),
     created_at: m.created_at,
     links: { self: m.links.self.replace(/\/v1\/messages\//, "/v1/notifications/") },
   };
@@ -158,26 +168,9 @@ export async function createNotification(
   const approval = input.approval ?? false;
   const link = checkLink(app, input.link);
 
-  // A replay skips the recipient checks: the original answer comes back even if the person changed since.
-  const replay = input.idempotencyKey
-    ? (
-        await deps.db
-          .select({ id: messages.id })
-          .from(messages)
-          .where(and(eq(messages.appId, app.id), eq(messages.idempotencyKey, input.idempotencyKey)))
-      )[0]
-    : undefined;
-  if (!replay) {
-    const devices = await countDevices(deps, user);
-    // 422 unknown_user when there is neither a contact nor a device.
-    const person = await recipientByEntraOid(deps, user, { optional: devices > 0 });
-    if (approval && !person.phone) {
-      throw new ApiError(422, "no_recipient", "An approval goes by WhatsApp, but the person's contact has no phone number.", {
-        errors: [{ field: "body.approval", code: "no_phone", message: "The contact has no phone number; send with approval false for push and inbox only." }],
-      });
-    }
-  }
-
+  // A person with neither a contact nor a push device is accepted: the inbox item is still created and every
+  // channel is skipped (push no_push_device; WhatsApp of an approval no_contact). A contact without a phone gets an
+  // approval in the inbox and by push, with WhatsApp skipped (no_address).
   const full = approvalText({ title: input.title, text: input.text, link });
   const waText = input.whatsapp?.text?.trim() || null;
   const made: { item?: InboxItemRow } = {};
@@ -212,6 +205,7 @@ export async function createNotification(
     {
       ...options,
       skipEmail: true,
+      allowUnknownUser: true,
       onCreate: async (tx, m) => {
         [made.item] = await tx
           .insert(inboxItems)

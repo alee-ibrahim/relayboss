@@ -206,7 +206,8 @@ const PlanEntrySchema = z
     reason_code: z.string().openapi({
       description:
         "requested, on_whatsapp, whatsapp_unchecked, sms_fallback, whatsapp_failed, sms_instead_of_whatsapp, email_given, no_address, " +
-        "no_content, opted_out, not_on_whatsapp, channel_not_allowed, provider_not_configured, whatsapp_disconnected, push_devices, no_push_device",
+        "no_content, opted_out, not_on_whatsapp, channel_not_allowed, provider_not_configured, whatsapp_disconnected, push_devices, no_push_device, " +
+        "no_contact",
     }),
     reason: z.string(),
     sender: z.string().nullable().optional().openapi({ description: "Sender used when the channel sends" }),
@@ -1075,6 +1076,10 @@ const NotificationSchema = z
         channel: z.enum(CHANNELS),
         status: z.enum(PUBLIC_STATUSES),
         devices: z.number().int().optional().openapi({ description: "Push: devices the person had when it was accepted" }),
+        reason: z.string().optional().openapi({
+          description: "Skip reason code of a skipped channel: no_push_device (push), no_contact (no contact has the id), no_address (no phone)",
+          example: "no_push_device",
+        }),
       }),
     ),
     created_at: z.string(),
@@ -1145,7 +1150,8 @@ const notificationSendRoute = createRoute({
   summary: "Send a notification to a person",
   description:
     "Push and an inbox item for a person; an approval (approval: true) also goes by WhatsApp, with the SMS fallback, and " +
-    "its push has urgency high. A person with no push device still gets the inbox item. No email. The same " +
+    "its push has urgency high. The inbox item is always created: a person with no push device, no contact, or (for an " +
+    "approval) no phone is accepted with those channels skipped (reason no_push_device, no_contact, no_address). No email. The same " +
     "Idempotency-Key and body return the original notification with `Idempotent-Replayed: true`.",
   security: [{ bearer: [] }],
   request: {
@@ -1203,10 +1209,8 @@ const notificationSendRoute = createRoute({
     409: problemResponse("Idempotency-Key reused with a different body", [
       ["idempotency_conflict", 'Idempotency-Key "helpdesk-notif-48211" was already used for message 6f1c2b9e-3a7d-4c1e-9b0a-5d2e8f4a1c3b with a different request body.'],
     ]),
-    422: problemResponse("Unknown person, link not on the app's link origin, or an approval for a contact without a phone", [
-      ["unknown_user", "No contact has Entra object id 3f1c2b9e-0000-4000-8000-0000000000c1."],
+    422: problemResponse("Link not on the app's link origin", [
       ["link_not_allowed", 'The link must be on https://helpdesk.example.com, the link origin of app "helpdesk".'],
-      ["no_recipient", "An approval goes by WhatsApp, but the person's contact has no phone number."],
     ]),
   },
 });
