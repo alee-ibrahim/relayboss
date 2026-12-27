@@ -28,6 +28,8 @@ ENV NODE_ENV=production \
 # their own dependencies (e.g. npm's bundled tar) only add CVEs to the scan.
 RUN rm -rf /usr/local/lib/node_modules/npm /usr/local/lib/node_modules/corepack /opt/yarn-* \
       /usr/local/bin/npm /usr/local/bin/npx /usr/local/bin/corepack /usr/local/bin/yarn /usr/local/bin/yarnpkg
+# Newer than the base image has (CVE-2026-124747). Drop this once it ships 1.38.0-r12 or later.
+RUN apk upgrade --no-cache busybox busybox-binsh ssl_client
 WORKDIR /app
 COPY --from=prod-deps /src/node_modules ./node_modules
 COPY --from=prod-deps /src/apps/api/node_modules ./apps/api/node_modules
