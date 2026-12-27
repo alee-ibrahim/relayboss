@@ -3,10 +3,10 @@ import { PgBoss, type Job } from "pg-boss";
 import type { Deps } from "../deps";
 import { cleanupAttachments } from "../services/attachments";
 import { pollEmailEvents } from "../services/email-events";
-import { QUEUES, type InboxNotifyJob, type NotifyJob } from "../services/messages";
+import { QUEUES, type InboxNotifyJob, type NotifyJob, type UrgentPushJob } from "../services/messages";
 import { redactExpiredContent, redactExpiredInbox } from "../services/retention";
 import { pollWhatsappConnections } from "../services/whatsapp-connection";
-import { checkSmsBalance, DELIVER_RETRY_LIMIT, pollSmsStatuses, runDelivery, runSmsFallback } from "./deliver";
+import { checkSmsBalance, DELIVER_RETRY_LIMIT, pollSmsStatuses, runDelivery, runPushRepeat, runSmsFallback } from "./deliver";
 import { NOTIFY_RETRY_LIMIT, notifyApp, pruneWebhookDeliveries } from "./notify";
 
 export function createBoss(databaseUrl: string): PgBoss {
@@ -26,6 +26,8 @@ export async function createQueues(boss: PgBoss) {
     retryDelayMax: 900,
     expireInSeconds: 300,
   });
+  // No retries here: a first send that fails is handed to the ordinary queue, and a missed repeat is followed by the next.
+  await boss.createQueue(QUEUES.pushUrgent, { retryLimit: 0, expireInSeconds: 60 });
   await boss.createQueue(QUEUES.smsFallback, { retryLimit: 3, retryDelay: 30 });
   await boss.createQueue(QUEUES.notifyApp, { retryLimit: NOTIFY_RETRY_LIMIT, retryDelay: 30, retryBackoff: true, retryDelayMax: 3600 });
   await boss.createQueue(QUEUES.pollSms, { retryLimit: 0, expireInSeconds: 120 });
@@ -90,6 +92,24 @@ function each<T>(fn: (job: Job<T>) => Promise<void>, opts: { cron?: boolean } = 
   };
 }
 
+/**
+ * Urgent pushes and repeats: every job of the batch at the same time and on its own, so one slow push service or one
+ * failure holds up nobody else's. A first send that failed goes to the ordinary queue, which retries it.
+ */
+export async function runUrgentPushes(deps: Deps, jobs: ReadonlyArray<{ data: UrgentPushJob }>): Promise<void> {
+  await Promise.all(
+    jobs.map(async ({ data }) => {
+      try {
+        if (data.repeat) await runPushRepeat(deps, data.deliveryId, data.repeat);
+        else await runDelivery(deps, data.deliveryId, 0);
+      } catch (err) {
+        reportJobFailure(err, QUEUES.pushUrgent, 1);
+        if (!data.repeat) await deps.queue.send(QUEUES.deliver, { deliveryId: data.deliveryId }, { startAfter: 5 });
+      }
+    }),
+  );
+}
+
 /** Register workers and cron schedules. Runs in the same process as the API by default. */
 export async function startWorkers(boss: PgBoss, deps: Deps) {
   await createQueues(boss);
@@ -97,6 +117,9 @@ export async function startWorkers(boss: PgBoss, deps: Deps) {
     QUEUES.deliver,
     each(async (job) => runDelivery(deps, job.data.deliveryId, job.retryCount)),
   );
+  // The ordinary queue takes one job, then waits out its two-second poll; people notified together would hear it one
+  // after the other. This one looks twice a second and takes up to 25 at once.
+  await boss.work<UrgentPushJob>(QUEUES.pushUrgent, { batchSize: 25, pollingIntervalSeconds: 0.5 }, (jobs) => runUrgentPushes(deps, jobs));
   await boss.work<{ deliveryId: string }>(
     QUEUES.smsFallback,
     each(async (job) => runSmsFallback(deps, job.data.deliveryId)),

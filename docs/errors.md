@@ -300,6 +300,7 @@ message is for a person, `to.user`): `decision` is `send`, `fallback` or `skip`,
 | `channel_not_allowed` | skip | The API key may not send on this channel. |
 | `provider_not_configured` | skip | No provider is configured for this channel. |
 | `no_push_device` | skip | Push: the person has no registered push device (also when every device turned out to be gone at send time). |
+| `expired` | skip | Push: the notification's `ttl` ran out before a push service took it (an outage, a queue behind). |
 | `no_contact` | skip | The person (`to.user`) has no contact, so no phone number or email address. Shown instead of `no_address`; an approval to an unknown person reports its WhatsApp channel skipped with it. |
 | `whatsapp_disconnected` | skip | Auto mode: the sending WhatsApp instance (Evolution) is disconnected; `disconnected_since` says since when. SMS goes out instead. A WhatsApp delivery already queued when the instance went down is also skipped with this reason and handed to SMS. |
 

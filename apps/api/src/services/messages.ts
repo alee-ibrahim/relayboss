@@ -44,6 +44,7 @@ export type { MessageView };
 
 export const QUEUES = {
   deliver: "deliver",
+  pushUrgent: "push-urgent",
   smsFallback: "sms-fallback",
   notifyApp: "notify-app",
   pollSms: "poll-sms",
@@ -56,6 +57,12 @@ export const QUEUES = {
 /** Status webhook event types. */
 export const WEBHOOK_EVENTS = ["message.sent", "message.delivered", "message.read", "message.failed", "message.fallback"] as const;
 export type WebhookEventType = (typeof WEBHOOK_EVENTS)[number];
+
+/** An urgent push: the first send of a delivery, or repeat number `repeat` of it. */
+export interface UrgentPushJob {
+  deliveryId: string;
+  repeat?: number;
+}
 
 export interface NotifyJob {
   eventId: string;
@@ -136,6 +143,9 @@ export function cleanContent(c: MessageContent): MessageContent {
       const v = c.push[k];
       if (typeof v === "string" && v.trim()) push[k] = v.trim();
     }
+    if (c.push.urgency) push.urgency = c.push.urgency;
+    if (typeof c.push.ttl === "number") push.ttl = c.push.ttl;
+    if (c.push.repeat) push.repeat = { every: c.push.repeat.every, times: c.push.repeat.times };
     if (Object.keys(push).length) out.push = push;
   }
   if (c.email_layout === false || (c.email_layout && Object.keys(c.email_layout).length)) out.email_layout = c.email_layout;
@@ -380,7 +390,9 @@ export async function createMessage(deps: Deps, app: AppRow, input: SendInput, o
   }
 
   for (const d of result.ds) {
-    if (d.status === "pending") await queue.send(QUEUES.deliver, { deliveryId: d.id }, { singletonKey: d.id });
+    if (d.status !== "pending") continue;
+    const urgent = d.channel === "push" && content.push?.urgency === "high";
+    await queue.send(urgent ? QUEUES.pushUrgent : QUEUES.deliver, { deliveryId: d.id }, { singletonKey: d.id });
   }
   return { view: viewMessage(deps, { message: result.m, deliveries: result.ds, events: result.events }), created: true as const };
 }

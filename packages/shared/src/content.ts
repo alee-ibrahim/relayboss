@@ -36,6 +36,17 @@ export interface PushContent {
   link?: string | null;
   /** Notifications with the same tag replace each other on the device (newest wins). */
   tag?: string | null;
+  /** "high" wakes a sleeping device; "normal" (default) may wait until it is in use. */
+  urgency?: "normal" | "high" | null;
+  /** Seconds the push service keeps it for a device it cannot reach, then drops it. */
+  ttl?: number | null;
+  /** Push it again every `every` seconds, `times` times, until its inbox item is read. */
+  repeat?: PushRepeat | null;
+}
+
+export interface PushRepeat {
+  every: number;
+  times: number;
 }
 
 /** Header, footer and preheader an app puts around its email. RelayBoss adds none of its own. */

@@ -14,6 +14,8 @@ export type SkipReason =
   | "no_push_device"
   /** The person (to.user) has no contact, so no phone number or email address (reached by push and inbox only). */
   | "no_contact"
+  /** Push: its `ttl` was over before a push service took it. */
+  | "expired"
   /** Only on messages from before RelayBoss dropped templates. */
   | "no_template_variant"
   /** Only on messages from before RelayBoss relayed WhatsApp through Meta as given. */
@@ -218,6 +220,8 @@ export function skipReasonText(
       return channel === "email" ? "No email address given." : "No phone number given.";
     case "no_push_device":
       return "The person has no registered push device.";
+    case "expired":
+      return "Its ttl ran out before a push service took it.";
     case "no_contact":
       return "No contact has this person's Entra object id, so there is no phone number or email address.";
     case "channel_not_allowed":
