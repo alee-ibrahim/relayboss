@@ -1,7 +1,7 @@
 # syntax=docker/dockerfile:1
 # One image: the API (with workers) serves the built admin UI from ./public.
 
-FROM node:26.14.0-alpine3.25 AS base
+FROM node:26.15.1-alpine3.25 AS base
 # Bootstrap the package manager only; all project dependencies are installed with pnpm.
 RUN npm install --global pnpm@12.26.0 && pnpm --version
 WORKDIR /src
@@ -21,7 +21,7 @@ RUN pnpm build
 FROM base AS prod-deps
 RUN pnpm install --frozen-lockfile --prod --filter @relayboss/api
 
-FROM node:26.14.0-alpine3.25
+FROM node:26.15.1-alpine3.25
 ENV NODE_ENV=production \
     ADMIN_STATIC_DIR=/app/apps/api/public
 # The base image bundles npm, npx, corepack and yarn; nothing uses them at run time (pnpm is build-time only), and

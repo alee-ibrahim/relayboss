@@ -31,7 +31,7 @@
     "@scalar/hono-api-reference": "0.12.30",
     "@sentry/node": "11.23.0",
     "drizzle-orm": "0.45.4",
-    "hono": "4.13.23",
+    "hono": "4.13.26",
     "jose": "6.3.0",
     "marked": "18.4.1",
     "pg": "8.23.1",
