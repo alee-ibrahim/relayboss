@@ -1,6 +1,9 @@
 packages:
   - apps/*
   - packages/*
+# react-email still pulls in domutils 3 (memory and CPU exhaustion on deeply nested HTML); 4.1 is the first fixed one.
+overrides:
+  domutils: ^4.1.0
 allowBuilds:
   esbuild: true
 minimumReleaseAgeExclude:
