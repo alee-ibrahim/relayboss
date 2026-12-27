@@ -1,1 +1,0 @@
-pnpm audit --prod 2>&1 | tail -3; pnpm why domutils -r --prod 2>&1 | head -12; pnpm typecheck 2>&1 | grep -i error | head; pnpm lint 2>&1 | tail -2; pnpm test 2>&1 | grep -E "FAIL|Tests|Error"; pnpm build 2>&1 | tail -2
