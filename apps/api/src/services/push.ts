@@ -195,6 +195,15 @@ export function pushPayload(
   };
 }
 
+/**
+ * Whether to hand the push service a collapse key. Google allows a device only 20 collapsible messages in a burst,
+ * then one every three minutes, which repeats would use up within minutes. A push that is dropped after a minute or
+ * is repeated anyway has no need of one: nothing old is left waiting for the device.
+ */
+export function collapses(push: { ttl?: number | null; repeat?: unknown } | null | undefined): boolean {
+  return !push?.repeat && !(typeof push?.ttl === "number" && push.ttl <= 60);
+}
+
 /** Push service collapse key from a tag: base64url of its first bytes, at most 32 characters. */
 export function topicFor(tag: string | null): string | undefined {
   if (!tag) return undefined;
@@ -225,7 +234,7 @@ export async function fanOutPush(
   deps: Pick<Deps, "db" | "providers">,
   user: string,
   payload: PushPayload,
-  opts: { urgency?: PushUrgency } = {},
+  opts: { urgency?: PushUrgency; ttlSeconds?: number; collapse?: boolean } = {},
 ): Promise<FanOutOutcome> {
   const push = deps.providers.push!;
   const devices = await deps.db.select().from(pushDevices).where(eq(pushDevices.userOid, user)).orderBy(asc(pushDevices.createdAt));
@@ -244,7 +253,8 @@ export async function fanOutPush(
         keys: { p256dh: d.p256dh, auth: d.auth },
         payload: json,
         urgency: opts.urgency,
-        topic: topicFor(payload.tag),
+        ttlSeconds: opts.ttlSeconds,
+        topic: opts.collapse === false ? undefined : topicFor(payload.tag),
       });
       if (r.status === "gone") {
         gone.push(d.id);

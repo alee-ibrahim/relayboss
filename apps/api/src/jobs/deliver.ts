@@ -17,7 +17,7 @@ import {
   triggerSmsFallback,
   type DeliveryRow,
 } from "../services/messages";
-import { appName, fanOutPush, pushPayload } from "../services/push";
+import { appName, collapses, fanOutPush, pushPayload } from "../services/push";
 import { whatsappDownSince, whatsappInstanceFor } from "../services/whatsapp-connection";
 
 export const DELIVER_RETRY_LIMIT = 5;
@@ -260,6 +260,45 @@ export async function runDelivery(deps: Deps, deliveryId: string, retryCount: nu
   }
 }
 
+/** The next repeat, timed from when the notification was made, so that waits in the queue do not add up. */
+async function queueRepeat(deps: Pick<Deps, "queue">, deliveryId: string, m: typeof messages.$inferSelect, n: number): Promise<void> {
+  const repeat = m.content?.push?.repeat;
+  if (!repeat || n > repeat.times) return;
+  await deps.queue.send(
+    QUEUES.pushUrgent,
+    { deliveryId, repeat: n },
+    { startAfter: new Date(m.createdAt.getTime() + n * repeat.every * 1000), singletonKey: `${deliveryId}:${n}` },
+  );
+}
+
+/**
+ * Repeat number `n` of a push: the same notification to the person's devices again, which sound again. It stops for
+ * good once the inbox item is read (the person, or the sending app, dealt with it), when no device is left, or when
+ * the last repeat is overdue. The delivery keeps the status of the first send; each repeat is an event under it.
+ */
+export async function runPushRepeat(deps: Deps, deliveryId: string, n: number): Promise<void> {
+  const row = await loadDelivery(deps, deliveryId);
+  const push = row?.m.content?.push;
+  if (!row || !push?.repeat || !row.m.toUser || !deps.providers.push) return;
+  const { d, m } = row;
+  const { every, times } = push.repeat;
+  if (n > times || Date.now() > m.createdAt.getTime() + (every * times + every) * 1000) return;
+  const [item] = await deps.db
+    .select({ id: inboxItems.id, kind: inboxItems.kind, approval: inboxItems.approval, sensitive: inboxItems.sensitive, readAt: inboxItems.readAt })
+    .from(inboxItems)
+    .where(eq(inboxItems.messageId, m.id));
+  if (!item || item.readAt) return;
+  // The next one first: this one failing must not end the series.
+  await queueRepeat(deps, d.id, m, n + 1);
+  const payload = pushPayload({ id: m.id, appId: m.appId, content: m.content! }, await appName(deps, m.appId), item);
+  const out = await fanOutPush(deps, m.toUser!, payload, {
+    urgency: push.urgency ?? undefined,
+    ttlSeconds: push.ttl ?? undefined,
+    collapse: false,
+  });
+  await deps.db.insert(deliveryEvents).values({ deliveryId: d.id, status: d.status, detail: { repeat: n, devices: out.devices } });
+}
+
 /**
  * Push: one delivery fans out to every device of the person (`to_user`). Sent when any device accepted it; skipped
  * (no_push_device) when the person has none left, e.g. all were gone and removed; failed when every device failed.
@@ -272,6 +311,13 @@ async function runPushDelivery(deps: Deps, d: DeliveryRow, m: typeof messages.$i
   if (!m.content) {
     return fail(deps, d, deliveryError("template_missing", { reason: "The message has no content (it was redacted)." }));
   }
+  const pushOptions = m.content.push;
+  if (typeof pushOptions?.ttl === "number" && Date.now() > m.createdAt.getTime() + Math.max(pushOptions.ttl, 10) * 1000) {
+    // Its time is over before any push service took it (an outage, a queue behind): late is worse than not at all.
+    await deps.db.update(deliveries).set({ reason: "expired" }).where(eq(deliveries.id, d.id));
+    await applyDeliveryStatus(deps, d, "skipped", { provider: push.name, detail: { reason: "expired" } });
+    return;
+  }
   await deps.db.update(deliveries).set({ attempts: d.attempts + 1 }).where(eq(deliveries.id, d.id));
   // A notification (POST /v1/notifications) has an inbox item: its id, kind and flags go with the push.
   const [item] = await deps.db
@@ -281,7 +327,12 @@ async function runPushDelivery(deps: Deps, d: DeliveryRow, m: typeof messages.$i
   const payload = pushPayload({ id: m.id, appId: m.appId, content: m.content }, await appName(deps, m.appId), item ?? null);
   await saveContent(deps, d.id, sentContent(deps.config, { to: m.toUser, subject: payload.title, text: payload.body }));
   // Approvals: someone is waiting, so ask the push service to deliver at once (wakes the device).
-  const out = await fanOutPush(deps, m.toUser, payload, { urgency: item?.approval ? "high" : undefined });
+  const out = await fanOutPush(deps, m.toUser, payload, {
+    urgency: pushOptions?.urgency ?? (item?.approval ? "high" : undefined),
+    ttlSeconds: pushOptions?.ttl ?? undefined,
+    collapse: collapses(pushOptions),
+  });
+  if (pushOptions?.repeat && item && out.kind !== "no_device") await queueRepeat(deps, d.id, m, 1);
   const response = { devices: out.devices };
   if (out.kind === "sent") {
     await applyDeliveryStatus(deps, d, "sent", { provider: push.name, providerMessageId: out.providerMessageId ?? undefined, response });

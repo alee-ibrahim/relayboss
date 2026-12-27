@@ -31,6 +31,16 @@ describe("WebPushProvider", () => {
     expect(Buffer.from(call.body as Uint8Array).toString()).not.toContain("title");
   });
 
+  it("hands urgency and ttl to Google's and Apple's push service as given", async () => {
+    for (const url of ["https://fcm.googleapis.com/fcm/send/abc", "https://web.push.apple.com/abc"]) {
+      const m = mockFetch({ status: 201 });
+      await provider(m.fetch).send({ endpoint: url, keys, payload: "{}", urgency: "high", ttlSeconds: 30 });
+      expect(m.calls[0]!.url).toBe(url);
+      expect(m.calls[0]!.headers).toMatchObject({ ttl: "30", urgency: "high" });
+      expect(m.calls[0]!.headers.topic).toBeUndefined();
+    }
+  });
+
   it("reports 404 and 410 as a gone subscription", async () => {
     for (const status of [404, 410]) {
       expect(await provider(mockFetch({ status }).fetch).send({ endpoint, keys, payload: "{}" })).toEqual({ status: "gone", httpStatus: status });

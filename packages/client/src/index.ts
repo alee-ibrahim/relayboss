@@ -256,6 +256,12 @@ export interface SendNotificationRequest {
   group?: string;
   /** true: the push shows only "New item in <app>"; title and text only in the inbox. */
   sensitive?: boolean;
+  /** Push: "high" wakes a sleeping device. Default "normal", "high" for approvals. */
+  urgency?: "normal" | "high";
+  /** Push: seconds until an undelivered push is dropped (default 24 hours). */
+  ttl?: number;
+  /** Push it again every `every` seconds (10-60), `times` times (1-5), until it is marked read. */
+  repeat?: { every: number; times: number };
   /** WhatsApp text of an approval (default: title, text and link). Ignored when approval is false. */
   whatsapp?: { text?: string };
 }

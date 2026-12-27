@@ -1,4 +1,4 @@
-import { checkSmsLength } from "@relayboss/shared";
+import { checkSmsLength, type PushRepeat } from "@relayboss/shared";
 import { randomUUID } from "node:crypto";
 import { and, arrayContains, count, desc, eq, inArray, isNotNull, isNull, lt, or, type SQL } from "drizzle-orm";
 import { apiKeys, apps, inboxItems } from "../db/schema";
@@ -92,6 +92,9 @@ export interface NotificationInput {
   link?: string | null;
   group?: string | null;
   sensitive?: boolean;
+  urgency?: "normal" | "high";
+  ttl?: number;
+  repeat?: PushRepeat;
   whatsapp?: { text?: string | null } | null;
   idempotencyKey?: string;
 }
@@ -187,7 +190,15 @@ export async function createNotification(
               sms: approvalSmsText(deps.config, [waText ?? full, [input.title, link].filter(Boolean).join("\n"), input.title]),
             }
           : {}),
-        push: { title: input.title, text: input.text, link: link ?? undefined, tag: input.group ?? undefined },
+        push: {
+          title: input.title,
+          text: input.text,
+          link: link ?? undefined,
+          tag: input.group ?? undefined,
+          urgency: input.urgency,
+          ttl: input.ttl,
+          repeat: input.repeat,
+        },
       },
       // Approvals: WhatsApp (SMS fallback) and push, routed like POST /v1/messages; no email (no subject).
       // Everything else: push only, never WhatsApp.

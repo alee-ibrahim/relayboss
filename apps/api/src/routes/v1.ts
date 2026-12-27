@@ -1040,6 +1040,28 @@ const NotificationBody = z
     sensitive: z.boolean().default(false).openapi({
       description: 'true: the push shows only "New item in <app>"; the title and text are only in the inbox',
     }),
+    urgency: z.enum(["normal", "high"]).optional().openapi({
+      description:
+        'Push only. "high": the push service delivers at once and wakes a sleeping device; keep it for what cannot wait. ' +
+        '"normal" (default, "high" for approvals): it may wait until the device is in use.',
+    }),
+    ttl: z.number().int().min(0).max(2_419_200).optional().openapi({
+      description:
+        "Push only. Seconds the push service keeps it for a device it cannot reach, then drops it (default: PUSH_TTL_SECONDS, 24 hours). " +
+        "Short for what is worthless later. The inbox item stays.",
+      example: 30,
+    }),
+    repeat: z
+      .object({
+        every: z.number().int().min(10).max(60).openapi({ description: "Seconds between them", example: 10 }),
+        times: z.number().int().min(1).max(5).openapi({ description: "How many more after the first", example: 3 }),
+      })
+      .optional()
+      .openapi({
+        description:
+          "Push only. Push it again, with the same tag, until the person or your app marks it read (POST /v1/notifications/read, or its inbox " +
+          "item). No new inbox items. Give a `group`, so the device replaces the one before.",
+      }),
     whatsapp: z
       .object({ text: z.string().trim().min(1).max(4_096).optional() })
       .optional()

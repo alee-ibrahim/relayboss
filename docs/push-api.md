@@ -180,6 +180,9 @@ Content-Type: application/json
 | `link` | no | Where a tap goes; http(s), ≤ 2000 characters. Must be on the sending app's registered link origin (an admin sets it on the app). |
 | `group` | no | ≤ 100 characters. Newer notifications with the same group replace older ones on the device (push `tag`). |
 | `sensitive` | no, default `false` | `true`: the push shows only "New item in <app>"; the full title and text are only in the inbox. |
+| `urgency` | no, default `normal` | Push only. `high` wakes a sleeping device and is delivered at once; keep it for what cannot wait. Approvals are always at least `high`. |
+| `ttl` | no | Push only. Seconds the push service keeps it for a device it cannot reach, then drops it (0 to 2419200; default 24 hours). The inbox item stays. |
+| `repeat` | no | Push only. `{ "every": 10, "times": 3 }`: push it again every 10 seconds (10 to 60), 3 more times (1 to 5), until it is marked read. See below. |
 | `whatsapp.text` | no | WhatsApp text for approvals (default: `title` + `text` + `link`). Ignored when `approval` is `false`. |
 
 Routing: the WhatsApp part of an approval goes to the person's contact phone exactly like `POST /v1/messages`
@@ -235,6 +238,38 @@ The sending app can mark the item read when the person acts in the app itself (a
 is not this app's. `GET /v1/notifications/{id}` (`messages:read`) reads it back with its current status. Status
 webhooks to the sending app are the existing `message.sent/delivered/read/failed` events.
 
+### Something that is happening now
+
+For what someone must notice at once and is worthless a minute later, such as an incoming request that times out:
+
+```json
+{
+  "to": { "user": "3f1c2b9e-0000-4000-8000-0000000000c1" },
+  "kind": "request_waiting",
+  "title": "Someone is waiting for an answer",
+  "text": "The request ends in 30 seconds.",
+  "link": "https://helpdesk.example.com/requests/42",
+  "group": "request-42",
+  "urgency": "high",
+  "ttl": 30,
+  "repeat": { "every": 10, "times": 3 }
+}
+```
+
+- **It stops** as soon as the inbox item is read: when the person opens it, or when your app calls
+  `POST /v1/notifications/read` with the group. Send a last notification with the same `group` to replace it on the
+  device; mark the group read **first**.
+- **One inbox item**, however often it is pushed. Every push has the same `tag`: the service worker shows it with
+  `renotify: true` to sound again in the same place.
+- **Few and far apart** on purpose: Android turns the sound down when an app notifies in quick succession, and Apple
+  requires every push to be shown.
+- **The rest is up to the device.** Android decides sound and pop-up by the site's notification settings and ignores
+  `vibrate` and `requireInteraction`; Apple ignores `renotify` and `actions`.
+- **No collapse key** is sent with `repeat` or a `ttl` of a minute or less: Google limits collapsible messages to 20 in
+  a burst per device, then one every three minutes.
+- A push already on its way when you mark it read can still arrive. Let the service worker ignore it once it has shown
+  the last one.
+
 ### Mark a group read
 
 A chat-style app sends one notification per message, all with the same `group` (e.g. `conversation-42`). When the
@@ -282,7 +317,7 @@ Every push carries this JSON (encrypted to the device):
 
 Plain sends (`POST /v1/messages` with `to.user`) carry the same fields with `inbox_item: null`, `kind: null` and
 `approval: false`. For a `sensitive` item, `title` is the app name and `body` is "New item in <app name>". Approvals
-are pushed with urgency `high`. Always show a notification for every push (iOS stops delivering to web apps that
+and notifications with `urgency: "high"` are pushed with urgency `high`. Always show a notification for every push (iOS stops delivering to web apps that
 do not). On tap: mark the item read (5) through your backend, then open `link` (or your inbox when it is null).
 
 ## 4. Inbox
